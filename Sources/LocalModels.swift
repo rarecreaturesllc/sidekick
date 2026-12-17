@@ -1,0 +1,219 @@
+import SwiftUI
+import Metal
+import IOKit
+
+struct MacProfile {
+  let identifier: String
+  let chip: String
+  let memory: Int
+  let gpu: String
+  let cores: Int?
+  let budget: UInt64
+  var displayName = "This Mac"
+
+  private static func productName() -> String {
+    let product = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("product"))
+    guard product != 0 else { return "This Mac" }
+    defer { IOObjectRelease(product) }
+    guard let data = IORegistryEntryCreateCFProperty(product, "product-name" as CFString, nil, 0)?
+      .takeRetainedValue() as? Data else { return "This Mac" }
+    let name = String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
+      .components(separatedBy: " (").first ?? ""
+    return name.isEmpty ? "This Mac" : name
+  }
+
+  static func detect() -> Self {
+    func read(_ key: String) -> String {
+      var size = 0
+      guard sysctlbyname(key, nil, &size, nil, 0) == 0, size > 0 else { return "Unknown" }
+      var data = [CChar](repeating: 0, count: size)
+      guard sysctlbyname(key, &data, &size, nil, 0) == 0 else { return "Unknown" }
+      return String(cString: data)
+    }
+    let metal = MTLCreateSystemDefaultDevice()
+    var cores: Int?
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AGXAccelerator"))
+    if service != 0 {
+      defer { IOObjectRelease(service) }
+      cores = (IORegistryEntryCreateCFProperty(service, "gpu-core-count" as CFString, nil, 0)?
+        .takeRetainedValue() as? NSNumber)?.intValue
+    }
+    return Self(identifier: read("hw.model"), chip: read("machdep.cpu.brand_string"),
+                memory: Int(ProcessInfo.processInfo.physicalMemory >> 30),
+                gpu: metal?.name ?? "No Metal GPU", cores: cores,
+                budget: metal?.recommendedMaxWorkingSetSize ?? 0, displayName: productName())
+  }
+
+  var summary: String {
+    [chip, "\(memory) GB", cores.map { "\($0)-core GPU" } ?? gpu].joined(separator: "  ·  ")
+  }
+  // Reserve memory for macOS, vision features, KV cache and the shared speech engine.
+  var recommendation: LiveModel? {
+    guard chip.hasPrefix("Apple M"), memory >= 8, budget >= 5_000_000_000 else { return nil }
+    if memory >= 32, budget >= 20_000_000_000, (cores ?? 10) >= 10 { return .moe }
+    if memory >= 16, budget >= 9_000_000_000 { return .medium }
+    return .small
+  }
+}
+
+enum LiveModel: String, CaseIterable {
+  case moe, medium, small
+  var title: String {
+    switch self {
+    case .moe: "Gemma 4 26B (MoE)"
+    case .medium: "Gemma 4 E4B"
+    case .small: "Gemma 4 E2B"
+    }
+  }
+  var files: ModelDownload {
+    switch self {
+    case .moe: .gemma26B
+    case .medium: .gemmaE4B
+    case .small: .gemmaE2B
+    }
+  }
+  var description: String {
+    switch self {
+    case .moe: "For complex screen tasks. Uses Sidekick’s local speech engine for your voice. Choose E4B to include app audio."
+    case .medium: "Balances memory and visual detail. Understands screen images and optional app audio together."
+    case .small: "The smallest download. Understands screen images and optional app audio. Close heavy apps on 8 GB Macs."
+    }
+  }
+}
+
+@MainActor final class LocalModelManager: ObservableObject {
+  let mac = MacProfile.detect()
+  @Published private(set) var selection: LiveModel
+  @Published private(set) var isReady = false
+  @Published private(set) var busy = false
+  @Published private(set) var progress: Double = 0
+  @Published private(set) var message: String?
+  private var task: Task<Void, Never>?
+  private var token = UUID()
+  var changed: (() -> Void)?
+  var directory: URL {
+    URL.applicationSupportDirectory.appending(path: "Sidekick/Models")
+      .appending(path: selection.files.repo).appending(path: selection.files.revision)
+  }
+  var available: [LiveModel] {
+    guard let best = mac.recommendation else { return [] }
+    return Array(LiveModel.allCases.drop(while: { $0 != best }))
+  }
+  init() {
+    let saved = LiveModel(rawValue: UserDefaults.standard.string(forKey: "liveMLX") ?? "")
+    selection = mac.recommendation ?? .small
+    if let saved, available.contains(saved) { selection = saved }
+    refresh()
+  }
+  func refresh() { isReady = mac.recommendation != nil && selection.files.isInstalled(at: directory) }
+  func choose(_ value: LiveModel) {
+    guard !busy, value != selection, available.contains(value) else { return }
+    selection = value
+    UserDefaults.standard.set(value.rawValue, forKey: "liveMLX")
+    message = nil
+    progress = 0
+    refresh()
+    changed?()
+  }
+  func pause() { task?.cancel() }
+  func download() {
+    guard !busy, !isReady, mac.recommendation != nil else { return }
+    let id = UUID(), destination = directory, files = selection.files
+    let log = Diagnostics.shared
+    let trace = log.begin("Model download")
+    log.event("Model", selection.title, id: trace)
+    token = id
+    progress = 0
+    message = nil
+    busy = true
+    task = Task { [self] in
+      defer { busy = false; task = nil; refresh() }
+      do {
+        try await files.install(to: destination) { [weak self] received, total in
+          Task { @MainActor [weak self] in
+            guard let self, self.busy, self.token == id else { return }
+            self.progress = min(1, Double(received) / Double(max(1, total)))
+          }
+        }
+        log.finish(trace, "Installed")
+      } catch {
+        let paused = Task.isCancelled
+        let failure = error as NSError
+        log.event("Download", "\(Int(progress * 100))% · \(failure.domain) \(failure.code)", id: trace, suspected: !paused)
+        log.finish(trace, paused ? "Paused" : "Failed")
+        message = Task.isCancelled ? "Paused. Resume whenever you’re ready." : error.localizedDescription
+      }
+    }
+  }
+}
+
+struct MacSummary: View {
+  let mac: MacProfile
+
+  var body: some View {
+    HStack(spacing: 11) {
+      Image(systemName: "cpu")
+        .font(.system(size: 17, weight: .medium))
+        .foregroundStyle(.tint)
+        .frame(width: 34, height: 34)
+        .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(mac.displayName).font(.headline)
+        Text(mac.summary).font(.callout).foregroundStyle(.secondary)
+      }.fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
+    .help(mac.identifier)
+  }
+}
+
+struct LocalModelView: View {
+  @ObservedObject var manager: LocalModelManager
+  private var model: LiveModel { manager.selection }
+  private var size: String { String(format: "%.1f GB", Double(model.files.totalBytes) / 1e9) }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 11) {
+      MacSummary(mac: manager.mac)
+      if let best = manager.mac.recommendation {
+        Divider()
+        HStack {
+          Text(best == model ? "Recommended for this Mac" : "Smaller model")
+            .font(.subheadline.bold()).foregroundStyle(Color.accentColor)
+          Spacer()
+          Text("4-bit MLX").font(.caption.bold()).foregroundStyle(.secondary)
+        }
+        Picker("Model", selection: Binding(get: { model }, set: manager.choose)) {
+          ForEach(manager.available, id: \.self) { option in
+            Text(option.title + (option == best ? "  ★" : "")).tag(option)
+          }
+        }.labelsHidden().accessibilityLabel("Local Live model").disabled(manager.busy)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Text(model.description).font(.callout).foregroundStyle(.secondary)
+        if manager.isReady {
+          Label("Installed · Ready offline", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        } else if manager.busy {
+          ProgressView(value: manager.progress)
+          HStack {
+            Text(manager.progress >= 1 ? "Verifying files…" : "\(Int(manager.progress * 100))% of \(size)")
+              .monospacedDigit()
+            Spacer()
+            Button("Pause") { manager.pause() }
+          }
+        } else {
+          if let message = manager.message { Text(message).font(.callout) }
+          HStack {
+            Button(manager.message == nil ? "Download · \(size)" : "Resume download") { manager.download() }
+              .buttonStyle(.borderedProminent).controlSize(.large)
+            Spacer()
+            Link("Gemma terms", destination: URL(string: "https://ai.google.dev/gemma/terms")!).font(.caption)
+          }
+        }
+      } else {
+        Text("Local Live needs Apple silicon and enough Metal memory. You can still set up dictation.")
+      }
+    }.fixedSize(horizontal: false, vertical: true).padding(15)
+      .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
+  }
+}

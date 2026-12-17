@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Sidekick · Browser insertion checks</title>
+<style>
+  :root { color-scheme:light dark; font:16px/1.5 system-ui; }
+  body { margin:clamp(20px,9vh,110px) auto; padding:0 24px; max-width:600px; }
+  header, nav { display:flex; align-items:center; justify-content:space-between; gap:10px }
+  h1 { font:700 28px/1.25 system-ui; letter-spacing:-.03em; }
+  input, textarea, [contenteditable] { font:inherit; margin:12px 0; padding:15px; width:100%;
+    box-sizing:border-box; min-height:62px; border:1px solid #8b84aa; background:Canvas;
+    color:CanvasText; border-radius:12px; white-space:pre-wrap; }
+  :focus-visible { outline:3px solid #9083fc; outline-offset:2px }
+  button { padding:6px 13px; font:inherit; border-radius:10px; border:1px solid #9083fc; cursor:pointer; }
+  #next { margin-left:auto; background:#5139ad; color:white; }
+  output { display:block; border-left:3px solid #9083fc; padding:4px 12px; margin:16px 0; }
+  small { display:block; margin:22px 0; opacity:.82 }
+</style>
+<header><strong>Sidekick</strong> <span id="counter"></span></header>
+<h1 id="title"></h1>
+<p>Choose <b>Text Insertion → Try sample text</b> in the Sidekick menu. Use the floating
+<b>Insert</b> button with the field focused. Reset restores the test selection.</p>
+<form id="test" autocomplete="off"></form>
+<p>Expected <strong id="expected"></strong></p>
+<output id="report" aria-live="polite">Waiting for the sample</output>
+<nav><button id="previous">Previous</button><button id="reset">Reset</button><button id="next">Next</button></nav>
+<small>Offline test. No network, storage or form submission. If the field rejects part or all of the text, check it before using Retry.</small>
+<script>
+  const sample = "Hello from Sidekick.";
+  const cases = [
+    {name:"End of a sentence", tag:"textarea"},
+    {name:"Existing space", seed:"Ready. "},
+    {name:"Between two words", tag:"div", seed:"Hello friend", start:6, want:"Hello "+sample+" friend"},
+    {name:"Selected text", seed:"Keep old here", start:5, end:8, want:"Keep "+sample+" here"},
+    {name:"Before an emoji", seed:"Hi 🌈", start:3, want:"Hi "+sample+" 🌈"},
+    {name:"Start of a line", tag:"textarea", seed:"First.\nNext.", start:7, want:"First.\n"+sample+" Next."},
+    {name:"Search field", type:"search"},
+    {name:"Two consecutive inserts", tag:"div", repeat:2, want:"Ready. "+sample+" "+sample},
+    {name:"Field at its limit", limit:6, want:"Ready.", uncertain:true},
+    {name:"Only three characters fit", limit:9, want:"Ready. He", uncertain:true},
+    {name:"Canceled edit", tag:"textarea", reject:true, want:"Ready.", uncertain:true},
+    {name:"Canceled edit with a cursor jump", seed:"A longer sentence that stays unchanged.", start:2,
+      reject:true, jump:true, want:"A longer sentence that stays unchanged.", uncertain:true},
+    {name:"Recovery in a fresh field", tag:"textarea"}
+  ];
+  const $ = id => document.getElementById(id);
+  let index, field, value, counts;
+  function show(i) {
+    index=i;
+    const c=cases[i], seed=c.seed??"Ready.", rich=c.tag==="div";
+    counts={inputs:0,pastes:0,submits:0,attempts:0};
+    field=document.createElement(c.tag??"input");
+    field.setAttribute("aria-label",c.name);
+    field.spellcheck=false;
+    if (rich) { field.contentEditable="true"; field.textContent=seed; }
+    else { if (c.type) field.type=c.type; field.value=seed; }
+    if (c.limit) field.maxLength=c.limit;
+    const current=field;
+    value=()=>rich?field.innerText.replaceAll("\u00a0"," "):field.value;
+    $("test").replaceChildren(field);
+    $("title").textContent=c.name;
+    $("counter").textContent=(i+1)+" / "+cases.length;
+    $("previous").disabled=i===0;
+    $("next").disabled=i===cases.length-1;
+    $("expected").textContent=(c.want??"Ready. "+sample)+(c.uncertain?" · Verify Retry in Safari":"");
+    $("report").textContent=c.repeat?"Insert the sample twice":"Waiting for the sample";
+    function update(){
+      if (current!==field) return;
+      const r=readResult();
+      $("report").textContent=(r.ok?"Field matched":"Check the field")+" · "+counts.inputs+" input events · "+
+        counts.pastes+" pastes · "+counts.submits+" submissions";
+    }
+    $("test").onsubmit=e=>{ e.preventDefault(); counts.submits++; update(); };
+    field.onpaste=e=>{ e.preventDefault(); counts.pastes++; update(); };
+    field.onbeforeinput=e=>{
+      counts.attempts++;
+      if (c.reject) { e.preventDefault(); if (c.jump) field.setSelectionRange(seed.length,seed.length); }
+      setTimeout(update,0);
+    };
+    field.oninput=()=>{ counts.inputs++; update(); };
+    field.focus();
+    const start=c.start??seed.length, end=c.end??start;
+    if (rich) window.getSelection().setBaseAndExtent(field.firstChild,start,field.firstChild,end);
+    else field.setSelectionRange(start,end);
+    return {name:c.name, repeat:c.repeat??1, uncertain:!!c.uncertain, sample};
+  }
+  function readResult(){
+    const c=cases[index];
+    const ok=value()===(c.want??"Ready. "+sample) && counts.attempts===(c.repeat??1) &&
+      (c.uncertain || counts.inputs===(c.repeat??1)) && !counts.pastes && !counts.submits;
+    return {ok,...counts};
+  }
+  function readCaret(){
+    if (!field.isContentEditable) return [field.selectionStart,field.selectionEnd];
+    const range=window.getSelection().getRangeAt(0);
+    const prefix=document.createRange();
+    prefix.selectNodeContents(field);
+    prefix.setEnd(range.startContainer,range.startOffset);
+    const start=prefix.toString().length;
+    return [start,start+range.toString().length];
+  }
+  $("reset").onclick=()=>show(index);
+  $("previous").onclick=()=>show(index-1);
+  $("next").onclick=()=>show(index+1);
+  show(0);
+</script>
+</html>

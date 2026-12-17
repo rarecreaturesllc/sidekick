@@ -1,0 +1,16 @@
+.build/
+.DS_Store
+.buildlog
+
+.venv/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+dist/
+
+.env
+.env.*
+*.p8
+*.p12
+*.pem
+/scripts/installer 2.sh
