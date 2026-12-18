@@ -1248,9 +1248,41 @@ import SwiftUI
     timeout?.cancel()
     self.pending = nil
     plannerRequest = pending
+    // Destructive keys from the planner post only while the app this request names is in front.
+    client.requestApp = Self.namedApp(in: pending, running: NSWorkspace.shared.runningApplications.compactMap {
+      guard $0.activationPolicy == .regular, let id = $0.bundleIdentifier else { return nil }
+      return ($0.localizedName ?? "", id)
+    })
     processing = true
     status = "Thinking"
     submit(pending, to: client)
+  }
+
+  /// The app a request names ("close the Finder window", "quit Safari",
+  /// "in Notes"): known apps and running apps, by whole name in such a
+  /// phrase, longest name first. Destructive keys from the planner post only
+  /// while it is in front.
+  nonisolated static func namedApp(in text: String, running: [(name: String, bundle: String)]) -> RequestApp? {
+    let words = " " + text.lowercased().map { $0.isLetter || $0.isNumber || $0 == "'" || $0 == "’" ? String($0) : " " }
+      .joined().split(separator: " ").joined(separator: " ") + " "
+    var names: [String: (name: String, bundles: Set<String>)] = [:]
+    for (key, ids) in LiveAppCatalog.identifiers {
+      let shown = running.first { ids.contains($0.bundle) }?.name ?? key.capitalized
+      names[key] = (shown, Set(ids))
+    }
+    for app in running where !app.name.isEmpty {
+      let key = app.name.lowercased()
+      names[key, default: (app.name, [])].bundles.insert(app.bundle)
+    }
+    for key in names.keys.sorted(by: { $0.count > $1.count }) {
+      let phrases = [" \(key) window", " \(key) tab", " \(key) app ", " \(key) document",
+                     " in \(key) ", " in the \(key) ", " from \(key) ", " of \(key) ",
+                     " \(key)'s ", " \(key)’s ", " quit \(key) ", " close \(key) "]
+      if phrases.contains(where: words.contains), let found = names[key] {
+        return RequestApp(name: found.name, bundles: found.bundles)
+      }
+    }
+    return nil
   }
 
   private func submit(_ text: String, to client: ClientSession) {
@@ -1602,6 +1634,7 @@ import SwiftUI
     precondition(!routineReturn(bundle: "com.openai.chat", focus: ("AXTextArea", "Message", "")))
     print("Live Return focus and approval checks passed")
     checkProtectedWindows()
+    checkRequestApp()
     checkBrainLifetime()
     let name = UUID().uuidString
     let dir = URL.temporaryDirectory.appending(path: name)
@@ -2060,6 +2093,20 @@ extension LiveController {
     precondition(live.brain == nil && live.audioFolder == nil)
     precondition(brainIdleSeconds == 600 && plannerKeepWarm(listening: true) == 90)
     print("Live brain lifetime checks passed")
+  }
+
+  /// The request names the app destructive keys need in front.
+  static func checkRequestApp() {
+    let running = [(name: "Zed", bundle: "dev.zed.Zed"), (name: "Finder", bundle: "com.apple.finder")]
+    precondition(namedApp(in: "Close the Finder window", running: running)
+      == RequestApp(name: "Finder", bundles: ["com.apple.finder"]))
+    precondition(namedApp(in: "quit Zed please", running: running) == RequestApp(name: "Zed", bundles: ["dev.zed.Zed"]))
+    precondition(namedApp(in: "delete the last line in TextEdit", running: running)?.bundles == ["com.apple.TextEdit"])
+    precondition(namedApp(in: "close finder windows", running: running)?.name == "Finder")
+    precondition(namedApp(in: "close the active tab in Safari", running: running)?.bundles == ["com.apple.Safari"])
+    precondition(namedApp(in: "close this window", running: running) == nil)
+    precondition(namedApp(in: "play some music", running: running) == nil)
+    print("Live request app checks passed")
   }
 
   /// Pointer refusals follow the window under the point, not the frontmost app.

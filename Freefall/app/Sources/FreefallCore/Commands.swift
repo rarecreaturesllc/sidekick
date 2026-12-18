@@ -119,6 +119,29 @@ public enum Command: Equatable, Sendable {
         }
     }
 
+    /// Keyboard input posted to whichever app has keyboard focus (not
+    /// element commands, which act on one app's element through Accessibility).
+    public var isKeyInput: Bool {
+        switch self {
+        case .type, .press, .hold: return true
+        default: return false
+        }
+    }
+
+    /// A key that closes, quits, deletes or submits: cmd+w, cmd+q (with any
+    /// other modifiers), delete, forward delete, Return, or text with a line break.
+    public var isDestructiveKey: Bool {
+        switch self {
+        case .press(let keys):
+            let k = Set(keys)
+            let cmd = k.contains("cmd") || k.contains("rightcmd")
+            return !k.isDisjoint(with: ["return", "delete", "forwarddelete"]) || (cmd && !k.isDisjoint(with: ["w", "q"]))
+        case .hold(let key): return ["return", "delete", "forwarddelete"].contains(key)
+        case .type(let text): return text.contains("\n") || text.contains("\r")
+        default: return false
+        }
+    }
+
     /// Commands that change the outside world.
     public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy"].contains(verb) }
 

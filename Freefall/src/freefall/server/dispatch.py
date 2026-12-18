@@ -417,7 +417,11 @@ RECOVERY_HINTS = {
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
+    "wrong_app": "that key closes, quits, deletes or submits, and the app the task names is not in front. Bring "
+    'it forward with open "App name" (never a click), then press the key again.',
 }
+# Refusals the planner can recover from in Drive too: the client posted nothing.
+DRIVE_RECOVERABLE = {"wrong_app"}
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
@@ -431,9 +435,12 @@ def _cmd_serial(cmd_id) -> int:
 
 def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
-    if not isinstance(error, str) or mode not in ("background", "dry-run"):
+    if not isinstance(error, str):
         return None
-    return RECOVERY_HINTS.get(error.split(":")[0].strip())
+    code = error.split(":")[0].strip()
+    if mode not in ("background", "dry-run") and code not in DRIVE_RECOVERABLE:
+        return None
+    return RECOVERY_HINTS.get(code)
 
 
 def client_to_session(at, frame):

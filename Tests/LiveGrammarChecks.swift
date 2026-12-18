@@ -140,6 +140,16 @@ import Foundation
     }
     LiveRouter.isRunning = { _ in false }
     precondition(!quits("quit Spotify") && !quits("close Spotify"))
+    // "Close the <App> window": that running app forward, then its front window closed.
+    precondition(LiveRouter.route("close the Finder window") == .planner)  // not running here
+    LiveRouter.isRunning = { ["Finder", "Safari", "Zed", "System Settings"].contains($0) }
+    for phrase in ["close the Finder window", "Close the Finder window.", "close Finder window", "close the Finder's window"] {
+      precondition(LiveRouter.route(phrase) == .actions([.openApp("Finder"), .window(.closeWindow)]), phrase)
+    }
+    precondition(LiveRouter.route("close the Zed window") == .actions([.openApp("Zed"), .window(.closeWindow)]))
+    precondition(LiveRouter.route("close the settings window") == .planner)  // protected
+    precondition(LiveRouter.route("close the Finder window and the Safari window") == .planner)
+    precondition(LiveAction.window(.closeWindow).descriptor.risk == .sensitive)
     LiveRouter.isRunning = { running.contains($0) }
     precondition(LiveAction.quitApp("Spotify").descriptor.id == "app.quit")
     precondition(LiveAction.quitApp("Spotify").descriptor.risk != .navigation)

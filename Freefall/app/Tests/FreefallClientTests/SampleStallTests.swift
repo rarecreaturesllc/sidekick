@@ -75,6 +75,9 @@ import Testing
         s.connection.sentTap = { sent.value.append($0) }
         let done = Box<[String: ExecOutcome]>([:])
         s.events.commandDone = { c, out in done.value[c.cmd_id] = out }
+        // A fixed app in front, Accessibility silent: keys stay bound (KeyBindingTests).
+        s.frontApp = { FrontApp(pid: 4242, bundle: "test.front") }
+        s.focusedPID = { nil }
         return Fixture(s: s, source: source, sent: sent, poster: poster, done: done, capturer: capturer)
     }
 

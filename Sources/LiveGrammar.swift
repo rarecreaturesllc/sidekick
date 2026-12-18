@@ -413,6 +413,7 @@ enum LiveRouter {
     if withdrawal.matches(key) || interrupted.matches(key) { return negative }
     if let route = fixed[key] { return route }
     if let route = quitRoute(key) { return route }
+    if let route = appWindowRoute(key) { return route }
     if draftRequest.matches(request) {
       guard let body = draftLiteral.match(request)?[1] else { return malformed }
       return checked(.insertDraft(unquote(body) ?? body))
@@ -849,6 +850,20 @@ private extension LiveRouter {
           match[1] == "quit" || !browsers.contains(name), isRunning(name)
     else { return nil }
     return .actions([.quitApp(name)])
+  }
+
+  static let appWindow = Pattern(
+    #"^close (?:the |my )?(.+?)(?:['’]s)? (?:front |frontmost |current |active |open )?window$"#)
+
+  /// "Close the Finder window": bring that running app forward, then close
+  /// its front window, like "close this window" (the same review and window
+  /// evidence). Not for protected apps, or an app that is not running.
+  static func appWindowRoute(_ key: String) -> LiveRoute? {
+    guard let match = appWindow.match(key), let name = applications[match[1]],
+          !(LiveAppCatalog.identifiers[name.lowercased()] ?? []).contains(where: LiveAppCatalog.protectedApps.contains),
+          isRunning(name) else { return nil }
+    let actions: [LiveAction] = [.openApp(name), .window(.closeWindow)]
+    return actions.allSatisfy(\.isValid) ? .actions(actions) : nil
   }
 
   static func destination(_ key: String) -> LiveAction? {
