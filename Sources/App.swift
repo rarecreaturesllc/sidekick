@@ -69,6 +69,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     // "Close <app>" quits natively only an app that is running.
     LiveRouter.isRunning = { !LiveNative.runningApps($0).isEmpty }
+    Insertion.shared.liveActive = { [weak self] in self?.live.active == true }
     #if SIDEKICK_LIVE_HARNESS
     if CommandLine.arguments.contains("--live-harness") { LiveHarness.start(); return }
     #endif
@@ -419,11 +420,33 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
   func toggleDashboard() {
     if setupWindow != nil { openSetup(); return }
-    if let window, window.isVisible, window.isOnActiveSpace, !window.isMiniaturized {
+    if let window, Self.dashboardCloses(visible: window.isVisible, onActiveSpace: window.isOnActiveSpace,
+                                        miniaturized: window.isMiniaturized,
+                                        inFront: windowInFront(window)) {
       window.close()
     } else {
       settings()
     }
+  }
+
+  /// A click on the menu bar icon hides the window only when it is the one
+  /// in front. A window left open behind other apps' windows (Sidekick is
+  /// an accessory app, so it is "visible" there) is brought forward instead:
+  /// closing it made the first click look ignored.
+  static func dashboardCloses(visible: Bool, onActiveSpace: Bool, miniaturized: Bool, inFront: Bool) -> Bool {
+    visible && onActiveSpace && !miniaturized && inFront
+  }
+
+  /// Whether the dashboard is the window the user sees in front. Replaceable in checks.
+  var windowInFront: (NSWindow) -> Bool = { window in
+    (NSApp.isActive && window.isKeyWindow) || App.topWindow() == window.windowNumber
+  }
+
+  /// The frontmost ordinary window on screen, any app's.
+  static func topWindow() -> Int? {
+    guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] else { return nil }
+    return info.first { ($0[kCGWindowLayer as String] as? Int) == 0 }?[kCGWindowNumber as String] as? Int
   }
 
   func statusMenu(canCheck: Bool) -> NSMenu {

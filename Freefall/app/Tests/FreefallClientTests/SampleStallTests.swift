@@ -28,6 +28,7 @@ import Testing
         let sent: Box<[Envelope]>
         let poster: RecordingPoster
         let done: Box<[String: ExecOutcome]>
+        let capturer: ScreenCapturer
 
         /// The local diagnostic of a finished command (never sent).
         func note(_ id: String) -> String { done.value[id]?.diagnostic ?? "" }
@@ -68,13 +69,13 @@ import Testing
         s.freshFor = 0.15
         s.sampleWait = 1
         s.softSampleAge = 1
-        _ = s.newCapturer()
+        let capturer = s.newCapturer()
         let source = try #require(s.captureSource)
         let sent = Box<[Envelope]>([])
         s.connection.sentTap = { sent.value.append($0) }
         let done = Box<[String: ExecOutcome]>([:])
         s.events.commandDone = { c, out in done.value[c.cmd_id] = out }
-        return Fixture(s: s, source: source, sent: sent, poster: poster, done: done)
+        return Fixture(s: s, source: source, sent: sent, poster: poster, done: done, capturer: capturer)
     }
 
     func waitFor(_ f: Fixture, _ id: String, timeout: Double = 3) async -> CommandResult? {
@@ -172,8 +173,9 @@ import Testing
         f.s.heldFrames(nil, since: 0)
         f.s.freshFor = 2.5
         _ = f.s.newCapturer()  // a capture restart invalidates earlier frames
-        #expect(f.s.frameVerdict(1, open, f.s.frames[1]) == (.stale, "capture_restarted"))
-        #expect(f.s.frameVerdict(nil, open, nil) == (.stale, "lost_screen"))  // no sample since
+        // Open waits while the screen is lost (no sample since), whatever its frame.
+        #expect(f.s.frameVerdict(1, open, f.s.frames[1]) == (.unsampled, "capture_restarted"))
+        #expect(f.s.frameVerdict(nil, open, nil) == (.unsampled, "capture_restarted"))
         #expect(f.s.frameVerdict(1, key, f.s.frames[1]) == (.stale, "capture_restarted"))
     }
 
@@ -210,5 +212,65 @@ import Testing
         h.record(seq: 1, ts: 0, changedRect: [0, 0, 400, 250])
         h.record(seq: 2, ts: 6, changedRect: [])
         #expect(ClientSession.revalidation(seq: 1, point: nil, end: nil, history: h, sample: 6, since: 5, now: 6, maxAge: 5) == .valid)
+    }
+
+    /// 0.2.40 with System Settings in front: a brief password-check hold
+    /// between the planned frame and dispatch failed every command as
+    /// lost_screen. A hold now pauses: once a newer sample shows the target
+    /// unchanged, clicks and open run; a changed target still fails.
+    @Test func aBriefHoldBetweenPlanAndDispatchNoLongerLosesTheScreen() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.freshFor = 2.5
+        f.frame(1, changed: [0, 0, 400, 250])
+        f.capturer.onPause?(.focusedUnknown)
+        #expect(f.s.frameVerdict(1, .click(x: 50, y: 50, button: .left, count: 1), f.s.frames[1]) == (.unsampled, "frames_paused:focusedUnknown"))
+        #expect(f.s.frameVerdict(1, .open(target: "Zed"), f.s.frames[1]).check == .unsampled)
+        f.deliver("c1", "click 50 50", frame: 1)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(f.result("c1") == nil)  // waits for the hold to pass
+        f.frame(2, changed: [])
+        let c1 = await waitFor(f, "c1")
+        #expect(c1?.ok == true, "\(String(describing: c1)) \(f.note("c1"))")
+
+        f.capturer.onPause?(.focusedUnknown)
+        f.deliver("o1", #"open "Zed""#, frame: 1)
+        try await Task.sleep(for: .milliseconds(80))
+        f.frame(3, changed: [0, 0, 400, 250])  // open does not depend on the pixels
+        let o1 = await waitFor(f, "o1")
+        #expect(o1 != nil && o1?.error != "stale_target", "\(String(describing: o1)) \(f.note("o1"))")
+
+        f.capturer.onPause?(.focusedUnknown)
+        f.deliver("c2", "click 50 50", frame: 3)
+        try await Task.sleep(for: .milliseconds(80))
+        f.frame(4, changed: [40, 40, 30, 30])
+        let c2 = await waitFor(f, "c2")
+        #expect(c2?.error == "stale_target" && f.note("c2").hasPrefix("region_changed"), "\(f.note("c2"))")
+
+        // A real gap (stream status, watchdog) still invalidates, and names its source.
+        f.capturer.gapReason = "lost_screen:status:3"
+        f.capturer.onGap?()
+        f.frame(5, changed: [])
+        #expect(f.s.frameVerdict(4, .click(x: 50, y: 50, button: .left, count: 1), f.s.frames[4]) == (.stale, "lost_screen:status:3"))
+    }
+
+    /// The host can keep the planner out of protected apps: refused at once, nothing posted.
+    @Test func aProtectedTargetIsRefusedWithoutInput() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.freshFor = 2.5
+        var asked: [CGPoint?] = []
+        f.s.events.protectedTarget = { command, point in
+            if case .open = command { return nil }
+            asked.append(point)
+            return "System Settings"
+        }
+        f.frame(1, changed: [0, 0, 400, 250])
+        f.deliver("c1", "click 50 50", frame: 1)
+        let c1 = await waitFor(f, "c1")
+        #expect(c1?.ok == false && c1?.error == "protected_app")
+        #expect(f.done.value["c1"]?.localNote == "System Settings is protected")
+        #expect(asked.count == 1 && asked[0] != nil && f.poster.log.isEmpty)
+        #expect(!ClientSession.drivesInput(.open(target: "Zed")) && ClientSession.drivesInput(.press(keys: ["a"])))
     }
 }

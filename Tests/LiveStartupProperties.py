@@ -59,7 +59,7 @@ final class Capturer {
     let queue = Queue(), clock = Clock(), display = 1
     var lastRegionCheck = 0.0, lastCallback = 0.0
     var drawObserver: NSObjectProtocol?, watchdog: DispatchSourceTimer?
-    var snapshotFilter: Int?, nextDrawFilter: Int?, onGap: (() -> Void)?, onError: ((String) -> Void)?
+    var snapshotFilter: Int?, nextDrawFilter: Int?, onGap: (() -> Void)?, gapReason = "", onError: ((String) -> Void)?
     func configuration(for display: Int) -> Int { display }
     func wireMaskLog() { Schedule.record("mask") }
     func startWatchdog() { Schedule.record("watchdog") }

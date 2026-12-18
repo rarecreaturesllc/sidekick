@@ -115,6 +115,10 @@ public struct SessionEvents {
     /// points, no buttons. Check authorization on every frame, throw to abort.
     public var approach: (@MainActor (CGPoint, () -> Bool) async throws -> Void)?
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
+    /// Input the host never lets the planner drive: return the app's name
+    /// when the command would act in it (in front, or under the point in
+    /// Quartz global points). Refused as `protected_app`, posting nothing.
+    public var protectedTarget: ((Command, CGPoint?) -> String?)?
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
     public var liveState: (LiveState) -> Void = { _ in }
@@ -577,8 +581,23 @@ public final class ClientSession {
             guard let self else { return }
             self.dispatchLock.withLock {
                 guard self.captureID == source else { return }
-                self.invalidateScreen("lost_screen")
+                self.invalidateScreen(c?.gapReason ?? "lost_screen")
                 if c?.stopped != false { self.captureID = nil }
+            }
+        }
+        // A brief password-check hold (System Settings answers Accessibility
+        // slowly, so its focus check times out now and then): no new sample
+        // until it passes, but frames already sent were still the screen.
+        // They need a newer sample showing their target unchanged
+        // (`revalidation`) instead of failing for good as before (0.2.40:
+        // every command with System Settings in front failed lost_screen).
+        c.onPause = { [weak self] why in
+            guard let self else { return }
+            self.dispatchLock.withLock {
+                guard self.captureID == source else { return }
+                self.lastGap = self.clock.now()
+                self.gapCause = "frames_paused:\(why)"
+                self.sampleGapThrough = self.lastFrameSeq
             }
         }
         c.seq = dispatchLock.withLock {
@@ -1068,7 +1087,10 @@ public final class ClientSession {
         lastGap = clock.now()
         invalidThrough = lastFrameSeq
         invalidCause = cause
+        gapCause = cause
     }
+    /// Why `lastGap` last moved, for diagnostics.
+    private var gapCause = "lost_screen"
     /// Why `invalidThrough` last moved, for diagnostics.
     private var invalidCause = "gap_invalidated"
 
@@ -1098,7 +1120,7 @@ public final class ClientSession {
         }
         if let held = framesHeld { return "frames_held:\(held.why)" }
         guard let t = screenSample else { return "no_sample" }
-        if t <= lastGap { return "lost_screen" }
+        if t <= lastGap { return gapCause }
         if t > now { return "sample_future" }
         if now - t > within { return String(format: "sample_old:%.1fs", now - t) }
         return nil
@@ -1597,11 +1619,13 @@ public final class ClientSession {
         // still decides whether it may run). Not while frames are held or
         // the screen is lost, blanked or locked.
         case .open:
+            // Only the screen now matters, not whether its planned frame
+            // predates a gap: waits (awaitSample) while the screen is lost.
             return dispatchLock.withLock {
                 if let held = framesHeld { return (.stale, "frames_held:\(held.why)") }
                 guard config.captureEnabled else { return (.valid, nil) }
-                if let seq, seq <= invalidThrough { return (.stale, invalidCause) }
-                guard let t = screenSample, t > lastGap else { return (.stale, "lost_screen") }
+                guard let t = screenSample else { return (.unsampled, "no_sample") }
+                if t <= lastGap { return (.unsampled, gapCause) }
                 return (.valid, nil)
             }
         default: break
@@ -1637,6 +1661,14 @@ public final class ClientSession {
             let planned = seq.flatMap { sampled[$0] }.map { now - $0 } ?? .infinity
             let newest = screenSample.map { now - $0 } ?? .infinity
             return "frame_age " + Self.seconds(planned) + " · sample_age " + Self.seconds(newest)
+        }
+    }
+
+    /// Pointer, key and text input (not opening an app by name or releasing held input).
+    static func drivesInput(_ command: Command) -> Bool {
+        switch command {
+        case .open, .release, .releaseMouse, .wait: return false
+        default: return !command.isGuideSafe && !command.isShow
         }
     }
 
@@ -1693,6 +1725,11 @@ public final class ClientSession {
             guard let self, self.generation == ticket, self.inFlight?.cmd_id == cmd.cmd_id else { return }
             let now = self.clock.now()
             let (verdict, why): (FrameCheck, String) = self.dispatchLock.withLock {
+                if case .open = command {
+                    if let held = self.framesHeld { return (.stale, "frames_held:\(held.why)") }
+                    guard let t = self.screenSample else { return (.unsampled, "no_sample") }
+                    return t > self.lastGap ? (.valid, "") : (.unsampled, self.gapCause)
+                }
                 guard let seq = cmd.frame_seq, let mapping = self.frames[seq] else { return (.stale, "no_frame") }
                 guard self.latest == mapping else { return (.stale, "mapping_changed") }
                 if let held = self.framesHeld { return (.stale, "frames_held:\(held.why)") }
@@ -1841,6 +1878,20 @@ public final class ClientSession {
                                     entry: entry, verifyReturn: verifyReturn)
             }
             return
+        }
+        if let check = events.protectedTarget, Self.drivesInput(command) {
+            var point: CGPoint? = entry?.snapshot.center.map { CGPoint(x: $0.x, y: $0.y) }
+            if point == nil, let p = command.point, let m = mapping {
+                let g = m.toGlobal(Double(p.x), Double(p.y))
+                point = CGPoint(x: g.x, y: g.y)
+            }
+            if let app = check(command, point) {
+                var out = ExecOutcome(ok: false, error: "protected_app", via: "none")
+                out.localNote = "\(app) is protected"
+                out.diagnostic = "protected_app"
+                finish(cmd, out)
+                return
+            }
         }
         if config.yieldsToUser {
             switch yieldCheck(cmd, command) {

@@ -83,6 +83,8 @@ import SwiftUI
   @Published var listening = false {
     didSet {
       if !listening && !working { guardrail.stop() }
+      // The session ended: the warm planner goes on the short timer.
+      if !listening && oldValue && plannerIdle != nil { evictPlannerWhenIdle() }
     }
   }
   @Published var sharing = false
@@ -415,7 +417,7 @@ import SwiftUI
   private var loopDetected = false
   /// The same line failing with the same error, in a row this turn. Process-local hash only.
   private var failureStreak: (line: Int, verb: String, code: String, count: Int)?
-  static let repeatedFailureLimit = 3
+  nonisolated static let repeatedFailureLimit = 3
   private var slowTurn: Task<Void, Never>?
 
   func trace(_ stage: String, _ detail: String = "", suspected: Bool = false) {
@@ -463,6 +465,33 @@ import SwiftUI
     if code == "timeout", !message.isEmpty { return "\(outcome): \(message)" }
     guard let streak else { return "\(outcome). Please try again." }
     return "\(outcome): \(failureReason(verb: streak.verb, code: streak.code, count: streak.count)). Please try again."
+  }
+
+  static func protectedMessage(_ name: String) -> String {
+    "I can’t click or type in \(name). Sidekick never controls protected apps like System Settings, Passwords or Keychain Access."
+  }
+
+  /// A protected app the planner's input would land in: the frontmost app,
+  /// or the owner of the topmost window under `point` (Quartz global
+  /// points), such as an authentication dialog. Sidekick's own windows are skipped.
+  nonisolated static func protectedApp(at point: CGPoint?) -> String? {
+    if let front = NSWorkspace.shared.frontmostApplication,
+       LiveAppCatalog.protectedApps.contains(front.bundleIdentifier ?? "") {
+      return front.localizedName ?? "this app"
+    }
+    guard let point, let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                              kCGNullWindowID) as? [[String: Any]] else { return nil }
+    let me = ProcessInfo.processInfo.processIdentifier
+    for w in windows {
+      guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+            (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+            let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+            CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(point)
+      else { continue }
+      let app = NSRunningApplication(processIdentifier: pid)
+      return LiveAppCatalog.protectedApps.contains(app?.bundleIdentifier ?? "") ? (app?.localizedName ?? "this app") : nil
+    }
+    return nil
   }
 
   static func waitsForUser(_ code: String) -> Bool { code == "user_active" || code == "user_active_partial" }
@@ -1005,9 +1034,17 @@ import SwiftUI
         let hint = Self.hint(command) else { return }
       self.showAction(hint)
     }
+    // A simulation posts nothing, so it needs no refusal.
+    if mode == .drive && !demo { session.events.protectedTarget = { _, point in Self.protectedApp(at: point) } }
     session.events.commandDone = { [weak self] command, result in
       guard let self, self.generation == id else { return }
       self.recordAction(command, result)
+      if result.error == "protected_app" {
+        // Never driven: say so at once instead of letting the planner retry.
+        let name = result.localNote.map { String($0.dropLast(" is protected".count)) } ?? "that app"
+        self.end(Self.protectedMessage(name), outcome: "Protected app")
+        return
+      }
       if let streak = self.failureStreak, streak.count >= Self.repeatedFailureLimit {
         // The planner would keep sending it until it ran out of turns.
         self.trace("Repeated failure", "\(streak.verb) failed \(streak.count) times · \(streak.code)", suspected: true)
@@ -1398,10 +1435,18 @@ import SwiftUI
     return true
   }
 
+  /// How long an idle planner (and its loaded model) stays: within a
+  /// listening Live session the next task should not reload the model
+  /// (about 9 s for the 26B model). Memory pressure, a question (which
+  /// uses the separate local worker) and the session's end still close it.
+  nonisolated static func plannerKeepWarm(listening: Bool) -> Int { listening ? 90 : 18 }
+
   func evictPlannerWhenIdle() {
     guard !demo else { return }
+    plannerIdle?.cancel()
+    let seconds = Self.plannerKeepWarm(listening: listening)
     plannerIdle = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(18)) } catch { return }
+      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
       guard let self, !self.working else { return }
       self.closePlanner()
       if self.status == "Done" { self.status = "Ready" }
@@ -1467,6 +1512,7 @@ import SwiftUI
       == "Stopped: “open” kept failing because the screen changed or was not captured in time. Please try again.")
     precondition(plannerFailureOutcome("max_turns") == "Ran out of steps before finishing")
     precondition(plannerFailureOutcome("model_error") == nil)
+    precondition(plannerKeepWarm(listening: true) > plannerKeepWarm(listening: false))
     precondition(plannerFailureMessage("Ran out of steps before finishing", code: "max_turns", message: "x",
                                        streak: ("click", "stale_target", 1))
       == "Ran out of steps before finishing: “click” failed because the screen changed or was not captured in time. Please try again.")

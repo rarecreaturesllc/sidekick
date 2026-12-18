@@ -54,7 +54,7 @@ enum DispatchQueue {
     }
 }
 final class ScreenCapturer {
-    var seq: UInt32 = 0, stopped = false, onGap: (() -> Void)?
+    var seq: UInt32 = 0, stopped = false, onGap: (() -> Void)?, gapReason = "lost_screen", onPause: ((Int) -> Void)?
     let emit: (CapturedFrame) -> Void
     init(options: Mode, clock: Clock, emit: @escaping (CapturedFrame) -> Void) { self.emit = emit }
 }
@@ -131,7 +131,7 @@ struct Gate { func reset() {} }
 final class Stream {
     let options = (mode: Mode.screen, heartbeat: 1.0), clock = Clock(), gate = Gate()
     var newestScreenSample = 9.0, lastDeliveredCapture: Double? = 8, screenGap = -Double.infinity
-    var onGap: (() -> Void)?, reads = 0
+    var onGap: (() -> Void)?, reads = 0, gapReason = ""
     // GAP
     func receive(_ info: [Key:Any]?, _ sb: Sample) {
         // METADATA

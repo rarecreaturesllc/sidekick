@@ -85,4 +85,6 @@ public struct FrameGate {
     }
 
     public mutating func reset() { last = nil }
+    /// Measure against this earlier, published picture again.
+    public mutating func restore(_ grid: [UInt8]?) { last = grid }
 }
