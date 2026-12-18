@@ -150,9 +150,22 @@ extension LiveNative {
 
   /// The window's page is on the requested site (`reachedSite`). It may
   /// still be loading: a visit is checked for the navigation, and a heavy
-  /// front page stays busy for seconds after it shows.
-  nonisolated static func showsSite(_ destination: URL, in window: AXNode) -> Bool {
-    (try? Control.pageMatches(in: window, loading: true) { reachedSite(destination, $0) }) == true
+  /// front page stays busy for seconds after it shows. `stale`: the page
+  /// that was already on the site before the request is not proof of it.
+  nonisolated static func showsSite(_ destination: URL, in window: AXNode, stale: AXNode? = nil) -> Bool {
+    (try? Control.pageMatches(in: window, loading: true, area: { area in
+      stale.map { !CFEqual($0.element, area.element) } ?? true
+    }) { reachedSite(destination, $0) }) == true
+  }
+
+  /// The web area that already shows the requested site, if any. Any match
+  /// counts, even one in an incomplete scan: this only ever withholds proof.
+  nonisolated static func siteArea(_ destination: URL, in window: AXNode) -> AXNode? {
+    var shown: AXNode?
+    _ = try? Control.pageMatches(in: window, loading: true, area: { shown = $0; return true }) {
+      reachedSite(destination, $0)
+    }
+    return shown
   }
 
   private struct Control: @unchecked Sendable {
@@ -269,7 +282,9 @@ extension LiveNative {
     /// Shared by same-site clicks and approved direct URL opens. Safari puts
     /// the visible document beneath a tab group distinct from the tab strip.
     /// `loading`: a page that is still loading counts (its document is already the new one).
-    static func pageMatches(in window: AXNode, loading: Bool = false, matches: (CFTypeRef?) -> Bool) throws -> Bool {
+    /// `area`: a further test of the matching web area itself.
+    static func pageMatches(in window: AXNode, loading: Bool = false, area: (AXNode) -> Bool = { _ in true },
+                            matches: (CFTypeRef?) -> Bool) throws -> Bool {
       guard let bounds = window.frame else { return false }
       let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXHiddenAttribute, kAXChildrenAttribute,
         kAXModalAttribute, "AXARIARole"] as CFArray
@@ -290,7 +305,7 @@ extension LiveNative {
           guard !found, node.frame.map({ !$0.isEmpty && bounds.intersects($0) }) != false,
             loading || node.attr(kAXElementBusyAttribute) as? Bool != true else { return false }
           let observed = node.attr(kAXURLAttribute) ?? node.attr(kAXDocumentAttribute)
-          guard matches(observed) else { return false }
+          guard matches(observed), area(node) else { return false }
           found = true
           continue
         }

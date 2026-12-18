@@ -161,6 +161,17 @@ extension LiveNative {
       precondition(!Self.reachedSite(page, other as CFString), other)
     }
     precondition(!Self.reachedSite(URL(string: "https://www.")!, "https://www./" as CFString))
+    precondition(Self.reachedSite(site, URL(string: "https://www.cnbc.com/")! as CFURL))
+    for elsewhere in ["https://www.cnbc.com:443/", "https://www.www.cnbc.com/", "ftp://cnbc.com/", "https://cnbc.co/"] {
+      precondition(!Self.reachedSite(site, elsewhere as CFString), elsewhere)
+    }
+    // Finder on macOS 27: a window newly titled with the folder's name.
+    precondition(Self.openedFolder(name: "Desktop", title: "Desktop", before: nil))
+    precondition(Self.openedFolder(name: "Desktop", title: "Desktop", before: "Downloads"))
+    for (name, title, before) in [("Desktop", "Desktop", "Desktop"), ("Desktop", "Documents", nil),
+                                  ("Desktop", "desktop", nil), ("Desktop", "Desktop — Local", nil), ("", "", nil)] {
+      precondition(!Self.openedFolder(name: name, title: title, before: before), title)
+    }
     precondition(Self.safeWebText("blue 💙 42"))
     for prefix in ["", "A", "💻", "👩🏽‍💻"] {
       for scalar in ["\u{200B}", "\u{200C}", "\u{200D}", "\u{202E}", "\u{2069}", "\u{FEFF}"] {

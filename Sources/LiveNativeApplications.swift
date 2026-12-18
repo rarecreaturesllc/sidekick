@@ -268,6 +268,11 @@ extension LiveNative {
     // A cold launch (Spotify took over 1.5 s) activates only once it has
     // finished launching: give it longer before calling focus uncertain.
     let cold = !NSRunningApplication.runningApplications(withBundleIdentifier: app.id).contains { !$0.isTerminated }
+    // What the app's focused window showed before the request: an
+    // observation that was already true then is not proof of this request.
+    let before: Shown? = if let resource, pane == nil, !cold, AXIsProcessTrusted() {
+      try await Self.background { Self.shown(app.id, resource) }
+    } else { nil }
     let opened = try await LaunchReceipt().wait(for: app, urls: resource.map { [$0] } ?? [], run: run)
     let focusWait = Self.focusWait(cold: cold, finishedLaunching: opened.isFinishedLaunching)
     guard opened.bundleIdentifier == app.id, opened.bundleURL?.resolvingSymlinksInPath().path == app.url.path,
@@ -281,6 +286,13 @@ extension LiveNative {
     guard AXIsProcessTrusted() else { return }
     let pid = opened.processIdentifier
     let web = pane == nil && !resource.isFileURL
+    let prior = before?.pid == pid ? before : nil
+    // Unknown when the app was running but its window couldn't be read first.
+    let baseline = cold || prior != nil
+    let folderName = app.id == Self.finderID && resource.isFileURL
+      ? FileManager.default.displayName(atPath: resource.path) : ""
+    // The trace's stages split the open request (through focus) from the evidence wait.
+    run.didDispatch()
     run.verified = try await Self.until(web ? 1750 : 650) {
       try run.require(app.id)
       guard opened.isActive, NSWorkspace.shared.frontmostApplication == opened
@@ -290,17 +302,46 @@ extension LiveNative {
         if let pane { return window.title == pane }
         if resource.isFileURL {
           let document = window.attr(kAXDocumentAttribute) ?? window.attr(kAXURLAttribute)
-          return Self.fileURL(document)?.resolvingSymlinksInPath().path == resource.resolvingSymlinksInPath().path
+          if document != nil && (document as? String)?.isEmpty != true {
+            return Self.fileURL(document)?.resolvingSymlinksInPath().path == resource.resolvingSymlinksInPath().path
+          }
+          // macOS 27 Finder reads an empty AXDocument. Its window title is the
+          // folder's display name: proof only in a window that didn't already show it.
+          let same = prior?.window.map { CFEqual($0.element, window.element) } == true
+          return baseline && Self.openedFolder(name: folderName, title: window.title, before: same ? prior?.title : nil)
         }
         // A visit is proved by the navigation, not by the page finishing: the
         // window's page is on the requested site (https, www. and a front
         // page redirect included), even while it is still loading.
-        guard Self.showsSite(resource, in: window),
+        guard Self.showsSite(resource, in: window, stale: prior?.page),
               let current = Target.focusedWindow(pid) else { return false }
         return CFEqual(current.element, window.element) && Target.normal(current, pid: pid)
       }
     }
     if web && run.verified { try run.require(opened) }
+  }
+
+  /// The app's focused window before an open request, and the page in it
+  /// that already showed the requested site.
+  struct Shown: @unchecked Sendable {
+    let pid: pid_t
+    let window: AXNode?
+    let title: String
+    let page: AXNode?
+  }
+
+  nonisolated static func shown(_ id: String, _ resource: URL) -> Shown? {
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
+    guard running.count == 1, let pid = running.first?.processIdentifier else { return nil }
+    let window = Target.focusedWindow(pid)
+    return Shown(pid: pid, window: window, title: window?.title ?? "",
+                 page: resource.isFileURL ? nil : window.flatMap { siteArea(resource, in: $0) })
+  }
+
+  /// A Finder window titled with the folder's display name, unless that same
+  /// window (`before`: its title then) already showed that name.
+  nonisolated static func openedFolder(name: String, title: String, before: String?) -> Bool {
+    !name.isEmpty && title == name && before != name
   }
 
   /// "Go to cnbc.com" asks for the site, and the browser lands on its https,
