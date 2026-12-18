@@ -319,6 +319,14 @@ extension LiveController {
         }
       }
       return true
+    case .planner where builtIn && LivePlanBuilder.readsScreen(value):
+      // A read-only request gets the same screenshot answer as a question,
+      // without starting the planner and its pointer controls.
+      performance.routed(.localAnswer, ms: routeMS)
+      closePlanner()
+      status = "Thinking"
+      execution = Task { [weak self] in await self?.answerQuestion(value, id: id) }
+      return true
     default:
       performance.routed(.planner, ms: routeMS)
       performance.fallbacks += 1

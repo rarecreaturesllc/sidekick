@@ -602,6 +602,12 @@ import SwiftUI
       log.finish(requestID, "Live control")
       return
     }
+    // "Actually, open Notes instead" replaces the running task rather than
+    // waiting behind it. Objectives still require an explicit pause.
+    if working, objective == nil, !queued, LiveRouter.supersedes(value) {
+      trace("Correction", "Cancelled the running task for the new request")
+      end("Cancelled")
+    }
     if working && objective != nil {
       if !fromSpeech && !queued && draft.isEmpty { draft = value }
       if fromSpeech { onFailedTurn?(requestID) }

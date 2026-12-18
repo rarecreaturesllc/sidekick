@@ -20,6 +20,16 @@ import Foundation
                       options: .regularExpression) != nil
   }
 
+  /// "Read the error and explain it", "summarize this page": an answer about
+  /// the screen, with no step that changes anything.
+  static func readsScreen(_ raw: String) -> Bool {
+    let text = String(raw.prefix(160)).lowercased()
+    return text.range(of: #"^(?:(?:please|can you|could you) )?(?:read|explain|describe|summari[sz]e|translate|tell me (?:about|what))\b"#,
+                      options: .regularExpression) != nil &&
+      text.range(of: #"\b(?:into|type|write|paste|put|insert|create|new|open|save|send|click|press|then|email|reply|post)\b"#,
+                 options: .regularExpression) == nil
+  }
+
   static func detect(_ raw: String, route: LiveRoute) -> LiveObjectiveRequest? {
     // Keep literal arguments, quoted commands and negative instructions inert.
     guard case .planner = route, !isQuestion(raw) else { return nil }

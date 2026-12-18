@@ -139,7 +139,32 @@ enum LiveRouter {
     #"\b(?:don['’]?t|do not|not|never|no|without|avoid|"# +
     #"refrain from|hold off on|leave (?:[\p{L}\p{N}'’-]+ ){1,6}(?:alone|untouched)|"# +
     #"shouldn['’]?t|mustn['’]?t|can['’]?t|cannot|won['’]?t|isn['’]?t|if|unless|would have|instead of)\b"#)
+  /// "Don't search", "never click", "leave my draft alone": an instruction
+  /// not to act, anywhere in the request. Plain "not"/"can't" inside a
+  /// sentence to write ("I can't make it") is content for the planner.
+  private static let imperativeNegation = Pattern(
+    #"(?:^|[,;.!—–] *|\b(?:and|but|then|just) )(?:don['’]?t|do not|dont|never|no|not|avoid|refrain from|hold off|stop|nothing)\b|"# +
+    #"\bleave (?:[\p{L}\p{N}'’-]+ ){1,6}(?:alone|untouched|as is)\b"#)
+  /// Waiting for a signal, an approval or a later time is not a request to act now.
+  private static let deferral = Pattern(
+    #"\b(?:later|someday|tomorrow|tonight|wait for|with approval|ask me|ask first|at \d|in \d+ (?:minutes?|hours?)|"# +
+    #"once (?:i|we)(?:['’]ve| have)? (?:confirm(?:ed)?|approv(?:e|ed)|say|give|given|agree|agreed)|"# +
+    #"on (?:my|our) (?:command|signal|say[ -]so)|(?:pending|subject to|with) (?:my|our) (?:approval|permission|confirmation)|"# +
+    #"till (?:i|we)|until (?:i|we)|when (?:i|we) (?:say|tell|confirm|agree))\b"#)
+  /// Verbs whose effect cannot be taken back. A negated or conditional
+  /// request naming one stays inert instead of reaching the planner.
+  fileprivate static let irreversible = Pattern(
+    #"\b(?:delete|remove|erase|trash|empty|wipe|destroy|discard|overwrite|format|send|submit|post|publish|share|"# +
+    #"reply|forward|email|message|text|call|buy|purchase|order|pay|transfer|checkout|check out|subscribe|unsubscribe|close|"# +
+    #"approve|allow|accept|confirm|grant|authorize|sign (?:in|out|up)|log (?:in|out)|install|uninstall|quit|"# +
+    #"shut down|restart|reset|revoke|cancel (?:my|the|a) (?:subscription|order|account))\b"#)
   private static let correction = Pattern(#"^(.+?)(?:,? +actually,? +|(?:,| [—–-]) +(?:no|i mean),? +)(.+?)(?: +instead)?$"#)
+  private static let correctionTail = Pattern(#"^(.+?)[,]? +instead[.!]?$"#)
+  /// A correction spoken while a task runs replaces that task.
+  static func supersedes(_ text: String) -> Bool {
+    text.range(of: #"^(?:actually|no[,.] |instead[, ]|wait[,.] (?:actually )?|i mean[, ])"#,
+               options: [.regularExpression, .caseInsensitive]) != nil
+  }
   private static let reversal = Pattern(#"^(?:do not|don't|dont) (.+?), +(.+?) instead$"#)
   private static let vetoTail = Pattern(#"^(.+?),? +(?:but |and )?(?:don['’]?t|do not) +paste(?: it| that)?(?: yet)?$"#)
   // Unquoted open-ended slots must not swallow a condition, second command,
@@ -176,6 +201,7 @@ enum LiveRouter {
   }
 
   private static let literalStart = Pattern(#"^(type|insert|enter the text|replace (?:the |this |my )?(?:selected text|selection|highlighted text) with)(?: +(the (?:words?|text|phrase|sentence)|exactly))?[:, ]+(.+)$"#)
+  private static let placedPayload = Pattern(#"\s(?:in|into|inside|on)\s+(?:the|this|that|my|a|an)\s+(?:[\p{L}\p{N}'’-]+\s+){0,4}(?:field|box|bar|input|area|editor|document|doc|window|tab|form|cell|column|row|note|file)$"#)
   private static let typedTask = Pattern(#"^(?:what i|this out|the following|a specified|an authorized|a new|that$|this$|it$|(?:a |an |my |your |some |that |this |the )?(?:reply|response|message|email|letter|password|address|code|draft|article|essay|report|summary|document|paragraph|prompt|command|selection|clipboard|api key|credentials?))\b"#)
   private static let compound = Pattern(#"(?:,?(?<!\s)\s++(?:and(?:\s++then)?|then)\s++|[,;.]\s++(?:then\s++)?)(?=(?:please |open |launch |start |bring |switch |take |go |visit |click |focus |select |scroll |refresh|reload|find |search |zoom |show |hide |move |make |copy|paste|cut|undo|redo|save|set |mute|unmute|increase |decrease |play|pause|next |previous |new |create |type |insert |replace |rename |maximize|minimize|close |reopen |stop|cancel|wait|resume))"#)
   private static let urlSpelling = Pattern(#"\bu\.? *r\.? *l\.?\b"#)
@@ -345,14 +371,19 @@ enum LiveRouter {
     var request = raw
     var politeQuestion = false
     var gerund = false
+    var corrected = false
     for _ in 0..<6 {
       guard let match = prefix.match(request) else { break }
       let opening = match[0].lowercased()
       if opening.contains(" you") { politeQuestion = true }
       if opening.contains("you mind") { gerund = true }
+      if opening.hasPrefix("actually") { corrected = true }
       request = String(request.dropFirst(match[0].count))
     }
     guard !request.isEmpty else { return malformed }
+    // "Actually, open Notes instead" is the whole new request. The earlier
+    // one is cancelled by the caller (supersedes), not combined with it.
+    if corrected, let tail = correctionTail.match(request) { request = tail[1] }
     if politeQuestion && request.hasSuffix("?") { request.removeLast() }
     if let scalar = request.unicodeScalars.first, quotedIntro.contains(scalar) { return negative }
 
@@ -388,8 +419,16 @@ enum LiveRouter {
             case .openApp = first, case .openApp = second, first != second else { return malformed }
       return .actions([second])
     }
-    if negation.matches(key) && !link.matches(request) { return negative }
-    if condition.matches(key), !link.matches(request), !unquoteAfterVerb(request) { return negative }
+    // A negation or condition is a task for the screen planner, which reads
+    // the whole sentence and asks before anything irreversible. Keep the
+    // veto where the request itself is "don't ..." or names an irreversible
+    // action, since a small model can drop the "not".
+    if negation.matches(key) && !link.matches(request) {
+      return imperativeNegation.matches(key) || deferral.matches(key) || irreversible.matches(key) ? negative : .planner
+    }
+    if condition.matches(key), !link.matches(request), !unquoteAfterVerb(request) {
+      return deferral.matches(key) || irreversible.matches(key) ? negative : .planner
+    }
     if let match = simple(key, raw: request) { return match }
     // Decline cancelled or scoped searches even when an earlier clause is not actionable.
     if embeddedSearch.matches(key),
@@ -562,9 +601,22 @@ enum LiveRouter {
       label.removeLast()
     }
     guard !(field && press), field || label != "message" else { return malformed }
-    if field || (!press && fieldLabels.contains(label)) { return checked(.focusField(label)) }
-    return checked(.click(label))
+    if field || (!press && fieldLabels.contains(label)) {
+      let action = LiveAction.focusField(label)
+      return action.isValid ? .actions([action]) : standalone ? .planner : malformed
+    }
+    // Only listed navigation labels get a direct AXPress. Any other named
+    // control is a task for the screen planner, whose safety gate asks
+    // before a Send, Delete, Pay or similar press.
+    let action = LiveAction.click(label)
+    if action.isValid { return .actions([action]) }
+    // Never hand a permission or approval prompt to a model.
+    // A second step hidden in the label ("details then delete my account")
+    // is not a plain click either.
+    return standalone && !permissionLabel.matches(label) && !followup.matches(label) && !condition.matches(label)
+      ? .planner : malformed
   }
+  private static let permissionLabel = Pattern(#"\b(?:allow|approve|accept|grant|authori[sz]e|trust|confirm|agree|continue|open anyway)\b"#)
 
   // Only printable ASCII with single, interior spaces. Every other input
   // still takes the Unicode whitespace, control and punctuation rules.
@@ -627,6 +679,8 @@ enum LiveRouter {
     } else {
       guard !containsQuote(body) else { return malformed }
       if !explicit {
+        // "Type John in the name field" names a destination, not literal text.
+        if placedPayload.matches(body) { return .planner }
         guard body.utf8.count <= 512, !body.hasSuffix("?"), !compound.matches(body),
           !correction.matches(body), !negation.matches(body), !condition.matches(body),
           !followup.matches(body), !indirect.matches(body), !typedTask.matches(body),

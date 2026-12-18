@@ -56,6 +56,46 @@ import FreefallClient
     }
   }
 
+  /// The whole main display, for questions about the screen rather than one
+  /// window ("what's in the upper-right corner?"). Sidekick and protected apps
+  /// are left out of the image; a secure field anywhere in front refuses.
+  static func displaySnapshot(authorizing: @escaping @MainActor () -> Bool) async throws -> Data {
+    let failure = LiveFailure("I can't look at the whole screen while a password or protected app is in front.")
+    guard authorizing(), CGPreflightScreenCaptureAccess(), !IsSecureEventInputEnabled() else { throw failure }
+    let front = NSWorkspace.shared.frontmostApplication
+    guard !LiveAppCatalog.protectedApps.contains(front?.bundleIdentifier ?? "") else { throw failure }
+    func clear() async throws -> Bool {
+      try await LiveNative.background {
+        guard !IsSecureEventInputEnabled(),
+              case .mask(let bounds) = SecureFieldMask.shared.verdict(.screen(front: front?.processIdentifier))
+        else { return false }
+        return bounds.isEmpty
+      }
+    }
+    guard try await clear(), authorizing() else { throw failure }
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    let main = CGMainDisplayID()
+    guard let display = content.displays.first(where: { $0.displayID == main }) ?? content.displays.first
+    else { throw failure }
+    let hidden = content.applications.filter {
+      $0.processID == getpid() || LiveAppCatalog.protectedApps.contains($0.bundleIdentifier)
+    }
+    let filter = SCContentFilter(display: display, excludingApplications: hidden, exceptingWindows: [])
+    let config = SCStreamConfiguration()
+    let scale = min(1.0, min(1600 / CGFloat(display.width), 1000 / CGFloat(display.height)))
+    config.width = max(1, Int(CGFloat(display.width) * scale))
+    config.height = max(1, Int(CGFloat(display.height) * scale))
+    config.showsCursor = false
+    let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    // The scan is cached and refreshed in the background: check again after capture.
+    guard try await clear(), authorizing(), NSWorkspace.shared.frontmostApplication == front else { throw failure }
+    return try await LiveNative.background {
+      guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.82])
+      else { throw failure }
+      return jpeg
+    }
+  }
+
   // Only the model receives the bytes. The cache retains local evidence, never the image.
   static func snapshot(_ id: String, matching prior: Evidence? = nil,
                        authorizing: @escaping @MainActor () -> Bool) async throws -> (image: Data, evidence: Evidence) {

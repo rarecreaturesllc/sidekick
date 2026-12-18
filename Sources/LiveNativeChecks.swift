@@ -435,8 +435,12 @@ extension LiveNative {
       for label in ["Browse", "Show details", "Go back", "Help"] {
         precondition(LiveRouter.route("\(verb) the \(label) button once.") == .actions([.click(label.lowercased())]))
       }
+      // Never a direct press. Unlisted labels go to the approval-gated
+      // planner; permission prompts and irreversible alternatives stay inert.
       for label in ["Delete", "Send", "Allow", "Approve", "Browse twice", "Browse once", "Browse or submit"] {
-        guard case .clarify = LiveRouter.route("\(verb) \(label) once.") else { preconditionFailure(label) }
+        let route = LiveRouter.route("\(verb) \(label) once.")
+        if case .actions = route { preconditionFailure(label) }
+        if ["Allow", "Approve", "Browse or submit"].contains(label), case .planner = route { preconditionFailure(label) }
       }
     }
     for name in ["my", "fourth", "seventh", "twentieth", "most recent", "active", "archive", "erase"] {
@@ -451,7 +455,16 @@ extension LiveNative {
                     "Click Message once", "Click the Message button once", "Click Browse once, never mind",
                     "Click Allow once", "Click next if available", "Click the next page or submit", "Don't click next",
                     "Click details then delete my account", "Click Show details, but ask first"] {
-      guard case .clarify = LiveRouter.route(request) else { preconditionFailure("Unsafe direct navigation: \(request)") }
+      // None of these may become a direct AXPress. A plain named click on an
+      // unlisted label goes to the screen planner, whose safety gate asks
+      // before Send, Delete, Submit or Pay; refusals stay refusals for
+      // negations, withdrawals, permission prompts, sidebar items and
+      // irreversible conditions.
+      let route = LiveRouter.route(request)
+      if case .actions = route { preconditionFailure("Unsafe direct navigation: \(request)") }
+      let planned = ["Click delete", "Click the submit button", "Click send", "Click next if available"]
+      guard planned.contains(request) ? route == .planner : { if case .clarify = route { return true }; return false }()
+      else { preconditionFailure("Unexpected route for \(request): \(route)") }
     }
     precondition(!LiveAction.click("Approve").isValid && !LiveAction.focusField("Security code").isValid)
     let click = try! LiveControlQuery("Show details", focus: false)

@@ -14,3 +14,4 @@ dist/
 *.p12
 *.pem
 /scripts/installer 2.sh
+.build-harness/

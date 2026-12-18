@@ -189,7 +189,12 @@ import Foundation
     for label in ["Show details", "Browse", "Next page"] {
       expect("Select the \(label) button.", .actions([.click(label.lowercased())]))
     }
-    for label in ["Send", "Confirm", "Buy", "Delete", "Allow access"] {
+    // Never a direct press. Send, Buy and Delete go to the screen planner,
+    // whose safety gate asks first; approval prompts are never delegated.
+    for label in ["Send", "Buy", "Delete"] {
+      guard LiveRouter.route("Select the \(label) button") == .planner else { preconditionFailure(label) }
+    }
+    for label in ["Confirm", "Allow access"] {
       guard case .clarify = LiveRouter.route("Select the \(label) button") else { preconditionFailure(label) }
     }
     for noun in ["conversation", "chat", "thread"] {

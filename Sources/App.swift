@@ -67,6 +67,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var pendingVoice: Task<Void, Never>?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    #if SIDEKICK_LIVE_HARNESS
+    if CommandLine.arguments.contains("--live-harness") { LiveHarness.start(); return }
+    #endif
     if CommandLine.arguments.contains("--test-diagnostics") {
       Task {
         do {
