@@ -13,8 +13,10 @@ import FreefallClient
     let document: Int
     let digest: String
 
+    // Small models often add a period or change case ("Yes."). Accept a bare
+    // yes with trailing punctuation only. Anything longer stays negative.
     static func positive(_ answer: String) -> Bool {
-      answer.trimmingCharacters(in: .whitespacesAndNewlines) == "YES"
+      answer.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).uppercased() == "YES"
     }
 
     func accepts(_ answer: String, current: Self?) -> Bool {

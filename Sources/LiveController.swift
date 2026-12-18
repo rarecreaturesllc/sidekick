@@ -781,7 +781,10 @@ import SwiftUI
     }
     let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
     let url = URL(string: "ws://127.0.0.1:\(Int.random(in: 49152...65535))/v1/session")!
-    let args = ["--config", config.path, "--provider", spec, "--decider", "local", "--stt", "off", "--only-named-hosted"]
+    // The local decider abstains on step_done, so every Drive task would end "unverified".
+    // Judge completion with the same in-process vision model (weights are shared by path).
+    let decider = builtIn && !demo ? "local+verify:\(spec)" : "local"
+    let args = ["--config", config.path, "--provider", spec, "--decider", decider, "--stt", "off", "--only-named-hosted"]
     timeout = Task { [weak self] in
       try? await Task.sleep(for: .seconds(40))
       guard !Task.isCancelled, self?.generation == id else { return }

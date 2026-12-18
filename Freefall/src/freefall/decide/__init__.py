@@ -6,6 +6,8 @@ Specs:
   gemini-decision[:<model>]      Google Gemini Decisions API (gemini-decision-2
                                  by default, or gemini-decision-1); also
                                  spelled gemini:gemini-decision-2
+  local+verify:<provider spec>   local heuristics; step_done is judged visually
+                                 by the provider, e.g. local+verify:mlx:<model>
   structured:<provider spec>     JSON answers from any provider, e.g.
                                  structured:openrouter:google/gemini-2.5-flash
   jev[:<model>]                  TypeSafe Jev (optional)
@@ -37,6 +39,7 @@ DECIDERS: dict[str, str] = {
     # gemini:gemini-decision-2, spelled like openai:gpt-6-luna (public #1564, VIKSIT-GARG).
     "gemini": "gemini_decisions",
     "structured": "structured",
+    "local+verify": "verify",
     "jev": "jev",
     "typesafe": "jev",
     "nemotron": "nemotron",
