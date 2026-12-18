@@ -38,6 +38,12 @@ def target(cmd, frame):
 
 CLIPBOARD_NOTICE = "I copied a picture to your clipboard. It replaced what you had copied before."
 
+# A client that yields to the user (session.create yield_to_user) did not run
+# a line because the user was using the mouse or keyboard: nothing was posted,
+# the task goes on from a fresh look at the screen (session.user_active).
+USER_ACTIVE = "user_active"
+USER_ACTIVE_NOTE = "The user was using the mouse or keyboard, so that line did not run; look at the screen again and continue."
+
 # Windows Drive types one character per SendInput call with a 15 ms pause
 # (keys.rs TYPE_GAP_MS, public #939, #1129): 1,000 characters take about 15 s,
 # inside the 30 s the brain waits for a command. A longer line is refused here
@@ -680,7 +686,10 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
-            if error == "stale_target":
+            if error in ("stale_target", USER_ACTIVE):
+                if error == USER_ACTIVE:
+                    # Not a refusal: the next turn looks at the screen again.
+                    self.feedback.append(USER_ACTIVE_NOTE)
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:

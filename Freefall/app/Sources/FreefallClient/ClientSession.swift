@@ -44,6 +44,13 @@ public struct SessionConfig {
     /// Guide never acts, so the user's own clicks (following the pointer)
     /// never stop it.
     public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .background && mode != .guide) }
+    /// The user keeps working while the session acts (Sidekick Live). Their
+    /// input never stops a task: a command waits until they pause, and one
+    /// already posting is abandoned, its keys and buttons released, and given
+    /// back to the brain unrun (NACK user-input; the brain continues because
+    /// session.create says yield_to_user). Esc still interrupts and Esc twice
+    /// still stops everything. Off: input while busy is a takeover.
+    public var yieldsToUser = false
     /// How much pointer motion counts as a takeover (Settings > Safety).
     /// Applies in Drive and Dry-run; Background keeps Standard.
     public var pointerTolerance: PointerTolerance = .standard
@@ -120,6 +127,9 @@ public struct SessionEvents {
     public var reviewReturn: ((ConfirmRequest, @escaping ((() -> Bool)?) -> Void) -> Void)?
     public var cancelReturn: (() -> Void)?
     public var emergencyStop: () -> Void = {}
+    /// Yield mode: true once a command has waited `yieldLimit` for the user
+    /// to pause (shown as "Waiting for you to pause"), false when one runs.
+    public var yielding: (Bool) -> Void = { _ in }
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
     public init() {}
@@ -148,8 +158,10 @@ public final class ClientSession {
     private var escapeEpoch = UUID()
     private var pendingInput: (id: UUID, decision: InputArbiter.Decision)?
 
-    func observeDecision(_ decision: InputArbiter.Decision) {
+    func observeDecision(_ decision: InputArbiter.Decision, input: ObservedInput? = nil) {
         guard !stopped, decision != .ignore else { return }
+        // Yield mode: only Esc interrupts. Other input waits (userActivity).
+        if config.yieldsToUser, decision == .interrupt, !Self.isEscape(input) { return }
         if pendingInput != nil {
             if decision == .killAll { pendingInput?.decision = .killAll }
             return
@@ -163,6 +175,102 @@ public final class ClientSession {
             self.userInput(next.decision)
         }
     }
+    static func isEscape(_ input: ObservedInput?) -> Bool {
+        input?.kind == .keyDown && input?.keyCode == Keys.escapeKeyCode
+    }
+
+    // MARK: - Yield mode
+
+    /// When the user last used the mouse or keyboard, and last pressed a key
+    /// or button (session clock). Under dispatchLock.
+    private var lastActivity = -Double.infinity
+    private var lastPress = -Double.infinity
+    /// Capture time of each recent frame (session clock). Under dispatchLock.
+    private var sampled: [UInt32: Double] = [:]
+    /// The command handed to the executor: user input now abandons it.
+    private(set) var dispatching: String?
+    /// The command waiting for the user to pause, and since when.
+    private var hold: (id: UUID, since: Double)?
+    private var yieldShown = false
+    private var pendingYield: UUID?
+    /// Seconds without user input before a held command runs.
+    var yieldIdle = 0.5
+    /// Longest a command waits; then it goes back to the brain unrun.
+    var yieldLimit = 15.0
+    public static let userActive = "user_active"
+
+    /// Every user input (the tap's main-thread callback). In yield mode it is
+    /// remembered, and a command already posting is abandoned: the executor
+    /// stops before its next event, then held input is released and the
+    /// brain hears which commands did not run.
+    func userActivity(_ input: ObservedInput) {
+        guard config.yieldsToUser else { return }
+        let press = input.kind == .keyDown || input.kind == .mouseDown
+        dispatchLock.withLock {
+            lastActivity = max(lastActivity, input.time)
+            if press { lastPress = max(lastPress, input.time) }
+        }
+        // Esc stops the task through its decision instead.
+        guard !Self.isEscape(input), !stopped, pendingYield == nil,
+              dispatching != nil || !executor.held.isEmpty else { return }
+        generation = UUID()
+        let id = UUID()
+        pendingYield = id
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pendingYield == id else { return }
+            self.pendingYield = nil
+            self.halt(nack: .userInput)
+        }
+    }
+
+    enum YieldCheck: Equatable { case run, wait(Double), refuse }
+
+    /// Yield mode: may `command` post input now? Only once the user has left
+    /// the mouse and keyboard alone for `yieldIdle` seconds and a frame
+    /// captured after their last input exists, so the stale-target checks
+    /// see what they changed. A line that acts where the focus or pointer is
+    /// (keys, a bare mouse press) is refused when the user pressed a key or
+    /// button (moved, for the mouse) after the frame it was planned on: it
+    /// could land in the field the user is typing in.
+    func yieldCheck(_ cmd: WireCommand, _ command: Command) -> YieldCheck {
+        let now = clock.now()
+        return dispatchLock.withLock {
+            let fresh = !config.captureEnabled || !lastActivity.isFinite || recentSample(after: lastActivity, now: now)
+            // An unknown frame counts as older than any input. Without capture
+            // there is no frame to compare with, and only the pause applies.
+            let unknown = config.captureEnabled ? -Double.infinity : Double.infinity
+            return Self.yieldCheck(command, now: now, idleFor: yieldIdle, lastActivity: lastActivity, lastPress: lastPress,
+                                   planned: cmd.frame_seq.flatMap { sampled[$0] } ?? unknown, freshFrame: fresh)
+        }
+    }
+
+    /// `yieldCheck` without the session: `planned` is when the command's
+    /// frame was captured, `freshFrame` whether one captured after the
+    /// user's last input exists.
+    static func yieldCheck(_ command: Command, now: Double, idleFor: Double, lastActivity: Double, lastPress: Double,
+                           planned: Double, freshFrame: Bool) -> YieldCheck {
+        switch command {
+        case .release, .releaseMouse: return .run
+        default: if command.isGuideSafe { return .run }
+        }
+        let idle = now - lastActivity
+        if idle < idleFor { return .wait(idleFor - idle) }
+        if !freshFrame { return .wait(0.05) }
+        switch command {
+        case .type, .press, .hold: return lastPress.isFinite && lastPress >= planned ? .refuse : .run
+        case .holdMouse: return lastActivity.isFinite && lastActivity >= planned ? .refuse : .run
+        default: return .run
+        }
+    }
+
+    private func endHold() {
+        hold = nil
+        if yieldShown {
+            yieldShown = false
+            events.yielding(false)
+        }
+    }
+
     var acceptsTakeover: Bool {
         config.interruptsOnInput && !takeoverPending && !stopped &&
             (planning || busy || !executor.held.isEmpty)
@@ -323,9 +431,10 @@ public final class ClientSession {
             let t = UserInputTap(clock: clock)
             t.tolerance = config.takeoverTolerance
             t.agentBusy = { [weak self] in self?.acceptsTakeover ?? false }
-            t.onDecision = { [weak self] d, _ in
-                self?.observeDecision(d)
+            t.onDecision = { [weak self] d, input in
+                self?.observeDecision(d, input: input)
             }
+            t.onActivity = { [weak self] input in self?.userActivity(input) }
             t.onEscape = { [weak self] in
                 guard let epoch = self?.escapeEpoch else { return }
                 DispatchQueue.main.async { [weak self] in
@@ -385,6 +494,7 @@ public final class ClientSession {
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            if config.yieldsToUser { o["yield_to_user"] = .bool(true) }
             if let token = config.ownerToken {
                 // Prove the token without sending it, and ask the brain to prove it too.
                 let nonce = BrainLaunch.newOwnerToken()
@@ -793,6 +903,8 @@ public final class ClientSession {
         // executor. Stop can wait on that queue, so it cannot sync to main.
         dispatchLock.withLock {
             history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+            sampled[f.seq] = f.captured ?? f.ts
+            if sampled.count > 64, let oldest = sampled.keys.min() { sampled[oldest] = nil }
             frames[f.seq] = f.mapping
             if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
             latest = f.mapping
@@ -1525,6 +1637,35 @@ public final class ClientSession {
     private func dispatchInput(_ cmd: WireCommand, _ command: Command, backend: Executor,
                                mapping: Mapping?, ticket: UUID, entry: ElementEntry<AXNode>? = nil,
                                verifyReturn: (() -> Bool)? = nil) {
+        if config.yieldsToUser {
+            switch yieldCheck(cmd, command) {
+            case .run:
+                endHold()
+            case .refuse:
+                finish(cmd, ExecOutcome(ok: false, error: Self.userActive, via: "none"))
+                return
+            case .wait(let seconds):
+                let now = clock.now()
+                let since = hold?.since ?? now
+                guard now - since < yieldLimit else {
+                    // Still busy: say so, and give the line back unrun. The
+                    // brain looks again and sends the next one, which waits too.
+                    if !yieldShown { yieldShown = true; events.yielding(true) }
+                    finish(cmd, ExecOutcome(ok: false, error: Self.userActive, via: "none"))
+                    return
+                }
+                let id = UUID()
+                hold = (id, since)
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0.02, seconds)) { [weak self] in
+                    guard let self, self.hold?.id == id, self.generation == ticket,
+                          self.inFlight?.cmd_id == cmd.cmd_id else { return }
+                    self.dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket,
+                                       entry: entry, verifyReturn: verifyReturn)
+                }
+                return
+            }
+        }
+        if !command.isGuideSafe { dispatching = cmd.cmd_id }
         let run: (Executor.DriveTarget?) -> Void = { [weak self] target in
             guard let self, self.generation == ticket else { return }
             // Installed only on the serial executor for this one command,
@@ -1551,6 +1692,9 @@ public final class ClientSession {
             // A Return approval is one-shot. Recheck only screen provenance for each key.
             if backend.mode == .drive && self.config.captureEnabled {
                 backend.screenGuard = { self.validFrame(cmd.frame_seq, command, mapping) && self.generation == ticket }
+            } else if self.config.yieldsToUser {
+                // User input mid-command changes the ticket: stop before the next key or press.
+                backend.screenGuard = { self.generation == ticket }
             }
             defer { backend.approachGuard = nil; backend.screenGuard = nil }
             let out: ExecOutcome
@@ -1615,6 +1759,8 @@ public final class ClientSession {
     func finish(_ cmd: WireCommand, _ out: ExecOutcome) {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
         inFlight = nil
+        dispatching = nil
+        hold = nil
         busy = !queue.isEmpty
         lastRanCmd = cmd.cmd_id
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
@@ -1636,6 +1782,10 @@ public final class ClientSession {
     func userInput(_ d: InputArbiter.Decision) {
         switch d {
         case .ignore: return
+        case .interrupt where config.yieldsToUser:
+            // Only Esc gets here in yield mode, and a yielding brain stops on escape.
+            halt(nack: .escape)
+            takeoverPending = true
         case .interrupt: halt(nack: .userInput)
         case .killAll:
             halt(nack: .escape)
@@ -1665,8 +1815,13 @@ public final class ClientSession {
 
     /// Cancel pending work, release held input, tell the brain.
     func halt(nack scope: NackScope?) {
-        let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
-        planning = false
+        // Yield mode: the user's input gives commands back; the task goes on.
+        let yielding = scope == .userInput && config.yieldsToUser
+        let interruptPlan = !yielding && scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
+        if !yielding { planning = false }
+        pendingYield = nil
+        dispatching = nil
+        endHold()
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
@@ -1685,7 +1840,7 @@ public final class ClientSession {
         }
         guard let scope else { return }
         if interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
-            if scope == .userInput { takeoverPending = true }
+            if scope == .userInput && !yielding { takeoverPending = true }
             send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
         }

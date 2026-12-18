@@ -821,6 +821,8 @@ import SwiftUI
     config.blankFrames = demo
     config.flyToTargets = false
     config.allowRegionCopy = false  // A planner proposal cannot authorize replacing the clipboard.
+    // The user keeps working: their input holds the next action, never cancels the task.
+    config.yieldsToUser = true
     config.speech = SpeechSettings(enabled: speak)
     if !demo && !targetName.isEmpty {
       config.targetApp = targetName
@@ -974,6 +976,11 @@ import SwiftUI
     session.events.emergencyStop = { [weak self] in
       guard let self, self.generation == id else { return }
       self.stop()
+    }
+    session.events.yielding = { [weak self] waiting in
+      guard let self, self.generation == id, self.processing else { return }
+      if waiting { self.status = LiveGuard.waitingForPause }
+      else if self.status == LiveGuard.waitingForPause { self.status = "Working" }
     }
     session.events.error = { [weak self] error in
       guard let self, self.generation == id else { return }
@@ -1456,6 +1463,20 @@ import SwiftUI
     live.draft = "Queued test while waiting"
     live.send(live.draft, diagnosticID: log.begin("Live"), spoken: false)
     precondition(live.working && live.queue.count == 1 && live.draft.isEmpty)
+    // Typing, clicks, scrolls and pointer moves while Live acts cancel neither
+    // the task nor the queued request. They only hold the next native action.
+    live.driveInProgress = true
+    let busy = live.guardrail.clock.now()
+    for input in [ObservedInput(kind: .keyDown, keyCode: 0, time: busy), ObservedInput(kind: .mouseDown, time: busy, x: 9, y: 9),
+                  ObservedInput(kind: .scroll, time: busy, x: 9, y: 9), ObservedInput(kind: .flagsChanged, time: busy, flags: 1 << 17)]
+      + (0..<4).map({ ObservedInput(kind: .mouseMove, time: busy + 0.01 * Double($0), x: 80 * Double($0), y: 0) }) {
+      device.handle(input)
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    precondition(live.working && live.queue.count == 1 && !live.guardrail.interruptionPending)
+    precondition(live.guardrail.userIdle < LiveGuard.pauseIdle)
+    live.driveInProgress = false
+    print("User input while Live acts held the next action and cancelled nothing")
     device.handle(ObservedInput(kind: .keyDown, keyCode: 53, time: 1))
     live.guardrail.localEscapePressed(at: 1.01)
     RunLoop.main.run(until: Date().addingTimeInterval(0.02))

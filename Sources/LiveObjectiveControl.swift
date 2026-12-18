@@ -171,6 +171,8 @@ extension LiveController {
         let denied = LiveNativeResult(status: .denied, message: "The approved target is unavailable.",
           bundleID: nil, contextMS: 0, dispatchMS: 0, verifyMS: 0)
         guard let self, current() else { return denied }
+        // Never act while the user is typing or pointing. Not dispatched: no partial result.
+        guard await self.waitForUserPause(id), current() else { return denied }
         var binding: LiveNative.Binding?
         if action.needsForeground {
           binding = await self.native.bindFront()
@@ -194,7 +196,8 @@ extension LiveController {
         }
         return await self.interaction.preflight(bundleID: bundle, projects: projects, allowAccessibility: current)
       }, dispatch: { [weak self] prompt, target, allowed, commit in
-        guard let self, current(), allowed(), plan.applications == [target.bundleID] else { throw CancellationError() }
+        guard let self, current(), allowed(), plan.applications == [target.bundleID],
+              await self.waitForUserPause(id), current(), allowed() else { throw CancellationError() }
         try await self.interaction.dispatch(prompt, to: target, authorized: allowed, beforeSend: commit)
       }, thread: { [weak self] target in
         guard let self, current(), plan.applications == [target.bundleID] else { return nil }
@@ -332,6 +335,7 @@ extension LiveController {
     reportURL = file
     status = "Checking delivery"
     showAction("Checking delivery")
+    guard await waitForUserPause(id), validDrive(id) else { throw CancellationError() }
     driveInProgress = true
     defer { if operationID == id { driveInProgress = false } }
     var intent = false

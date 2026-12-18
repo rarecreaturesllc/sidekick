@@ -1,10 +1,11 @@
 """Planner and client-state regressions. In-memory session, no model, app, capture or input."""
+import asyncio
 import json
 import unittest
 from contextlib import nullcontext
 from itertools import product
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from freefall.act.events import HeldState
 from freefall.act.executor import ExecResult
@@ -14,7 +15,7 @@ from freefall.commands import Rejected, parse_line
 from freefall.decide.local import LocalDecider
 from freefall.safety.gate import Verdict
 from freefall.safety.killswitch import KillSwitch
-from freefall.server.dispatch import SessionBrain, WireSink, single_click_request
+from freefall.server.dispatch import USER_ACTIVE_NOTE, SessionBrain, WireSink, single_click_request
 from freefall.server.session import Session
 from freefall.types import Frame
 
@@ -406,3 +407,62 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
                     if expected:
                         self.assertEqual([verb for verb in f.commands if verb != "task"], ["click"])
                         self.assertIn("unverified", [e["data"]["code"] for e in f.events if e["type"] == "error"])
+
+    async def test_yield_to_user_comes_only_from_session_create(self):
+        for data, expected in [({}, False), ({"yield_to_user": False}, False), ({"yield_to_user": "yes"}, False),
+                               ({"yield_to_user": True}, True)]:
+            with self.subTest(data=data):
+                s = self.fixture().s
+                s.cfg = SimpleNamespace(provider="fake:demo", decider="local", stt="off")
+                with patch("freefall.server.session.voice_stays_local", return_value=False):
+                    await s.create({"modes": ["dry-run"], "mode": "dry-run", **data})
+                self.assertIs(s.yields, expected)
+
+    async def test_user_input_nack_hands_the_command_back_and_the_task_goes_on(self):
+        # Sidekick Live yields: the user's input means "not run, look again".
+        # Esc still stops, and so does any NACK from a client that never asked to yield.
+        for yields, scope, stops in [(True, "user-input", False), (True, "escape", True),
+                                     (True, "permission", True), (False, "user-input", True)]:
+            with self.subTest(yields=yields, scope=scope):
+                s = self.fixture().s
+                s.yields = yields
+                s.cmd_id = "c_000000000007"
+                reply = asyncio.create_task(s.request(s.cmd_id, "computer.commands", 5, cmds=[]))
+                await asyncio.sleep(0)
+                nack = {"scope": scope, "cmd_ids": ["c_000000000006", s.cmd_id], "released": []}
+                with patch.object(s, "stop", AsyncMock()) as stop, patch.object(s, "live_stop", AsyncMock()) as live:
+                    await s.receive(json.dumps({"type": "computer.input.nack", "data": nack}))
+                self.assertEqual((stop.await_count, live.await_count), (int(stops), int(scope == "escape")))
+                if stops:
+                    reply.cancel()
+                else:
+                    self.assertEqual(await reply, {"cmd_id": s.cmd_id, "ok": False, "error": "user_active"})
+
+    async def test_a_command_given_back_unrun_replans_on_a_fresh_frame(self):
+        f = self.fixture("press a\n", turns=2, wire=True)
+        f.brain.acting = nullcontext
+        prompts = []
+        stream = f.stream
+
+        def record(*args, **kwargs):
+            prompts.append(str(args))
+            return stream(*args, **kwargs)
+
+        f.stream = record
+
+        async def reply(cmd, frame):
+            f.parts = ("press a\n",)
+            f.s.ring.push(Frame(b"updated", 320, 180, frame.t + 1))
+            if f.calls == 1:
+                f.s.sent_cmd_id = f.s.cmd_id
+                return ExecResult(cmd, error="user_active")
+            return await f.execute(cmd, frame)
+
+        f.brain.executor.execute = reply
+        result = await SessionBrain.run(f.brain, "Press a")
+        self.assertEqual(f.calls, 2)
+        self.assertEqual(f.commands, ["press"])
+        self.assertFalse(f.brain.killswitch.stopped)
+        self.assertEqual(result.timings[0].extra["error"], "user_active")
+        self.assertNotIn(USER_ACTIVE_NOTE, prompts[0])
+        self.assertIn(USER_ACTIVE_NOTE, prompts[1])

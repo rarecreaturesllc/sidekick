@@ -41,7 +41,7 @@ from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame
-from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import USER_ACTIVE, DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
 
 HEADER = struct.Struct(">BdI")
@@ -340,6 +340,10 @@ class Session:
         # The client's OS from session.create (macos, windows, linux); None
         # until a client names one: the brain's own OS (platforms.py).
         self.platform = None
+        # session.create yield_to_user (Sidekick Live): the client holds its
+        # commands while the user works, and a user-input NACK means "not run,
+        # look again", never a stop. Esc and Esc twice still stop.
+        self.yields = False
         self.app_notes = getattr(cfg, "app_notes", True)  # per-app notes in the prompt
         self.last_error = None
         self.capabilities = set()
@@ -428,6 +432,14 @@ class Session:
         if future and not future.done():
             future.set_result(value)
 
+    def user_active(self, ids):
+        """A yielding client gave the named commands back unrun because the
+        user was working: the one awaited fails with `user_active` and the
+        task goes on (SessionBrain re-reads the screen). Nothing stops."""
+        current = getattr(self, "cmd_id", None)
+        if isinstance(ids, list) and current is not None and current in ids:
+            self.resolve(current, dict(cmd_id=current, ok=False, error=USER_ACTIVE))
+
     def validate_mode(self, mode):
         if mode not in MODES or mode not in self.modes:
             raise ValueError("mode unavailable on this client")
@@ -482,6 +494,7 @@ class Session:
         self.platform = platform
         if data.get("app_notes") is False:
             self.app_notes = False
+        self.yields = data.get("yield_to_user") is True
         await self.emit(
             "session.created",
             session=self.id,
@@ -836,9 +849,12 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
-                await self.stop()
-                if d.get("scope") == "escape":
-                    await self.live_stop()  # Esc twice ends the live session too
+                if d.get("scope") == "user-input" and self.yields:
+                    self.user_active(d.get("cmd_ids"))
+                else:
+                    await self.stop()
+                    if d.get("scope") == "escape":
+                        await self.live_stop()  # Esc twice ends the live session too
             case "routines.set":
                 if "routines" not in self.capabilities:
                     raise ValueError("routines unavailable")

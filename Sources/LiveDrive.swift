@@ -31,12 +31,6 @@ extension LiveController {
       guard let self else { return false }
       return self.driveInProgress && self.approval == nil && NSApp.modalWindow == nil
     }
-    guardrail.onUserInput = { [weak self] in
-      // The tap already observed in-progress input. A result can arrive
-      // before this callback, but must not release that interruption.
-      guard let self, self.working else { return }
-      if self.objective != nil { self.pause() } else { self.end("Cancelled") }
-    }
     guardrail.onInterruption = { [weak self] why in
       guard let self else { return }
       if self.active || self.consent {
@@ -115,6 +109,20 @@ extension LiveController {
     }
   }
 
+  /// Never post while the user is using the mouse or keyboard: wait until
+  /// they pause for `LiveGuard.pauseIdle`, at most `LiveGuard.pauseLimit`.
+  /// False when the wait ran out, the operation changed or was cancelled.
+  func waitForUserPause(_ id: UUID) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
+    while operationID == id, !Task.isCancelled {
+      let idle = guardrail.userIdle
+      if idle >= LiveGuard.pauseIdle { return true }
+      guard ContinuousClock.now < deadline else { return false }
+      do { try await Task.sleep(for: .seconds(max(0.02, LiveGuard.pauseIdle - idle))) } catch { return false }
+    }
+    return false
+  }
+
   func cancelExecution(_ why: String) {
     guardrail.cancelPendingInterruption()
     operationID = UUID()
@@ -165,7 +173,7 @@ extension LiveController {
     }
     let initial = NSWorkspace.shared.frontmostApplication
     let editor = initial == .current ? native.mostRecent : initial
-    driveInProgress = true  // User input during editor capture or handoff must cancel the local action.
+    driveInProgress = true
     performance.routed(action.needsForeground ? .contextual : .native, ms: routeMS)
     status = "Working"
     execution = Task { [weak self] in
@@ -476,6 +484,18 @@ extension LiveController {
           completeTurn(id, outcome: "Declined", message: "Cancelled", suspected: false)
           return
         }
+      }
+      // The user may be typing or pointing elsewhere. Act only in a pause,
+      // then check again that the approved app is still in front.
+      guard await waitForUserPause(id) else {
+        if operationID == id && !Task.isCancelled {
+          completeTurn(id, outcome: "User active", message: LiveGuard.unfinishedWhileActive)
+        }
+        return
+      }
+      if let target, !(target.isActive && NSWorkspace.shared.frontmostApplication == target) {
+        completeTurn(id, outcome: "Target changed", message: "Keep the intended app and window in front.")
+        return
       }
       guard validDrive(id) else { completeTurn(id, outcome: "Suspended", message: "Live paused."); return }
       driveInProgress = true

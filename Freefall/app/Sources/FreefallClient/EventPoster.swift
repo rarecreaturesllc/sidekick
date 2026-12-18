@@ -29,8 +29,13 @@ public enum PostError: Error, CustomStringConvertible, Equatable {
 /// Records events instead of posting them (dry-run and tests).
 public final class RecordingPoster: EventPoster {
     public private(set) var log: [(OSEvent, PostTarget)] = []
+    /// Called after each post, on the posting thread (tests time or slow it).
+    public var onPost: ((OSEvent) -> Void)?
     public init() {}
-    public func post(_ e: OSEvent, to target: PostTarget) throws { log.append((e, target)) }
+    public func post(_ e: OSEvent, to target: PostTarget) throws {
+        log.append((e, target))
+        onPost?(e)
+    }
     public func clear() { log.removeAll() }
 }
 

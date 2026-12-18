@@ -124,20 +124,29 @@ struct LivePerformance: Codable, Sendable {
     emergency = false
   }
 
-  private func scheduleInterruption(emergency stop: Bool) {
-    emergency = emergency || stop
+  // Only double Escape interrupts. Other user input never cancels a task:
+  // actions wait for the user to pause instead (`waitForUserPause`).
+  private func scheduleInterruption() {
+    emergency = true
     guard interruption == nil else { return }
     let ticket = UUID()
     interruption = ticket
     DispatchQueue.main.async { [weak self] in
       guard let self, self.interruption == ticket else { return }
-      let stop = self.emergency
       self.cancelPendingInterruption()
-      if stop {
-        if self.canStop() { self.onEmergency?() }
-      } else { self.onUserInput?() }
+      if self.canStop() { self.onEmergency?() }
     }
   }
+  /// Seconds without user input before a native action is dispatched, and
+  /// the longest an action waits for that pause.
+  static let pauseIdle = 0.5
+  static let pauseLimit = 15.0
+  static let waitingForPause = "Waiting for you to pause"
+  static let unfinishedWhileActive = "Task unfinished. Waiting for you to pause took too long."
+  let clock = SessionClock()
+  private var lastInput = -Double.infinity
+  /// Seconds since the user last used the mouse or keyboard (while the tap runs).
+  var userIdle: Double { clock.now() - lastInput }
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
   private var pressure: DispatchSourceMemoryPressure?
   private(set) var locked = false
@@ -146,7 +155,6 @@ struct LivePerformance: Codable, Sendable {
   var onInterruption: ((String) -> Void)?
   var onMemoryPressure: (() -> Void)?
   var takesInput: () -> Bool = { false }
-  var onUserInput: (() -> Void)?
 
   var desktopAvailable: Bool {
     !interruptionPending && !locked && !IsSecureEventInputEnabled()
@@ -200,27 +208,24 @@ struct LivePerformance: Codable, Sendable {
   /// Construct the same arbiter for the hardware tap and offline input tests.
   /// Construction alone neither observes nor posts system events.
   func configuredTap() -> UserInputTap {
-    let device = UserInputTap(clock: SessionClock())
+    let device = UserInputTap(clock: clock)
     device.tolerance = .assistive
     device.agentBusy = { [weak self] in self?.takesInput() == true }
+    device.onActivity = { [weak self, tapGeneration] input in
+      guard let self, self.tapGeneration == tapGeneration else { return }
+      self.lastInput = max(self.lastInput, input.time)
+    }
     device.onDecision = { [weak self, tapGeneration] decision, input in
-      guard self?.tapGeneration == tapGeneration, !input.isOurs else { return }
-      switch decision {
-      case .killAll:
-        // Do not mutate the event tap's storage during its own callback.
-        self?.scheduleInterruption(emergency: true)
-      case .interrupt:
-        guard input.keyCode != 53 else { return }
-        self?.scheduleInterruption(emergency: false)
-      case .ignore: break
-      }
+      guard self?.tapGeneration == tapGeneration, !input.isOurs, decision == .killAll else { return }
+      // Do not mutate the event tap's storage during its own callback.
+      self?.scheduleInterruption()
     }
     return device
   }
   func localEscapePressed(at time: TimeInterval) {
     guard canStop() else { localEscape.reset(); return }
     if localEscape.onEscape(at: time) {
-      scheduleInterruption(emergency: true)
+      scheduleInterruption()
     }
   }
 
