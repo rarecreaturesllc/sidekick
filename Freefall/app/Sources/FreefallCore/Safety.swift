@@ -220,11 +220,51 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
 
 /// Changes close to a pointer target invalidate it immediately. Older
 /// commands also consider a wider margin around the target.
+/// Which sample cells of a frame changed (FrameGate's grid), local only.
+/// The bounding rectangle on the wire can join two distant small changes and
+/// cover a target between them; the cells cannot.
+public struct ChangeMask: Equatable, Sendable {
+    public let cols: Int, rows: Int
+    /// The frame size in pixels the cells divide.
+    public let width: Int, height: Int
+    public private(set) var bits: [UInt64]
+
+    public init(cols: Int, rows: Int, width: Int, height: Int) {
+        self.cols = max(1, cols); self.rows = max(1, rows)
+        self.width = max(1, width); self.height = max(1, height)
+        bits = Array(repeating: 0, count: (self.cols * self.rows + 63) / 64)
+    }
+
+    public mutating func set(col: Int, row: Int) {
+        guard (0..<cols).contains(col), (0..<rows).contains(row) else { return }
+        let i = row * cols + col
+        bits[i / 64] |= 1 << UInt64(i % 64)
+    }
+
+    public func isSet(col: Int, row: Int) -> Bool {
+        guard (0..<cols).contains(col), (0..<rows).contains(row) else { return false }
+        let i = row * cols + col
+        return bits[i / 64] & (1 << UInt64(i % 64)) != 0
+    }
+
+    /// Any changed cell overlapping the box (frame pixels, inclusive).
+    public func any(x0: Double, y0: Double, x1: Double, y1: Double) -> Bool {
+        let cw = Double(width) / Double(cols), rh = Double(height) / Double(rows)
+        let c0 = max(0, Int((x0 / cw).rounded(.down))), c1 = min(cols - 1, Int((x1 / cw).rounded(.down)))
+        let r0 = max(0, Int((y0 / rh).rounded(.down))), r1 = min(rows - 1, Int((y1 / rh).rounded(.down)))
+        guard c0 <= c1, r0 <= r1 else { return false }
+        for r in r0...r1 { for c in c0...c1 where isSet(col: c, row: r) { return true } }
+        return false
+    }
+}
+
 public struct FrameHistory: Sendable {
     public struct Entry: Equatable, Sendable {
         public var seq: UInt32
         public var ts: Double
         public var changedRect: [Int]?
+        /// Local only: the changed cells inside `changedRect`. nil: use the rectangle.
+        public var mask: ChangeMask? = nil
     }
 
     public var staleMs: Double
@@ -236,8 +276,10 @@ public struct FrameHistory: Sendable {
         self.capacity = capacity
     }
 
-    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?) {
-        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect))
+    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?, mask: ChangeMask? = nil) {
+        // A mask is only evidence for the frame size it was measured on.
+        let fits = changedRect.map { $0.count == 4 } ?? false
+        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect, mask: fits ? mask : nil))
         let limit = max(0, capacity)
         if entries.count > limit { entries.removeFirst(entries.count - limit) }
     }
@@ -262,8 +304,12 @@ public struct FrameHistory: Sendable {
             if r.isEmpty { continue }  // unchanged heartbeat
             guard r.count == 4, r[2] >= 0, r[3] >= 0 else { return true }
             let dx = Double(p.x) - Double(r[0]), dy = Double(p.y) - Double(r[1])
-            if dx >= -margin && dx <= Double(r[2]) + margin &&
-                dy >= -margin && dy <= Double(r[3]) + margin { return true }
+            guard dx >= -margin && dx <= Double(r[2]) + margin &&
+                dy >= -margin && dy <= Double(r[3]) + margin else { continue }
+            // Inside the rectangle: with cells, only a changed cell near the point counts.
+            guard let mask = e.mask else { return true }
+            if mask.any(x0: Double(p.x) - margin, y0: Double(p.y) - margin,
+                        x1: Double(p.x) + margin, y1: Double(p.y) + margin) { return true }
         }
         return false
     }

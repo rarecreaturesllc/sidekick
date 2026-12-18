@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import FreefallCore
 
 /// Cheap change detection for screen frames: a dense 256 x 160 luma sample
 /// grid per frame (one point every ~5 px of a 1280 px frame); a frame counts
@@ -14,6 +15,9 @@ public struct FrameGate {
     public static let cols = 256, rows = 160
     public var threshold: Int
     public private(set) var last: [UInt8]?
+    /// The changed cells of the last change `feed` reported (nil for a first
+    /// or unchanged frame). Measured against the same baseline as the rect.
+    public private(set) var lastMask: ChangeMask?
 
     public init(threshold: Int = 6) { self.threshold = threshold }
 
@@ -50,11 +54,13 @@ public struct FrameGate {
     /// Feed a grid; returns nil when unchanged, else the changed rect
     /// `[x, y, w, h]` in a `width` x `height` frame.
     public mutating func feed(_ grid: [UInt8], width: Int, height: Int) -> [Int]? {
+        lastMask = nil
         guard let prev = last, prev.count == grid.count else {
             last = grid
             return [0, 0, width, height]
         }
         var minC = Int.max, minR = Int.max, maxC = -1, maxR = -1
+        var mask = ChangeMask(cols: Self.cols, rows: grid.count / Self.cols, width: width, height: height)
         // Equal rows need no scan. A changed row contributes only its first
         // and last above-threshold samples to the enclosing rectangle.
         grid.withUnsafeBytes { a in
@@ -68,12 +74,16 @@ public struct FrameGate {
                     if lo == end { continue }
                     var hi = end - 1
                     while hi > lo && abs(Int(a[hi]) - Int(b[hi])) <= threshold { hi -= 1 }
+                    for i in lo...hi where abs(Int(a[i]) - Int(b[i])) > threshold {
+                        mask.set(col: i - start, row: start / Self.cols)
+                    }
                     minC = min(minC, lo - start); maxC = max(maxC, hi - start)
                     minR = min(minR, start / Self.cols); maxR = start / Self.cols
                 }
             }
         }
         guard maxC >= 0 else { return nil }
+        lastMask = mask
         // Keep the baseline until a change is reported so successive small
         // updates can accumulate instead of disappearing into heartbeats.
         last = grid
@@ -84,7 +94,7 @@ public struct FrameGate {
                 min(height, Int(ceil(Double(maxR + 1) * rh))) - y]
     }
 
-    public mutating func reset() { last = nil }
+    public mutating func reset() { last = nil; lastMask = nil }
     /// Measure against this earlier, published picture again.
-    public mutating func restore(_ grid: [UInt8]?) { last = grid }
+    public mutating func restore(_ grid: [UInt8]?) { last = grid; lastMask = nil }
 }

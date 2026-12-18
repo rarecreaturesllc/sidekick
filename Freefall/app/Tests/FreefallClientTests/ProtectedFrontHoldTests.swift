@@ -42,3 +42,36 @@ extension QuietStreamTests {
         #expect(gaps == 1 && c.gapReason == "lost_screen:hold:noBounds")
     }
 }
+
+extension QuietStreamTests {
+    /// Paint a 10 x 10 black square at (x, y) in a white 160 x 120 picture.
+    static func patched(_ squares: [(Int, Int)]) throws -> CVPixelBuffer {
+        let pb = try SecureFieldMaskTests.white()
+        CVPixelBufferLockBaseAddress(pb, [])
+        let stride = CVPixelBufferGetBytesPerRow(pb) / 4
+        let p = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt32.self)
+        for (x, y) in squares { for row in y..<(y + 10) { (p + row * stride + x).update(repeating: 0xff000000, count: 10) } }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        return pb
+    }
+
+    /// The cells travel with the frame and, like its rectangle, are measured
+    /// against the last published picture, also across a held frame.
+    @Test func changedCellsAreMeasuredAgainstTheLastPublishedFrame() throws {
+        let (c, box) = try capturer(quiet: 2)
+        let t = c.clock.now()
+        c.process(try SecureFieldMaskTests.white(), status: nil, displayTime: nil, captured: t - 1)
+        c.secureFields = { _ in .hold(.focusedUnknown) }
+        c.process(try Self.patched([(5, 5)]), status: nil, displayTime: nil, captured: t - 0.8)
+        c.secureFields = { _ in .mask([]) }
+        c.process(try Self.patched([(5, 5), (140, 100)]), status: nil, displayTime: nil, captured: t - 0.6)
+        #expect(box.frames.count == 2)
+        let frame = try #require(box.frames.last)
+        let mask = try #require(frame.changeMask)
+        // Both squares changed since the published white frame, nothing between them.
+        #expect(mask.any(x0: 5, y0: 5, x1: 14, y1: 14) && mask.any(x0: 140, y0: 100, x1: 149, y1: 109))
+        #expect(!mask.any(x0: 60, y0: 40, x1: 100, y1: 80))
+        #expect(frame.changedRect.map { $0[2] > 100 } == true)  // the box joins them
+        #expect(box.frames.first?.changeMask == nil)  // a first frame is a full repaint
+    }
+}

@@ -958,7 +958,7 @@ public final class ClientSession {
     /// executor. Stop can wait on that queue, so it cannot sync to main.
     func remember(_ f: CapturedFrame) {
         dispatchLock.withLock {
-            history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+            history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect, mask: f.changeMask)
             sampled[f.seq] = f.captured ?? f.ts
             if sampled.count > 64, let oldest = sampled.keys.min() { sampled[oldest] = nil }
             frames[f.seq] = f.mapping
