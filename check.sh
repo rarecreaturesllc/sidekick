@@ -16,6 +16,7 @@ done
 plutil -replace InputMethodConnectionName -string "${identity}_Connection" "$app/Contents/Info.plist"
 codesign --force --sign - --entitlements Sidekick.entitlements "$app"
 codesign --verify --strict --deep "$app"
+./scripts/check-no-harness.sh "$app"
 "$app/Contents/Resources/brain/python/bin/python3" -IB -m unittest discover -s Freefall/tests -p test_instant_sidekick.py
 HF_HUB_OFFLINE=1 "$app/Contents/Resources/brain/python/bin/python3" -IB scripts/test-mlx.py
 cmp scripts/mlx-dictation.py "$app/Contents/Resources/mlx-dictation.py"

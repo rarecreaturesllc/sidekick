@@ -12,6 +12,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 ditto -x -k .build/Sidekick.zip "$stage"
 codesign --verify --deep --strict '-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$stage/Sidekick.app"
+./scripts/check-no-harness.sh "$stage/Sidekick.app"
 "$stage/Sidekick.app/Contents/Resources/brain/python/bin/python3" -IB scripts/test-mlx.py
 "$stage/Sidekick.app/Contents/Resources/brain/python/bin/python3" -IB scripts/test-mlx-dictation.py
 ./scripts/notarize.sh .build/Sidekick.zip
