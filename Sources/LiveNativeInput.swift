@@ -194,6 +194,12 @@ extension LiveNative {
         run.initialBinding.map({ $0.selectedTab == before.selected }) != false
       else { throw Failure.denied("Check the approved tab and keep another tab open") }
     }
+    // Back and Forward change the selected tab's document: its address
+    // before the key, to compare with after it.
+    let history = op == .back || op == .forward
+    let page: (tab: Tab?, address: String)? = history ? try await Self.background {
+      Self.pageAddress(in: target.window).map { (Self.tabs(target.window)?.selected, $0) }
+    } : nil
     let combo = Self.browserShortcut(op)
     // Cmd-Up/Down moves a caret in an editor instead of scrolling the page.
     let pageJump = op == .top || op == .bottom
@@ -231,10 +237,27 @@ extension LiveNative {
           return before.confirms(op, after: after)
         }
       }
+    } else if let page {
+      // Proof: the same tab's page now has another address. No change (an
+      // empty history, a same-address entry, a slow load) stays unproved.
+      run.verified = try await Self.until(Self.historyWait) {
+        try await Self.background {
+          guard (try? target.ready(sameDocument: false)) == true, Self.sameTab(page.tab, in: target.window)
+          else { return false }
+          return Self.movedInHistory(from: page.address, to: Self.pageAddress(in: target.window))
+        }
+      }
+      if run.verified { try run.require(target.app) }
     }
   }
 
   static let tabTransitionWait = 1500
+  static let historyWait = 1500
+
+  nonisolated static func movedInHistory(from before: String, to after: String?) -> Bool {
+    guard let after else { return false }
+    return after != before
+  }
 
   enum Search { case web, page, finder }
 

@@ -172,6 +172,11 @@ extension LiveNative {
                                   ("Desktop", "desktop", nil), ("Desktop", "Desktop — Local", nil), ("", "", nil)] {
       precondition(!Self.openedFolder(name: name, title: title, before: before), title)
     }
+    // Back and Forward: the same tab's page reports another address.
+    precondition(Self.movedInHistory(from: "https://example.org/b", to: "https://example.org/a"))
+    precondition(Self.movedInHistory(from: "https://example.org/a#x", to: "https://example.org/a"))
+    precondition(!Self.movedInHistory(from: "https://example.org/a", to: "https://example.org/a"))
+    precondition(!Self.movedInHistory(from: "https://example.org/a", to: nil))
     precondition(Self.safeWebText("blue 💙 42"))
     for prefix in ["", "A", "💻", "👩🏽‍💻"] {
       for scalar in ["\u{200B}", "\u{200C}", "\u{200D}", "\u{202E}", "\u{2069}", "\u{FEFF}"] {

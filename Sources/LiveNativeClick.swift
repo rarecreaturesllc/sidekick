@@ -168,6 +168,16 @@ extension LiveNative {
     return shown
   }
 
+  /// The web address of the window's one visible page, loading or not.
+  nonisolated static func pageAddress(in window: AXNode) -> String? {
+    var address: String?
+    guard (try? Control.pageMatches(in: window, loading: true) { raw in
+      address = LiveControlQuery.webURL(raw)?.absoluteString
+      return address != nil
+    }) == true else { return nil }
+    return address
+  }
+
   private struct Control: @unchecked Sendable {
     let node: AXNode
     let bounds: CGRect
