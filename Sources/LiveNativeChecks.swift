@@ -142,6 +142,25 @@ extension LiveNative {
                  "https://example.org/path", "https://example.org/?query", "https://example.org#section"] {
       precondition(!Self.sameWebDocument(origin, link as CFString))
     }
+    // A visit: the requested site, wherever its front page redirects on that host.
+    let site = URL(string: "https://cnbc.com")!
+    for landed in ["https://cnbc.com/", "https://www.cnbc.com/", "https://www.cnbc.com/world/?region=world",
+                   "https://CNBC.com/markets"] {
+      precondition(Self.reachedSite(site, landed as CFString), landed)
+    }
+    precondition(Self.reachedSite(URL(string: "http://ign.com")!, "https://www.ign.com/" as CFString))
+    precondition(Self.reachedSite(URL(string: "https://www.hgtv.com/")!, "https://hgtv.com" as CFString))
+    for elsewhere in ["http://cnbc.com/", "https://cnbc.com.evil.org/", "https://evilcnbc.com/", "https://wwwcnbc.com/",
+                      "https://news.cnbc.com/", "https://a@cnbc.com/", "https://cnbc.com:8443/", "about:blank", ""] {
+      precondition(!Self.reachedSite(site, elsewhere as CFString), elsewhere)
+    }
+    let page = URL(string: "https://example.org/docs/intro?x=1")!
+    precondition(Self.reachedSite(page, "https://www.example.org/docs/intro/?x=1" as CFString))
+    for other in ["https://example.org/", "https://example.org/docs/other?x=1", "https://example.org/docs/intro",
+                  "https://example.org/docs/intro?x=2"] {
+      precondition(!Self.reachedSite(page, other as CFString), other)
+    }
+    precondition(!Self.reachedSite(URL(string: "https://www.")!, "https://www./" as CFString))
     precondition(Self.safeWebText("blue 💙 42"))
     for prefix in ["", "A", "💻", "👩🏽‍💻"] {
       for scalar in ["\u{200B}", "\u{200C}", "\u{200D}", "\u{202E}", "\u{2069}", "\u{FEFF}"] {

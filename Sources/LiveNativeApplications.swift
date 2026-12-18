@@ -292,12 +292,42 @@ extension LiveNative {
           let document = window.attr(kAXDocumentAttribute) ?? window.attr(kAXURLAttribute)
           return Self.fileURL(document)?.resolvingSymlinksInPath().path == resource.resolvingSymlinksInPath().path
         }
-        guard Self.showsLoadedPage(resource, in: window),
+        // A visit is proved by the navigation, not by the page finishing: the
+        // window's page is on the requested site (https, www. and a front
+        // page redirect included), even while it is still loading.
+        guard Self.showsSite(resource, in: window),
               let current = Target.focusedWindow(pid) else { return false }
         return CFEqual(current.element, window.element) && Target.normal(current, pid: pid)
       }
     }
     if web && run.verified { try run.require(opened) }
+  }
+
+  /// "Go to cnbc.com" asks for the site, and the browser lands on its https,
+  /// www. or regional front page (https://www.cnbc.com/world/). Proof that it
+  /// got there: the page is on the requested host (a leading "www." ignored on
+  /// both sides), over https or the requested scheme, on the same port, with
+  /// no credentials. A request that names a path or a query also needs that
+  /// path and query (a trailing slash ignored). Another host is never proof.
+  nonisolated static func reachedSite(_ requested: URL, _ raw: CFTypeRef?) -> Bool {
+    guard let actual = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }),
+      let lhs = URLComponents(url: requested, resolvingAgainstBaseURL: false),
+      let rhs = URLComponents(url: actual, resolvingAgainstBaseURL: false),
+      let asked = lhs.scheme?.lowercased(), ["http", "https"].contains(asked),
+      let landed = rhs.scheme?.lowercased(), landed == asked || landed == "https",
+      lhs.user == nil, lhs.password == nil, rhs.user == nil, rhs.password == nil,
+      let wanted = lhs.host?.lowercased(), let got = rhs.host?.lowercased(), lhs.port == rhs.port
+    else { return false }
+    func bare(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+    guard !bare(wanted).isEmpty, bare(wanted) == bare(got) else { return false }
+    func page(_ value: URLComponents) -> String {
+      var trimmed = value.percentEncodedPath
+      while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
+      return trimmed.isEmpty ? "/" : trimmed
+    }
+    // The site alone was asked for: any page of it is that site.
+    if page(lhs) == "/", lhs.percentEncodedQuery == nil { return true }
+    return page(lhs) == page(rhs) && lhs.percentEncodedQuery == rhs.percentEncodedQuery
   }
 
   nonisolated static func sameWebDocument(_ requested: URL, _ raw: CFTypeRef?) -> Bool {

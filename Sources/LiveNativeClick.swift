@@ -148,6 +148,13 @@ extension LiveNative {
     (try? Control.pageMatches(in: window) { sameWebDocument(destination, $0) }) == true
   }
 
+  /// The window's page is on the requested site (`reachedSite`). It may
+  /// still be loading: a visit is checked for the navigation, and a heavy
+  /// front page stays busy for seconds after it shows.
+  nonisolated static func showsSite(_ destination: URL, in window: AXNode) -> Bool {
+    (try? Control.pageMatches(in: window, loading: true) { reachedSite(destination, $0) }) == true
+  }
+
   private struct Control: @unchecked Sendable {
     let node: AXNode
     let bounds: CGRect
@@ -261,7 +268,8 @@ extension LiveNative {
 
     /// Shared by same-site clicks and approved direct URL opens. Safari puts
     /// the visible document beneath a tab group distinct from the tab strip.
-    static func pageMatches(in window: AXNode, matches: (CFTypeRef?) -> Bool) throws -> Bool {
+    /// `loading`: a page that is still loading counts (its document is already the new one).
+    static func pageMatches(in window: AXNode, loading: Bool = false, matches: (CFTypeRef?) -> Bool) throws -> Bool {
       guard let bounds = window.frame else { return false }
       let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXHiddenAttribute, kAXChildrenAttribute,
         kAXModalAttribute, "AXARIARole"] as CFArray
@@ -280,7 +288,7 @@ extension LiveNative {
         else { return false }
         if role == "AXWebArea" {
           guard !found, node.frame.map({ !$0.isEmpty && bounds.intersects($0) }) != false,
-            node.attr(kAXElementBusyAttribute) as? Bool != true else { return false }
+            loading || node.attr(kAXElementBusyAttribute) as? Bool != true else { return false }
           let observed = node.attr(kAXURLAttribute) ?? node.attr(kAXDocumentAttribute)
           guard matches(observed) else { return false }
           found = true
