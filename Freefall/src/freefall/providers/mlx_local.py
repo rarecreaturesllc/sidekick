@@ -80,6 +80,9 @@ class MLXProvider:
     # Local Gemma 4 emits normalized points even for a pixel prompt. The
     # planner and single-target grounder must both ask for that same grid.
     coordinate_space = "norm1000"
+    # Whether a fresh system-audio snapshot rides along (the planner's
+    # context). Questions answered by the brain turn it off (server/answer.py).
+    use_system_audio = True
 
     def __init__(self, model: str):
         path = Path(model)
@@ -100,7 +103,7 @@ class MLXProvider:
         await asyncio.get_running_loop().run_in_executor(_worker, _model, self.path)
 
     def _generate(self, messages, images, max_tokens, timing, cancelled, emit):
-        audio = _system_audio() if self.supports_audio_in else None
+        audio = _system_audio() if self.supports_audio_in and self.use_system_audio else None
         if cancelled.is_set():
             return
         model, processor = _model(self.path)

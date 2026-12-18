@@ -23,6 +23,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+from . import answer
 from .dispatch import DryRunOnly, MissingKey
 from .session import Session
 
@@ -104,6 +105,7 @@ class Hub:
         self.task_ids = functools.partial(next, itertools.count(_task_id_start()))
         self._nonces = set()  # owner nonces already used: a proof is good once
         self._control_tasks: set[asyncio.Task] = set()  # control requests in flight
+        self.answering = False  # a question is being answered (server/answer.py): one at a time
 
     @property
     def owner_only(self) -> bool:
@@ -127,6 +129,10 @@ class Hub:
         return self.owner_proof(data) is not None
 
     async def websocket(self, ws):
+        if ws.request.path == answer.PATH:
+            # A Live question for the model this brain already holds: no session, no tools.
+            await answer.serve(self, ws)
+            return
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
