@@ -3,6 +3,17 @@
     <channel>
         <title>Sidekick</title>
         <item>
+            <title>0.2.39</title>
+            <pubDate>Fri, 18 Dec 2026 14:00:00 -0700</pubDate>
+            <sparkle:version>41</sparkle:version>
+            <sparkle:shortVersionString>0.2.39</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<p>Sidekick 0.2.39 improves Live (beta): your own typing, clicking and mouse movement no longer pause a Live task. Sidekick waits for a half-second pause before it acts or switches apps and re-checks the screen. One Escape stops the current task; Escape twice is the emergency stop.</p>
+]]></description>
+            <enclosure url="https://github.com/rarecreaturesllc/sidekick/releases/download/v0.2.39/Sidekick.zip" length="225211122" type="application/octet-stream" sparkle:edSignature="jJ3ZQ9Mu6tKCSm3f52cf8fMT+30LUSWQUVRjFY+1Ls8k420CJOairMokPcaiNhF1pGsStIYOdNzkdAd37TDEAw=="/>
+        </item>
+        <item>
             <title>0.2.38</title>
             <pubDate>Fri, 18 Dec 2026 12:52:00 -0700</pubDate>
             <sparkle:version>40</sparkle:version>
