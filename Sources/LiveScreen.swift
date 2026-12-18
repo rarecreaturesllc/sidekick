@@ -13,10 +13,14 @@ import FreefallClient
     let document: Int
     let digest: String
 
-    // Small models often add a period or change case ("Yes."). Accept a bare
-    // yes with trailing punctuation only. Anything longer stays negative.
+    // Small models often add a period or change case ("Yes."). Accept the three
+    // ASCII letters y-e-s with ASCII edge punctuation only. Look-alikes such as
+    // the long s in "yeſ" and anything longer stay negative.
     static func positive(_ answer: String) -> Bool {
-      answer.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).uppercased() == "YES"
+      let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!"))
+      let word = answer.trimmingCharacters(in: edges)
+      return word.unicodeScalars.count == 3 && word.unicodeScalars.allSatisfy(\.isASCII) &&
+        word.lowercased() == "yes"
     }
 
     func accepts(_ answer: String, current: Self?) -> Bool {
@@ -35,13 +39,13 @@ import FreefallClient
     var errors = 0
     for mask in 0...32 {
       let current = mask == 32 ? nil : scene(mask)
-      for answer in ["YES", " YES\n", "NO", "YES or NO", "", "NOT YES", "yeſ", "yes"] {
-        let expected = mask == 0 && (answer == "YES" || answer == " YES\n")
+      for answer in ["YES", " YES\n", "Yes.", "yes", "NO", "YES or NO", "", "NOT YES", "yeſ", "YES?", "¡YES"] {
+        let expected = mask == 0 && ["YES", " YES\n", "Yes.", "yes"].contains(answer)
         if source.accepts(answer, current: current) != expected { errors += 1 }
       }
     }
-    precondition(errors == 0, "Stale visual approvals: \(errors) of 264")
-    print("264 synthetic delayed visual decisions passed")
+    precondition(errors == 0, "Stale visual approvals: \(errors) of 363")
+    print("363 synthetic delayed visual decisions passed")
   }
 
   private static func permit(_ pid: pid_t) async throws -> Bool {
