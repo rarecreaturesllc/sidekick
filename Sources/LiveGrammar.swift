@@ -481,6 +481,12 @@ enum LiveRouter {
       if case .openApp(let name) = action { application = name }
       if case .webSearch = action, let application, !browsers.contains(application) { return .planner }
     }
+    // A visit opens its page in a new tab of its own: a new tab asked for
+    // just before it would stay blank beside it.
+    actions = actions.indices.compactMap { i in
+      guard actions[i] == .browser(.newTab), i + 1 < actions.count, case .url = actions[i + 1] else { return actions[i] }
+      return nil
+    }
     guard actions.count <= sequenceLimit, actions.allSatisfy(\.isValid) else { return malformed }
     return .actions(actions)
   }
