@@ -132,6 +132,7 @@ final class Stream {
     let options = (mode: Mode.screen, heartbeat: 1.0), clock = Clock(), gate = Gate()
     var newestScreenSample = 9.0, lastDeliveredCapture: Double? = 8, screenGap = -Double.infinity
     var onGap: (() -> Void)?, reads = 0, gapReason = ""
+    static func clampLead(_ t: Double, now: Double) -> Double { t > now && t - now <= 0.066 ? now : t }
     // GAP
     func receive(_ info: [Key:Any]?, _ sb: Sample) {
         // METADATA
@@ -142,10 +143,11 @@ final class Stream {
     }
 }
 let good = Sample(imageBuffer: Pixel(w: 1, h: 1, stride: 4, length: 4, format: 1, planar: false))
-for tick in [800, 850, 899, 900, 901, 999, 1000, 1001] {
+for tick in [800, 850, 899, 900, 901, 999, 1000, 1001, 1007] {
     let stream = Stream()
     stream.receive([.displayTime: NSNumber(value: tick)], good)
-    precondition(stream.reads == ([901, 999, 1000].contains(tick) ? 1 : 0))
+    // 1001 leads the callback by 10 ms (macOS 27): within `displayLead`, it is now.
+    precondition(stream.reads == ([901, 999, 1000, 1001].contains(tick) ? 1 : 0))
 }
 // Fresh status changes can invalidate the previous image even without
 // pixels. A delayed blank frame older than our current sample cannot.

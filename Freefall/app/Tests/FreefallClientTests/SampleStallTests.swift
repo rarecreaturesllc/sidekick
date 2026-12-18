@@ -40,8 +40,8 @@ import Testing
         func result(_ id: String) -> CommandResult? { results.first { $0.cmd_id == id } }
 
         /// One sample captured now. `changed`: [] unchanged, nil for the first.
-        func frame(_ seq: UInt32, changed: [Int]) {
-            let t = s.clock.now()
+        func frame(_ seq: UInt32, changed: [Int], at captured: Double? = nil) {
+            let t = captured ?? s.clock.now()
             let f = CapturedFrame(jpeg: Data(), seq: seq, ts: t, width: 400, height: 250, display: SampleStallTests.display,
                                   changedRect: changed, cropped: false, windows: nil, captured: t)
             #expect(s.acceptFrame(f, source: source))
@@ -273,6 +273,26 @@ import Testing
         #expect(asked.count == 1 && asked[0] != nil && f.poster.log.isEmpty)
         #expect(!ClientSession.drivesInput(.open(target: "Zed")) && ClientSession.drivesInput(.press(keys: ["a"])))
     }
+    /// A frame captured before a hold but delivered after it is not dropped:
+    /// its change stays in the history, so a click planned before it on the
+    /// changed target cannot revalidate against the post-hold frame.
+    @Test func aFrameCapturedBeforeAHoldKeepsItsChange() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.freshFor = 2.5
+        f.frame(1, changed: [0, 0, 400, 250])
+        let before = f.s.clock.now()
+        try await Task.sleep(for: .milliseconds(20))
+        f.capturer.onPause?(.focusedUnknown)  // frame 2 was captured, not yet delivered
+        f.frame(2, changed: [40, 40, 30, 30], at: before)
+        #expect(f.s.frameVerdict(2, .press(keys: ["a"]), f.s.frames[2]).why == "frames_paused:focusedUnknown")
+        f.deliver("c1", "click 50 50", frame: 1)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(f.result("c1") == nil)
+        f.frame(3, changed: [])  // after the hold: unchanged against frame 2
+        let c1 = await waitFor(f, "c1")
+        #expect(c1?.error == "stale_target" && f.note("c1").hasPrefix("region_changed"), "\(f.note("c1"))")
+    }
 }
 
 /// Sidekick 0.2.41: on macOS 27 a frame's display time runs a few
@@ -289,4 +309,5 @@ import Testing
     @Test func aPastDisplayTimeIsUnchanged() {
         #expect(ScreenCapturer.clampLead(9.5, now: 10) == 9.5)
     }
+
 }

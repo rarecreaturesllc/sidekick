@@ -595,8 +595,11 @@ public final class ClientSession {
             guard let self else { return }
             self.dispatchLock.withLock {
                 guard self.captureID == source else { return }
-                self.lastGap = self.clock.now()
-                self.gapCause = "frames_paused:\(why)"
+                // Not `lastGap`: a frame captured before the hold but delivered
+                // after it must still enter the history, or its change would
+                // be lost (the capturer's baseline is already that frame).
+                self.pauseSince = self.clock.now()
+                self.pauseCause = "frames_paused:\(why)"
                 self.sampleGapThrough = self.lastFrameSeq
             }
         }
@@ -941,6 +944,9 @@ public final class ClientSession {
             // Nothing was sampled for a while: frames before the pause need a
             // newer sample of an unchanged target before they can be acted on.
             if let prior = screenSample, t - prior > freshFor { sampleGapThrough = lastFrameSeq }
+            // Captured before a hold, delivered after it: kept (its change
+            // counts), but like the frames before the hold it needs a newer sample.
+            if t <= pauseSince { sampleGapThrough = f.seq }
             lastFrameSeq = f.seq
             return true
         }
@@ -1089,6 +1095,17 @@ public final class ClientSession {
         invalidCause = cause
         gapCause = cause
     }
+    /// The last brief password-check hold began (session clock), and why.
+    /// Only samples captured after it show the screen now. Under dispatchLock.
+    private var pauseSince = -Double.infinity
+    private var pauseCause = "frames_paused"
+
+    /// Why no sample since the last lost screen or hold can show the screen now, or nil.
+    private func screenGone(_ t: Double) -> String? {
+        if t <= lastGap { return gapCause }
+        if t <= pauseSince { return pauseCause }
+        return nil
+    }
     /// Why `lastGap` last moved, for diagnostics.
     private var gapCause = "lost_screen"
     /// Why `invalidThrough` last moved, for diagnostics.
@@ -1120,7 +1137,7 @@ public final class ClientSession {
         }
         if let held = framesHeld { return "frames_held:\(held.why)" }
         guard let t = screenSample else { return "no_sample" }
-        if t <= lastGap { return gapCause }
+        if let gone = screenGone(t) { return gone }
         if t > now { return "sample_future" }
         if now - t > within { return String(format: "sample_old:%.1fs", now - t) }
         return nil
@@ -1625,7 +1642,7 @@ public final class ClientSession {
                 if let held = framesHeld { return (.stale, "frames_held:\(held.why)") }
                 guard config.captureEnabled else { return (.valid, nil) }
                 guard let t = screenSample else { return (.unsampled, "no_sample") }
-                if t <= lastGap { return (.unsampled, gapCause) }
+                if let gone = screenGone(t) { return (.unsampled, gone) }
                 return (.valid, nil)
             }
         default: break
@@ -1728,7 +1745,7 @@ public final class ClientSession {
                 if case .open = command {
                     if let held = self.framesHeld { return (.stale, "frames_held:\(held.why)") }
                     guard let t = self.screenSample else { return (.unsampled, "no_sample") }
-                    return t > self.lastGap ? (.valid, "") : (.unsampled, self.gapCause)
+                    return self.screenGone(t).map { (.unsampled, $0) } ?? (.valid, "")
                 }
                 guard let seq = cmd.frame_seq, let mapping = self.frames[seq] else { return (.stale, "no_frame") }
                 guard self.latest == mapping else { return (.stale, "mapping_changed") }
