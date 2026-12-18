@@ -330,6 +330,35 @@ class RunResult:
     failed_model: str = ""
 
 
+def turn_timing_line(turn: int, timing, early_ms: float | None) -> str:
+    """Where a planner turn's time went: prompt and picture tokens, prefill
+    (request to first token), generation (first token to done) and the
+    overlapping step_done check. Counts and times only, never text."""
+
+    def ms(a, b):
+        return f"{(b - a) * 1000:.0f}" if a is not None and b is not None else "-"
+
+    def n(v):
+        return "-" if v is None else str(v)
+
+    parts = [f"turn {turn} timing:"]
+    if timing is not None:
+        start = timing.headers_at if timing.headers_at is not None else timing.request_start
+        parts += [
+            f"prompt_tokens={n(timing.input_tokens)}",
+            f"image_tokens={n(getattr(timing, 'image_tokens', None))}",
+            f"images={getattr(timing, 'images', 0)}",
+            f"output_tokens={n(timing.output_tokens)}",
+            f"queue_ms={ms(timing.request_start, timing.headers_at)}",
+            f"prefill_ms={ms(start, timing.first_token_at)}",
+            f"gen_ms={ms(timing.first_token_at, timing.done_at)}",
+        ]
+    else:
+        parts.append("no planner call")
+    parts.append(f"step_done_check_ms={'-' if early_ms is None else f'{early_ms:.0f}'}")
+    return " ".join(parts)
+
+
 class Printer:
     def __init__(self, clock: SessionClock, out: TextIO | None = None):
         self.clock = clock
@@ -456,6 +485,9 @@ class Brain:
         self.killswitch = killswitch or executor.killswitch
         self.cfg = config or BrainConfig()
         self.print = printer or Printer(clock)
+        # One timing line per planner turn (the app's planner.log); None: off.
+        self.turn_log: Callable[[str], None] | None = None
+        self._early_ms: float | None = None
         self.cursor = cursor
         self.ax_chain = ax_chain
         self.user_idle = user_idle
@@ -2243,6 +2275,11 @@ class Brain:
             return None
         return f'"{self._opened}" is not in front (the frontmost app is "{front}")'
 
+    def _log_turn_timing(self, turn: int, timing) -> None:
+        early, self._early_ms = self._early_ms, None
+        if self.turn_log is not None:
+            self.turn_log(turn_timing_line(turn, timing, early))
+
     async def _early_done(self) -> float | None:
         """step_done about the whole task on the settled frame."""
         if self._frames_held_now():
@@ -2252,12 +2289,16 @@ class Brain:
             return None
         if self._app_check():
             return 0.0
-        answers = await self._decide(
-            [dq.step_done()],
-            text=f"Task: {self.task}\nExpected effect: everything the task asks for is complete."
-            + await self._app_state(frame),
-            images=[frame],
-        )
+        started = time.monotonic()
+        try:
+            answers = await self._decide(
+                [dq.step_done()],
+                text=f"Task: {self.task}\nExpected effect: everything the task asks for is complete."
+                + await self._app_state(frame),
+                images=[frame],
+            )
+        finally:
+            self._early_ms = (time.monotonic() - started) * 1000
         if not answers or answers[0].probability is None:
             return None
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
@@ -2397,6 +2438,7 @@ class Brain:
                     await asyncio.gather(turn_task, return_exceptions=True)
                     self._hold = None
                     self._log("early_done", turn=turn, p=p)
+                    self._log_turn_timing(turn, None)
                     result.status, result.verified_p = "done", p
                     result.summary = f"verified complete by step_done (p={p:.2f}) without another planner turn"
                     turn -= 1  # that planner turn was abandoned before it acted
@@ -2455,6 +2497,7 @@ class Brain:
                     result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
                 break
             reread = blip_retried = False
+            self._log_turn_timing(turn, getattr(self.provider, "timing", None))
             result.commands += n
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"

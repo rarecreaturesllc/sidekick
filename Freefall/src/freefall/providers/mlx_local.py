@@ -36,6 +36,15 @@ def _model(path):
     return _cached[1]
 
 
+def _text_tokens(processor, prompt):
+    """Tokens of the prompt text with each picture as one placeholder, or None."""
+    tokenizer = getattr(processor, "tokenizer", processor)
+    try:
+        return len(tokenizer.encode(prompt, add_special_tokens=False))
+    except Exception:
+        return None
+
+
 def _system_audio():
     """Only accept Sidekick's short, fresh 16 kHz 16-bit mono PCM snapshot."""
     source = os.environ.get("SIDEKICK_AUDIO_PATH")
@@ -110,6 +119,8 @@ class MLXProvider:
             processor, model.config, chat, num_images=len(frames), num_audios=int(audio is not None),
             enable_thinking=False,
         )
+        timing.images = len(frames)
+        text_tokens = _text_tokens(processor, prompt) if frames else None
         for chunk in stream_generate(
             model, processor, prompt, image=frames or None, audio=[audio] if audio is not None else None,
             max_tokens=max_tokens, temperature=0.0,
@@ -118,6 +129,10 @@ class MLXProvider:
                 return
             timing.input_tokens = chunk.prompt_tokens
             timing.output_tokens = chunk.generation_tokens
+            if text_tokens is not None and chunk.prompt_tokens:
+                # The template holds one placeholder per picture; the model's
+                # input holds the picture's soft tokens in its place.
+                timing.image_tokens = max(0, chunk.prompt_tokens - text_tokens + len(frames))
             timing.truncated = chunk.finish_reason == "length"
             if chunk.text:
                 timing.mark_token()

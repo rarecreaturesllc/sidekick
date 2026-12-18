@@ -43,7 +43,7 @@ extension LiveController {
     guardrail.onMemoryPressure = { [weak self] in
       guard let self else { return }
       self.reason.stop()
-      if !self.working { self.closePlanner() }
+      if !self.working { self.stopBrain() }
     }
     guardrail.watch()
   }
@@ -177,7 +177,7 @@ extension LiveController {
       completeTurn(id, outcome: "Objective unavailable", message: "Choose On this Mac and Drive, with app audio off, for an objective.")
       return
     }
-    closePlanner()
+    stopBrain()  // the objective's local worker loads its own copy of the model
     status = "Preparing plan"
     execution = Task { [weak self] in await self?.runObjective(request, id: id) }
   }
@@ -280,7 +280,8 @@ extension LiveController {
     case .clarify(let note):
       if builtIn && LivePlanBuilder.isQuestion(value) {
         performance.routed(.localAnswer, ms: routeMS)
-        closePlanner()
+        // The question worker loads its own copy of the local model: one at a time.
+        stopBrain()
         status = "Thinking"
         execution = Task { [weak self] in await self?.answerQuestion(value, id: id) }
       } else {
@@ -348,7 +349,7 @@ extension LiveController {
       // A read-only request gets the same screenshot answer as a question,
       // without starting the planner and its pointer controls.
       performance.routed(.localAnswer, ms: routeMS)
-      closePlanner()
+      stopBrain()
       status = "Thinking"
       execution = Task { [weak self] in await self?.answerQuestion(value, id: id) }
       return true

@@ -285,10 +285,31 @@ def ws_logger() -> logging.Logger:
     return log
 
 
-async def serve(host, port, cfg):
+async def warm_at_start(cfg):
+    """Load the configured planner model as soon as the brain listens (the
+    app starts its brain when Live starts listening), not at the first
+    session. Failures are left for the first request to report."""
+    from ..config import split_spec
+    from .session import WARM_VENDORS, log
+
+    if split_spec(cfg.provider)[0] not in WARM_VENDORS:
+        return
+    from ..providers import get_provider
+
+    try:
+        await get_provider(cfg.provider, cfg).warm()
+        log("provider warmed at start")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        log(f"provider warm-up at start skipped: {type(exc).__name__}")
+
+
+async def serve(host, port, cfg, warm=False):
     hub = Hub(cfg, owner_token=take_owner_token())
     path = socket_path(port)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+        warming = asyncio.create_task(warm_at_start(cfg)) if warm else None
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:
@@ -297,5 +318,7 @@ async def serve(host, port, cfg):
             try:
                 await asyncio.Future()
             finally:
+                if warming and not warming.done():
+                    warming.cancel()
                 # Before the control server closes: it would wait for them.
                 await hub.cancel_control()

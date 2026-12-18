@@ -83,8 +83,12 @@ import SwiftUI
   @Published var listening = false {
     didSet {
       if !listening && !working { guardrail.stop() }
-      // The session ended: the warm planner goes on the short timer.
+      // The session ended: the warm planner goes on the short timer, and an
+      // idle brain goes with the session.
       if !listening && oldValue && plannerIdle != nil { evictPlannerWhenIdle() }
+      if !listening && oldValue && client == nil && !working { stopBrain() }
+      // A new session: load the model while the user is still speaking.
+      if listening && !oldValue { prewarmBrain() }
     }
   }
   @Published var sharing = false
@@ -110,6 +114,7 @@ import SwiftUI
     self.diagnostics = diagnostics ?? .shared
     models.changed = { [weak self] in
       self?.includeAudio = false
+      if self?.working == false { self?.stopBrain() }
       self?.objectWillChange.send()
     }
   }
@@ -133,7 +138,7 @@ import SwiftUI
   @Published var consent = false {
     didSet {
       guard consent != oldValue else { return }
-      if !consent { stop() }
+      if !consent { stop(); stopBrain() }
       else {
         if !working { status = listeningIssue ?? "Ready" }
         notifyIfReady()
@@ -243,7 +248,18 @@ import SwiftUI
   var benchmark: LiveBenchmarkSink?
   var currentRequestSpoken = false
 
+  /// One planner process (and its loaded model) per Live session: client
+  /// sessions come and go, the brain stays until Live ends, the model or
+  /// provider changes, memory runs low, a local question needs the memory,
+  /// or it sat idle for `brainIdleSeconds`.
   private var brain: BrainProcess?
+  /// What the running brain was started with: a different one restarts it.
+  private var brainSignature: String?
+  /// Stable for the brain's lifetime, so `ensure` reuses it.
+  private var brainURL: URL?
+  private var brainConfig: URL?
+  private var brainIdle: Task<Void, Never>?
+  nonisolated static let brainIdleSeconds = 600
   private var plannerLogs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Logs/Sidekick")
   private var client: ClientSession?
@@ -847,42 +863,16 @@ import SwiftUI
       return
     }
     status = "Starting Live"
+    // Before the new generation: replacing a brain closes a client session
+    // still connecting, which parks the request in the draft.
+    guard let (process, url, args) = prepareBrain() else { return }
+    if pending == nil {
+      pending = value
+      if draft == value { draft = "" }
+    }
     let id = UUID()
     generation = id
-    let process = BrainProcess()
-    brain = process
-    let dev = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Freefall/.venv/bin/python")
-    let bundled = BrainLaunch.bundledPython(bundlePath: Bundle.main.bundlePath)
-    guard FileManager.default.isExecutableFile(atPath: bundled)
-      || (Bundle.main.bundleURL.pathExtension != "app" && FileManager.default.isExecutableFile(atPath: dev.path))
-    else { end("Live runtime missing. Rebuild Sidekick with the bundled planner."); return }
-    process.install = BrainLaunch.Install(python: dev.path)
-    try? FileManager.default.createDirectory(at: plannerLogs, withIntermediateDirectories: true)
-    process.logURL = plannerLogs.appendingPathComponent("planner.log")
-    // Do not inherit a separate Freefall installation's provider, logs or endpoints.
-    process.baseEnvironment = process.baseEnvironment.filter {
-      ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
-    }
-    if mode == .drive && !demo { process.baseEnvironment["SIDEKICK_ROUTED"] = "1" }
-    process.baseEnvironment["FREEFALL_DATA_DIR"] = URL.applicationSupportDirectory.appending(path: "Sidekick/Planner").path
-    process.baseEnvironment["HF_HOME"] = URL.cachesDirectory.appending(path: "com.rarecreaturesllc.inputmethod.sidekick/HuggingFace").path
-    let config = FileManager.default.temporaryDirectory.appendingPathComponent("sidekick-\(id).toml")
-    do { try Data().write(to: config, options: .withoutOverwriting) }
-    catch { end(error.localizedDescription); return }
-    let spec = providerSpec
-    if builtIn {
-      process.baseEnvironment["HF_HUB_OFFLINE"] = "1"
-      process.baseEnvironment["HF_HUB_DISABLE_TELEMETRY"] = "1"
-    }
-    if usesAudio {
-      let folder = FileManager.default.temporaryDirectory.appending(path: "SidekickAudio-\(id)")
-      do {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-      } catch { try? FileManager.default.removeItem(at: config); end(error.localizedDescription); return }
-      audioFolder = folder
-      process.baseEnvironment["SIDEKICK_AUDIO_PATH"] = folder.appending(path: "context.wav").path
+    if usesAudio, audioFolder != nil {
       audioStart = Task { [weak self] in
         guard let self, self.generation == id else { return }
         do {
@@ -897,27 +887,142 @@ import SwiftUI
       }
     }
     let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
-    let url = URL(string: "ws://127.0.0.1:\(Int.random(in: 49152...65535))/v1/session")!
-    // The local decider abstains on step_done, so every Drive task would end "unverified".
-    // Judge completion with the same in-process vision model (weights are shared by path).
-    let decider = builtIn && !demo ? "local+verify:\(spec)" : "local"
-    let args = ["--config", config.path, "--provider", spec, "--decider", decider, "--stt", "off", "--only-named-hosted"]
     timeout = Task { [weak self] in
       try? await Task.sleep(for: .seconds(40))
       guard !Task.isCancelled, self?.generation == id else { return }
       self?.end("Live timed out waiting for the first frame.")
     }
-    process.ensure(brainURL: url.absoluteString, providerSpec: spec, arguments: args, keys: { key }) {
+    process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }) {
       [weak self] outcome in
-      try? FileManager.default.removeItem(at: config)
+      if self?.brain === process { self?.removeBrainConfig() }
       guard let self, self.generation == id else { return }
-      if case .failed(let reason) = outcome { self.end(reason); return }
+      if case .failed(let reason) = outcome { self.stopBrain(); self.end(reason); return }
       guard case .started = outcome, let owner = process.ownerConnection(for: url) else {
+        self.stopBrain()
         self.end("Could not verify the local Live service.")
         return
       }
       self.open(owner)
     }
+  }
+
+  /// The brain for the current provider and mode: the running one when it
+  /// was started for them, else a new one (the old one stops). Its URL, port,
+  /// config path and arguments stay the same while it lives, so
+  /// `BrainProcess.ensure` reuses the process and its loaded model. nil after
+  /// `end` said why it cannot start.
+  private func prepareBrain(quiet: Bool = false) -> (BrainProcess, URL, [String])? {
+    brainIdle?.cancel()
+    brainIdle = nil
+    let spec = providerSpec
+    let signature = [spec, mode.rawValue, String(demo), String(usesAudio), plannerLogs.path].joined(separator: "|")
+    if brain != nil && brainSignature != signature { stopBrain() }
+    let dev = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("Freefall/.venv/bin/python")
+    let bundled = BrainLaunch.bundledPython(bundlePath: Bundle.main.bundlePath)
+    guard FileManager.default.isExecutableFile(atPath: bundled)
+      || (Bundle.main.bundleURL.pathExtension != "app" && FileManager.default.isExecutableFile(atPath: dev.path))
+    else { if !quiet { end("Live runtime missing. Rebuild Sidekick with the bundled planner.") }; return nil }
+    let process: BrainProcess
+    if let brain, brainURL != nil, brainConfig != nil {
+      process = brain
+    } else {
+      let brainID = UUID()
+      process = BrainProcess()
+      process.install = BrainLaunch.Install(python: dev.path)
+      try? FileManager.default.createDirectory(at: plannerLogs, withIntermediateDirectories: true)
+      process.logURL = plannerLogs.appendingPathComponent("planner.log")
+      // Do not inherit a separate Freefall installation's provider, logs or endpoints.
+      process.baseEnvironment = process.baseEnvironment.filter {
+        ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
+      }
+      if mode == .drive && !demo { process.baseEnvironment["SIDEKICK_ROUTED"] = "1" }
+      process.baseEnvironment["FREEFALL_DATA_DIR"] = URL.applicationSupportDirectory.appending(path: "Sidekick/Planner").path
+      process.baseEnvironment["HF_HOME"] = URL.cachesDirectory.appending(path: "com.rarecreaturesllc.inputmethod.sidekick/HuggingFace").path
+      if builtIn {
+        process.baseEnvironment["HF_HUB_OFFLINE"] = "1"
+        process.baseEnvironment["HF_HUB_DISABLE_TELEMETRY"] = "1"
+      }
+      if usesAudio {
+        // The brain reads this path for its whole life; each task rewrites the clip.
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SidekickAudio-\(brainID)")
+        do {
+          try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                  attributes: [.posixPermissions: 0o700])
+        } catch { if !quiet { end(error.localizedDescription) }; return nil }
+        audioFolder = folder
+        process.baseEnvironment["SIDEKICK_AUDIO_PATH"] = folder.appending(path: "context.wav").path
+      }
+      brain = process
+      brainSignature = signature
+      brainURL = URL(string: "ws://127.0.0.1:\(Int.random(in: 49152...65535))/v1/session")!
+      brainConfig = FileManager.default.temporaryDirectory.appendingPathComponent("sidekick-\(brainID).toml")
+    }
+    guard let url = brainURL, let config = brainConfig else { return nil }
+    // Read only when the process starts; removed once `ensure` answers.
+    do { try Data().write(to: config) }
+    catch { stopBrain(); if !quiet { end(error.localizedDescription) }; return nil }
+    // The local decider abstains on step_done, so every Drive task would end "unverified".
+    // Judge completion with the same in-process vision model (weights are shared by path).
+    let decider = builtIn && !demo ? "local+verify:\(spec)" : "local"
+    let args = ["--config", config.path, "--provider", spec, "--decider", decider, "--stt", "off",
+                "--only-named-hosted", "--warm"]
+    return (process, url, args)
+  }
+
+  private func removeBrainConfig() {
+    if let brainConfig { try? FileManager.default.removeItem(at: brainConfig) }
+  }
+
+  /// Start the brain and load its model when a Live session starts
+  /// listening, so the first task does not wait for it. Failures are left
+  /// for that task to report.
+  func prewarmBrain() {
+    guard !demo, !working, client == nil, !requiresKey || !apiKey.isEmpty, !builtIn || models.isReady,
+      let (process, url, args) = prepareBrain(quiet: true) else { return }
+    if builtIn { reason.stop() }  // one copy of the local model at a time
+    let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
+    process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }) {
+      [weak self] outcome in
+      guard let self, self.brain === process else { return }
+      self.removeBrainConfig()
+      if case .started = outcome { self.scheduleBrainStop() }
+      // A task waiting on this brain reports the failure itself.
+      else if self.client == nil && !self.working { self.stopBrain() }
+    }
+  }
+
+  /// While Live listens, an idle brain stays `brainIdleSeconds`; otherwise it
+  /// stops with the client session, as before.
+  func scheduleBrainStop() {
+    brainIdle?.cancel()
+    brainIdle = nil
+    guard brain != nil, client == nil else { return }
+    guard listening else { stopBrain(); return }
+    brainIdle = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(Self.brainIdleSeconds)) } catch { return }
+      guard let self, !self.working, self.client == nil else { return }
+      self.stopBrain()
+    }
+  }
+
+  /// Stops the brain process and frees its model; closes a client session first.
+  func stopBrain() {
+    if client != nil { closePlanner(rearm: false) }
+    brainIdle?.cancel()
+    brainIdle = nil
+    removeBrainConfig()
+    if let brain { DispatchQueue.global().async { brain.stop() } }
+    brain = nil
+    brainSignature = nil
+    brainURL = nil
+    brainConfig = nil
+    if let audioFolder {
+      // Remove the recording even when the directory itself cannot be removed.
+      try? FileManager.default.removeItem(at: audioFolder.appending(path: "context.wav"))
+      try? FileManager.default.removeItem(at: audioFolder)
+    }
+    audioFolder = nil
   }
 
   private func open(_ owner: (url: URL, token: String)) {
@@ -1430,12 +1535,8 @@ import SwiftUI
     audioStart?.cancel()
     audioStart = nil
     sound.stop()
-    if let audioFolder {
-      // Remove the recording even when the directory itself cannot be removed.
-      try? FileManager.default.removeItem(at: audioFolder.appending(path: "context.wav"))
-      try? FileManager.default.removeItem(at: audioFolder)
-    }
-    audioFolder = nil
+    // The folder lives with the brain; this session's clip does not.
+    if let audioFolder { try? FileManager.default.removeItem(at: audioFolder.appending(path: "context.wav")) }
     timeout?.cancel()
     if approval != nil { approval = nil; NSApp.abortModal() }
     pendingAfter = nil
@@ -1446,10 +1547,10 @@ import SwiftUI
     client?.userStop()
     client?.close()
     client = nil
-    if let brain { DispatchQueue.global().async { brain.stop() } }
-    brain = nil
     connected = false
     sharing = false
+    // Only the client session closes here; the brain and its model stay.
+    scheduleBrainStop()
     if rearm && listening && !ensureEmergencyStop() { onEndSession?() }
   }
 
@@ -1464,10 +1565,9 @@ import SwiftUI
     return true
   }
 
-  /// How long an idle planner (and its loaded model) stays: within a
-  /// listening Live session the next task should not reload the model
-  /// (about 9 s for the 26B model). Memory pressure, a question (which
-  /// uses the separate local worker) and the session's end still close it.
+  /// How long an idle client session (screen capture, input tap,
+  /// connection) stays connected. Closing it leaves the brain and its model
+  /// running (`scheduleBrainStop`).
   nonisolated static func plannerKeepWarm(listening: Bool) -> Int { listening ? 90 : 18 }
 
   func evictPlannerWhenIdle() {
@@ -1502,6 +1602,7 @@ import SwiftUI
     precondition(!routineReturn(bundle: "com.openai.chat", focus: ("AXTextArea", "Message", "")))
     print("Live Return focus and approval checks passed")
     checkProtectedWindows()
+    checkBrainLifetime()
     let name = UUID().uuidString
     let dir = URL.temporaryDirectory.appending(path: name)
     let prefs = UserDefaults(suiteName: name)!
@@ -1930,6 +2031,37 @@ private struct SoundStatus: View {
 }
 
 extension LiveController {
+  /// A client session closing leaves the brain (and its model) running while
+  /// Live listens; the session's end, or a close outside Live, stops it.
+  /// Never starts a process: the brain here is one that never ran.
+  static func checkBrainLifetime() {
+    let live = LiveController(diagnostics: Diagnostics(directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
+                                                       defaults: UserDefaults(suiteName: UUID().uuidString)!))
+    live.provider = "Demo"  // no pre-warm
+    func fake() {
+      live.brain = BrainProcess()
+      live.brainSignature = "fixture"
+      live.brainURL = URL(string: "ws://127.0.0.1:1/v1/session")
+      live.brainConfig = URL.temporaryDirectory.appending(path: "sidekick-\(UUID()).toml")
+    }
+    fake()
+    live.listening = true
+    live.closePlanner()
+    precondition(live.brain != nil && live.brainIdle != nil && live.client == nil && !live.connected && !live.processing)
+    live.end("Task failed")  // a failed task keeps the brain too
+    precondition(live.brain != nil && live.brainIdle != nil)
+    live.listening = false  // Live ended
+    precondition(live.brain == nil && live.brainIdle == nil && live.brainURL == nil && live.brainSignature == nil)
+    fake()
+    live.closePlanner()  // outside Live: the brain goes with the client session, as before
+    precondition(live.brain == nil)
+    fake()
+    live.stopBrain()
+    precondition(live.brain == nil && live.audioFolder == nil)
+    precondition(brainIdleSeconds == 600 && plannerKeepWarm(listening: true) == 90)
+    print("Live brain lifetime checks passed")
+  }
+
   /// Pointer refusals follow the window under the point, not the frontmost app.
   static func checkProtectedWindows() {
     func window(_ pid: pid_t, _ rect: CGRect, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
