@@ -201,6 +201,7 @@ enum LiveRouter {
   }
 
   private static let literalStart = Pattern(#"^(type|insert|enter the text|replace (?:the |this |my )?(?:selected text|selection|highlighted text) with)(?: +(the (?:words?|text|phrase|sentence)|exactly))?[:, ]+(.+)$"#)
+  private static let spokenPayload = Pattern(#"^(?:(?:me |out )?(?:a|an|the|this|that) (?:quick |short |new )?(?:note|message|line|sentence|reminder|comment|text|memo)|something|this|that|it|one) (?:saying|that says|that reads|which says|reading)(?: that)?[:, ]+(.+)$"#)
   private static let placedPayload = Pattern(#"\s(?:in|into|inside|on)\s+(?:the|this|that|my|a|an)\s+(?:[\p{L}\p{N}'’-]+\s+){0,4}(?:field|box|bar|input|area|editor|document|doc|window|tab|form|cell|column|row|note|file)$"#)
   private static let typedTask = Pattern(#"^(?:what i|this out|the following|a specified|an authorized|a new|that$|this$|it$|(?:a |an |my |your |some |that |this |the )?(?:reply|response|message|email|letter|password|address|code|draft|article|essay|report|summary|document|paragraph|prompt|command|selection|clipboard|api key|credentials?))\b"#)
   private static let compound = Pattern(#"(?:,?(?<!\s)\s++(?:and(?:\s++then)?|then)\s++|[,;.]\s++(?:then\s++)?)(?=(?:please |open |launch |start |bring |switch |take |go |visit |click |focus |select |scroll |refresh|reload|find |search |zoom |show |hide |move |make |copy|paste|cut|undo|redo|save|set |mute|unmute|increase |decrease |play|pause|next |previous |new |create |type |insert |replace |rename |maximize|minimize|close |reopen |stop|cancel|wait|resume))"#)
@@ -676,6 +677,13 @@ enum LiveRouter {
     let literal: String
     if let quoted = unquote(body) {
       literal = quoted
+    } else if !replace, !explicit, let said = spokenPayload.match(body)?[1], !containsQuote(said) {
+      // Speech has no quotation marks: "type a note saying I need milk" names its text.
+      guard said.utf8.count <= 512, !compound.matches(said), !followup.matches(said),
+        !sensitiveQuery.matches(said), !credentials.matches(said) else {
+        return .clarify("Say the exact text to type after \"type\".")
+      }
+      literal = said.prefix(1).uppercased() + said.dropFirst()
     } else {
       guard !containsQuote(body) else { return malformed }
       if !explicit {
@@ -685,7 +693,7 @@ enum LiveRouter {
           !correction.matches(body), !negation.matches(body), !condition.matches(body),
           !followup.matches(body), !indirect.matches(body), !typedTask.matches(body),
           !sensitiveQuery.matches(body) else {
-          return .clarify("Put the exact text to insert in quotes.")
+          return .clarify("Say \"type\" followed by the exact words, or \"type a note saying\" and the words.")
         }
       }
       literal = body

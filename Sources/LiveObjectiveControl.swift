@@ -433,14 +433,36 @@ extension LiveController {
         whole = image != nil
         guard operationID == id else { throw CancellationError() }
       }
-      if image == nil, Self.asksAboutScreen(value) || LivePlanBuilder.readsScreen(value), consent, let front = NSWorkspace.shared.frontmostApplication,
+      let screenQuestion = Self.asksAboutDisplay(value) || Self.asksAboutScreen(value) || LivePlanBuilder.readsScreen(value)
+      if image == nil, screenQuestion, consent, let front = NSWorkspace.shared.frontmostApplication,
          front != .current, let bundle = front.bundleIdentifier {
         sharing = true
         defer { if operationID == id { sharing = false } }
         image = try? await LiveScreen.snapshot(bundle, authorizing: authorized).image
         guard operationID == id else { throw CancellationError() }
       }
+      var captureFailure: String?
+      if image == nil, screenQuestion, consent {
+        // The single-window capture is strict (one unobstructed normal window of the
+        // frontmost app). Sidekick in front, several matching windows or a full-screen
+        // Space fail it. Fall back to the masked main display before answering blind.
+        sharing = true
+        defer { if operationID == id { sharing = false } }
+        do {
+          image = try await LiveScreen.displaySnapshot(authorizing: authorized)
+          whole = true
+        } catch { captureFailure = LiveObjectiveEngine.explain(error) }
+        guard operationID == id else { throw CancellationError() }
+      }
       trace("Screen evidence", image == nil ? "none" : whole ? "whole display" : "front window")
+      if image == nil, screenQuestion {
+        // Never let the model guess at a screen it was not shown.
+        let reason = !consent ? "Screen sharing isn't approved in Live settings."
+          : !CGPreflightScreenCaptureAccess() ? "Sidekick doesn't have Screen Recording permission."
+          : captureFailure ?? "I couldn't capture the screen."
+        completeTurn(id, outcome: "No screenshot", message: "I couldn't see your screen. \(reason)")
+        return
+      }
       let system = image == nil ? """
         Give a concise, helpful answer to the user. You have no tools. You cannot inspect the Mac or claim an action occurred. If asked about the current screen, say that no screenshot was available for this question.
         """ : """

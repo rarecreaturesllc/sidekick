@@ -307,6 +307,16 @@ import Foundation
            .actions([.openApp("Safari"), .webSearch("cut and paste")]))
     expect("search for cut and paste and then zoom in", .actions([.webSearch("cut and paste"), .browser(.zoomIn)]))
     expect("type “Stop, then open Safari”", .actions([.insert("Stop, then open Safari")]))
+    // Spoken requests cannot carry quotation marks (0.2.37 field report).
+    expect("Okay, can you type a note saying I need to go get food at Whole Foods and pick up some extra milk?",
+           .actions([.insert("I need to go get food at Whole Foods and pick up some extra milk")]))
+    expect("type a message that says running ten minutes late", .actions([.insert("Running ten minutes late")]))
+    guard case .clarify = LiveRouter.route("type a note saying hello and then send it") else {
+      preconditionFailure("A spoken payload must not absorb a following command")
+    }
+    guard case .clarify = LiveRouter.route("type a note saying my password is hunter2") else {
+      preconditionFailure("A spoken payload must not carry credentials")
+    }
     expect("type the words open three tabs and close the window",
            .actions([.insert("open three tabs and close the window")]))
     expect("replace selected text with \"  π  😊  \"", .actions([.replaceSelection("  π  😊  ")]))
