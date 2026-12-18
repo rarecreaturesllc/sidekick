@@ -516,6 +516,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// The whole display, with Freefall's own windows left out except the
     /// drawing layer while the model may see its drawings (OwnWindowFilter).
+    /// How far a frame's display time may lead the callback (two refreshes at 30 Hz).
+    static let displayLead = 0.066
+    /// A display time up to `displayLead` ahead of `now` counts as now; one
+    /// further ahead stays in the future (and is refused as invalid).
+    static func clampLead(_ t: Double, now: Double) -> Double {
+        t > now && t - now <= displayLead ? now : t
+    }
+
     static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t) -> SCContentFilter {
         let layer = OwnWindows.drawLayer()
         let choice = OwnWindowFilter.choose(includeOwn: includeOwn, drawVisible: layer.visible, drawWindows: layer.ids)
@@ -657,9 +665,12 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         let screen = options.mode == .screen
         let tick = info?[.displayTime] as? NSNumber
         let displayTime = screen ? (tick as? UInt64) : tick?.uint64Value
-        let captured = displayTime.flatMap { clock.at(hostTicks: $0) }
-        let status = (info?[.status] as? Int).flatMap { SCFrameStatus(rawValue: $0) }
         let now = clock.now()
+        // The display time is when the frame is scheduled for the screen, which
+        // can run a few milliseconds ahead of this callback. Within two
+        // refreshes that is the current picture, not a frame from the future.
+        let captured = displayTime.flatMap { clock.at(hostTicks: $0) }.map { Self.clampLead($0, now: now) }
+        let status = (info?[.status] as? Int).flatMap { SCFrameStatus(rawValue: $0) }
         if screen {
             let prior = max(newestScreenSample, lastDeliveredCapture ?? -1)
             if let t = captured, t < prior { return }

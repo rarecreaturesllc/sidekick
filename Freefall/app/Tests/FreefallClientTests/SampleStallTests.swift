@@ -274,3 +274,19 @@ import Testing
         #expect(!ClientSession.drivesInput(.open(target: "Zed")) && ClientSession.drivesInput(.press(keys: ["a"])))
     }
 }
+
+/// Sidekick 0.2.41: on macOS 27 a frame's display time runs a few
+/// milliseconds ahead of the capture callback, and every such frame was
+/// refused as from the future (lost_screen on every planner turn).
+@Suite struct DisplayLeadTests {
+    @Test func aDisplayTimeJustAheadOfNowIsNow() {
+        #expect(ScreenCapturer.clampLead(10.005, now: 10) == 10)
+        #expect(ScreenCapturer.clampLead(10.06, now: 10) == 10)
+    }
+    @Test func aDisplayTimeFarAheadStaysInTheFuture() {
+        #expect(ScreenCapturer.clampLead(10.2, now: 10) == 10.2)
+    }
+    @Test func aPastDisplayTimeIsUnchanged() {
+        #expect(ScreenCapturer.clampLead(9.5, now: 10) == 9.5)
+    }
+}
