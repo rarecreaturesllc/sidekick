@@ -23,6 +23,7 @@ Run: python3 Tests/audit/live_lifecycle_model.py      (exit 0 = report printed)
 from collections import deque
 from dataclasses import dataclass, replace
 import sys, time
+from typing import Optional
 
 CAP = 8          # LiveController.swift:612  guard queue.count < 8
 MAX_ORPHANS = 2  # model bound on simultaneously outstanding detached workers
@@ -47,7 +48,7 @@ class S:
     perm: bool = True          # Screen Recording + AX + Input Monitoring together
     working: bool = False      # LiveController.working
     queue: tuple = ()          # tuple of GHOST stale flags, FIFO
-    turn: Turn | None = None
+    turn: Optional[Turn] = None
     orphans: tuple = ()        # detached native workers whose operation was ended: (phase, cancelled)
     decodes: int = 0           # speech decodes in flight for the CURRENT Session.generation
     stale_decodes: int = 0     # decodes that survived a stop (only reachable in mutants)
