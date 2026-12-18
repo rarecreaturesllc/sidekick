@@ -3,6 +3,17 @@
     <channel>
         <title>Sidekick</title>
         <item>
+            <title>0.2.40</title>
+            <pubDate>Fri, 18 Dec 2026 15:10:00 -0700</pubDate>
+            <sparkle:version>42</sparkle:version>
+            <sparkle:shortVersionString>0.2.40</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<p>Sidekick 0.2.40 improves Live (beta): planner actions keep working while screen capture is slow, repeated failures stop with a clear reason, screen questions work with System Settings in front, app launches wait to finish, and "quit &lt;app&gt;" quits a running app directly.</p>
+]]></description>
+            <enclosure url="https://github.com/rarecreaturesllc/sidekick/releases/download/v0.2.40/Sidekick.zip" length="225228002" type="application/octet-stream" sparkle:edSignature="XCGq5bwIZZ+aHHtm6WAkivOlkRp8eAiKMk6gtn2vcvjtUVtc7jdLFs6aatX56MplBs5Lv4nY3+uX4bqghrs/BQ=="/>
+        </item>
+        <item>
             <title>0.2.39</title>
             <pubDate>Fri, 18 Dec 2026 14:00:00 -0700</pubDate>
             <sparkle:version>41</sparkle:version>
