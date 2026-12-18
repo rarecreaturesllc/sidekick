@@ -305,7 +305,9 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
 
     m = _ELEMENT.match(rest)
     if not m:
-        return None if verb_word[0].isupper() else bad(f"{verb} needs #N (an element id from the table)")
+        if verb_word[0].isupper() and not rest.startswith("#"):
+            return None  # prose, e.g. "Focus on the left pane"
+        return bad(f"{verb} needs #N (an element id from the table)")
     n, tail = int(m.group(1)), m.group(2).strip()
     if not 1 <= n <= MAX_ELEMENT_ID:
         return bad(f"no element #{n} in the table")
@@ -566,9 +568,9 @@ GRID = 1000
 
 
 def grid_to_px(value: int, size: int) -> int:
-    """0-1000 grid -> [0, size - 1] pixels (same rule as Gemini computer use)."""
-    v = max(0, min(GRID - 1, value))
-    return max(0, min(size - 1, int(v / GRID * size)))
+    """Containing pixel, with the inclusive bottom/right edge on the last pixel."""
+    # Integer division avoids losing an exact boundary (580/1000 * 50 is 28.999…).
+    return max(0, min(size - 1, value * size // GRID))
 
 
 def grid_len_to_px(value: int, size: int) -> int:

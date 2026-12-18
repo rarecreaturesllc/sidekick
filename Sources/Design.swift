@@ -327,6 +327,7 @@ struct Home: View {
 private struct Elapsed: View {
   @InterfaceColors private var scheme
   let start: Date?
+  let live: Bool
 
   var body: some View {
     if let start {
@@ -340,7 +341,7 @@ private struct Elapsed: View {
 
   private func elapsed(_ seconds: Int) -> some View {
     let remaining = max(0, Capture.maximumSeconds - seconds)
-    let ending = remaining <= 30
+    let ending = !live && remaining <= 30
     let clock = String(format: "%d:%02d", seconds / 60, seconds % 60)
     return Text(ending ? "\(remaining)s left" : clock)
       .font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
@@ -349,7 +350,8 @@ private struct Elapsed: View {
       .accessibilityValue(
         ending ? "\(remaining) seconds" : "\(seconds / 60) minutes, \(seconds % 60) seconds"
       )
-      .help("Recording stops automatically after \(Capture.maximumSeconds / 60) minutes.")
+      .help(live ? "Time in this recording segment. Live keeps listening between segments."
+                 : "Recording stops automatically after \(Capture.maximumSeconds / 60) minutes.")
   }
 }
 
@@ -409,6 +411,7 @@ struct Overlay: View {
     scheme.theme.modeColor(live: session.liveMode, dark: scheme.dark)
   }
   var interactive = true
+  var liveNote = ""
   private var liveText: Bool { !compact && !session.preview.isEmpty }
 
   var body: some View {
@@ -455,33 +458,46 @@ struct Overlay: View {
 
   private var recording: some View {
     let listening = session.phase == .listening
+    let prompt = session.liveMode && !liveNote.isEmpty ? liveNote : (listening ? "Listening…" : "Preparing…")
     return VStack(spacing: 4) {
       HStack(spacing: 8) {
-        dismiss(session.liveMode ? "Mute and discard this turn" : "Discard recording")
+        dismiss(session.liveMode ? "End Live and discard this turn" : "Discard recording")
         VStack(spacing: 1) {
           Waveform(color: modeTint, meter: session.meter).frame(width: 42, height: 16).scaleEffect(x: 1, y: 0.58)
-          Text(session.liveMode ? "Live" : "Dictation")
-            .font(.system(size: 10, weight: .semibold)).foregroundStyle(
-              modeTint)
+            .overlay { if interactive && session.liveMode { RecorderHandle() } }
+          if session.liveMode {
+            LiveModeButton(session: session, tint: modeTint)
+          } else {
+            Text("Dictation").font(.system(size: 10, weight: .semibold)).foregroundStyle(modeTint)
+          }
         }
-          .overlay { if interactive { RecorderHandle() } }
+        .overlay { if interactive && !session.liveMode { RecorderHandle() } }
+        if session.liveMode && !session.editingTurn {
+          Button { session.expandedLive = false } label: {
+            Image(systemName: "chevron.up").frame(width: 18, height: 26)
+          }.help("Collapse Live transcript").accessibilityLabel("Collapse Live transcript")
+        }
         if compact && !session.hasEdits {
-          Text(listening ? "Listening…" : "Preparing…").frame(maxWidth: .infinity, alignment: .leading)
+          Text(verbatim: prompt).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             .overlay { if interactive { RecorderHandle() } }
         } else if interactive {
           TranscriptEditor(session: session, text: session.preview)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .leading) {
               if session.preview.isEmpty && !session.hasEdits {
-                Text(listening ? "Listening…" : "Preparing…").foregroundStyle(scheme.detail)
+                Text(verbatim: prompt).lineLimit(1).foregroundStyle(scheme.detail)
                   .allowsHitTesting(false)
               }
             }
-            .help("Click to edit while you speak.")
+            .help(session.liveMode ? "Editing turns off voice commands while recording continues." : "Click to edit while you speak.")
         } else {
           transcript(follow: true)
         }
         finishControls
+      }
+      if session.liveMode && session.editingTurn && listening {
+        Text("Editing while recording. Voice commands are off.\nReturn sends to Live. Esc discards this turn and ends Live.")
+          .font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       }
       if session.keysUnavailable {
         Text("Some shortcuts are unavailable. Use the buttons.").font(.caption)
@@ -493,6 +509,7 @@ struct Overlay: View {
     let listening = session.phase == .listening
     Group {
       if session.screenShared {
+        if session.liveMode { LivePauseButton(session: session) }
         Button { session.onEndLive?() } label: {
           Image(systemName: "display").foregroundStyle(modeTint).frame(width: 22, height: 26)
         }.help("Screen sharing is on. End Live").accessibilityLabel("End Live and stop sharing")
@@ -511,7 +528,7 @@ struct Overlay: View {
       HStack(spacing: 5) {
         Circle().fill(listening ? scheme.critical : scheme.detail.opacity(0.5))
           .frame(width: 7, height: 7)
-        Elapsed(start: listening ? session.startedAt : nil)
+        Elapsed(start: listening ? session.startedAt : nil, live: session.liveMode)
       }.fixedSize().accessibilityElement(children: .combine).accessibilityHidden(!listening)
       Button {
         if session.phase == .listening { session.complete() }
@@ -605,10 +622,9 @@ struct Overlay: View {
 
   private func dismiss(_ label: String) -> some View {
     Button {
-      if session.liveMode && session.phase == .listening { session.onEndLive?() }
-      else { session.cancel() }
+      session.discardRecording()
     } label: {
-      Image(systemName: session.liveMode && session.phase == .listening ? "mic.slash.fill" : "xmark").font(.system(size: 12, weight: .bold))
+      Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
         .frame(width: 32, height: 32).background(scheme.text.opacity(0.08), in: Circle())
         .contentShape(Circle())
     }.help(label).accessibilityLabel(label)
@@ -619,5 +635,132 @@ struct Overlay: View {
       Text(title).foregroundStyle(scheme.onAccent).padding(.horizontal, 14)
         .frame(height: 32).background(modeTint, in: Capsule()).contentShape(Capsule())
     }.fixedSize()
+  }
+}
+
+private struct LiveModeButton: View {
+  let session: Session
+  let tint: Color
+
+  var body: some View {
+    Button {
+      _ = session.requestDictation?()
+    } label: {
+      HStack(spacing: 3) {
+        Text("Live").font(.system(size: 11, weight: .semibold, design: .rounded))
+        Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
+      }.foregroundStyle(tint).frame(height: 25).contentShape(Rectangle())
+    }.buttonStyle(.plain).help("Switch to Dictation").accessibilityLabel("Switch to Dictation")
+  }
+}
+
+private struct LivePauseButton: View {
+  let session: Session
+  var body: some View {
+    Button { session.onPauseLive?() } label: {
+      Image(systemName: "pause.fill").font(.system(size: 10, weight: .bold))
+        .frame(width: 20, height: 25).contentShape(Rectangle())
+    }.buttonStyle(.plain).help("Pause Live and discard this turn").accessibilityLabel("Pause Live and discard this turn")
+  }
+}
+
+struct BubbleLayout: Equatable {
+  static let pillWidth: CGFloat = 204
+  let edge: CGFloat
+  let small: Bool
+  var scale: CGFloat { min(1.26, max(0.85, 1 + (edge - 56) / 186)) }
+  var size: CGSize {
+    let base = small ? CGSize(width: Self.pillWidth, height: 30) : CGSize(width: 414, height: 174)
+    return CGSize(width: ceil(base.width * scale), height: ceil(base.height * scale))
+  }
+}
+
+struct RecorderSurface: View {
+  @ObservedObject var session: Session
+  @ObservedObject var live: LiveController
+  let layout: BubbleLayout
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @InterfaceColors private var scheme
+  @State private var hovering = false
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+  private var standalone: Bool { layout.small && !session.inlineLiveControls }
+
+  private var label: String {
+    if live.working && !live.controlEnabled { return "Simulating…" }
+    if !live.actionHint.isEmpty { return live.actionHint }
+    if standalone { return live.working ? "Working…" : "" }
+    if session.phase == .preparing { return "Starting…" }
+    if session.hearingVoice { return "Listening" }
+    if live.working {
+      return ["Starting Live", "Reading screen", "Working", "Waiting"].contains(live.status)
+        ? live.status : "Thinking…"
+    }
+    if session.recognizing { return "Thinking…" }
+    return "Listening"
+  }
+
+  private func caption(_ note: String) -> some View {
+    Text(verbatim: note).lineLimit(1).minimumScaleFactor(0.82)
+      .font(.system(size: 11, weight: .semibold, design: .rounded))
+      .contentTransition(.opacity)
+  }
+
+  var body: some View {
+    Group {
+      if layout.small {
+        let tint = scheme.theme.modeColor(live: true, dark: scheme.dark)
+        let note = label
+        let controls = !standalone && (hovering || voiceOver)
+        HStack(spacing: 3) {
+          if controls {
+            LiveModeButton(session: session, tint: tint)
+              .transition(.opacity)
+            Capsule().fill(scheme.hairline).frame(width: 1, height: 12).padding(.horizontal, 2)
+              .transition(.opacity)
+          }
+          if standalone {
+            caption(note).frame(height: 26).accessibilityLabel("Live. " + note)
+          } else {
+            Button { session.expandedLive = true } label: {
+              HStack(spacing: 5) {
+                Waveform(color: tint, meter: session.meter).frame(width: 20, height: 12)
+                caption(note)
+              }
+              .frame(maxWidth: controls ? .infinity : nil)
+              .frame(height: 26).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Live microphone on. " + note + (session.screenShared ? ". Screen sharing on" : ""))
+            .accessibilityHint("Expand the transcript")
+            .help("Show Live transcript")
+          }
+          if controls {
+            if session.screenShared {
+              Image(systemName: "display").font(.system(size: 10)).foregroundStyle(tint)
+                .accessibilityLabel("Screen on")
+              LivePauseButton(session: session)
+            }
+            Button { session.onEndLive?() } label: {
+              Image(systemName: "stop.fill").font(.system(size: 10))
+                .frame(width: 22, height: 26).contentShape(Rectangle())
+            }.help("Stop Live").accessibilityLabel("Stop Live").transition(.opacity)
+          }
+        }
+        .buttonStyle(.plain).foregroundStyle(scheme.text)
+        .padding(.leading, 10).padding(.trailing, controls ? 4 : 10)
+        .background(scheme.canvas.opacity(0.97), in: Capsule())
+        .overlay(Capsule().strokeBorder(tint.opacity(0.4), lineWidth: 1).allowsHitTesting(false))
+        .contentShape(Capsule())
+        .onHover { hovering = !standalone && $0 }
+        .onDisappear { hovering = false }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: controls)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: note)
+        .frame(width: BubbleLayout.pillWidth, height: 30)
+      } else {
+        Overlay(session: session, liveNote: live.actionHint)
+      }
+    }
+    .scaleEffect(layout.scale)
+    .frame(width: layout.size.width, height: layout.size.height)
   }
 }

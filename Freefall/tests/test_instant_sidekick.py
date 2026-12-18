@@ -1,5 +1,7 @@
 """Offline spoken command checks. Exercise the wire grammar without a client."""
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from freefall.commands import Command, parse_line
 from freefall.instant import InstantError, match, plan
@@ -60,6 +62,74 @@ class SpokenCommands(unittest.TestCase):
     def test_link_validation(self):
         with self.assertRaises(InstantError):
             plan(match("Open up file:///etc/hosts"), 1280, 720)
+
+
+class ReturnChecks(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from freefall.server.dispatch import WireGate
+        from freefall.safety.gate import TypedLine
+
+        session = SimpleNamespace(
+            mode="drive", state={"held": []}, platform="macos", held=set(), typed_line=TypedLine(),
+            cfg=SimpleNamespace(risk_threshold=0.6, risk_timeout_s=1, risk_fast_path=True),
+            label=AsyncMock(), request=AsyncMock(return_value=False), emit=AsyncMock(),
+            frame_hold=lambda: None, cmd_id="c_000000000001",
+        )
+        self.gate = WireGate(session, None)
+        self.gate.risk = AsyncMock(return_value=(0.1, 0, "fixture"))
+        self.cmd = parse_line("press return")
+
+    async def test_only_low_risk_plain_return_can_request_focus_refresh(self):
+        from freefall.safety.gate import Verdict
+
+        gate, cmd = self.gate, self.cmd
+        unknown = await gate.assess(cmd)
+        self.assertTrue(gate.recheck_return(cmd, unknown))
+        for line in ["press cmd+return", "press shift+return", "press space", "hold return", 'type "text"']:
+            self.assertFalse(gate.recheck_return(parse_line(line), unknown))
+        for risk in [None, float("nan"), -1, True, 0.6, 1, float("inf")]:
+            self.assertFalse(gate.recheck_return(cmd, Verdict("confirm", unknown.reason, risk)))
+        for action in ["deny", "allow"]:
+            self.assertFalse(gate.recheck_return(cmd, Verdict(action, unknown.reason, 0.1)))
+        self.assertFalse(gate.recheck_return(cmd, Verdict("confirm", "risk", 0.1)))
+        for state in [{}, {"held": None}, {"held": ""}, {"held": ["cmd"]}, {"held": ["mouse"]},
+                      {"held": [], "ax_focus": {"role": "AXButton"}}]:
+            gate.s.state = state
+            self.assertFalse(gate.recheck_return(cmd, unknown))
+        gate.s.state = {"held": []}
+        gate.typed_overflow = True
+        self.assertFalse(gate.recheck_return(cmd, unknown))
+        gate.typed_overflow = False
+        gate.s.mode = "background"
+        self.assertFalse(gate.recheck_return(cmd, unknown))
+
+    async def test_unverified_targets_keep_manual_review(self):
+        gate = self.gate
+        search = {"role": "AXSearchField", "title": "Search"}
+        editor = {"role": "AXTextArea", "title": "Document"}
+        for target in [search, {"role": "AXTextField", "title": "Address and search bar"},
+                       {"role": "AXComboBox", "id": "urlbar-input"}, {"role": "AXSecureTextField"},
+                       {"role": "Unknown"}, {"role": "AXGroup"}, {"role": "AXRow", "title": "Delete"},
+                       {"role": "AXButton", "title": "Send"}, {"role": "AXTextArea", "title": "Message"}]:
+            for line in ["press return", "press shift+return", "hold return"]:
+                cmd = parse_line(line)
+                for app, targets in [("com.apple.Safari", [target]), ("com.apple.Music", [target]),
+                                     ("com.apple.TextEdit", [editor, target])]:
+                    with self.subTest(line=line, app=app, target=target):
+                        gate.s.request.reset_mock()
+                        result = await gate.finalize(cmd, await gate.assess(cmd, targets=targets, app=app))
+                        self.assertEqual(result.action, "deny")
+                        gate.s.request.assert_awaited_once()
+                        self.assertIs(gate.s.request.await_args.kwargs["recheck_return"], False)
+        self.assertEqual((await gate.assess(self.cmd, targets=[editor], app="com.apple.TextEdit")).action, "allow")
+        gate.s.request.return_value = True
+        media = await gate.assess(self.cmd, targets=[{"role": "AXRow"}], app="com.apple.Music")
+        self.assertEqual((await gate.finalize(self.cmd, media)).action, "allow")
+        self.assertIs(gate.s.request.await_args.kwargs["recheck_return"], False)
+        await gate.finalize(self.cmd, await gate.assess(self.cmd))
+        self.assertIs(gate.s.request.await_args.kwargs["recheck_return"], True)
+        await gate.finalize(parse_line("press space"), await gate.assess(parse_line("press space")))
+        self.assertNotIn("recheck_return", gate.s.request.await_args.kwargs)
 
 
 if __name__ == "__main__":

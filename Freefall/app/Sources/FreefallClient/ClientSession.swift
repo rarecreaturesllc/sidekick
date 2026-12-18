@@ -28,6 +28,8 @@ public struct SessionConfig {
     /// the reported frontmost app stay limited to that app.
     public var isPrivate: Bool { captureMode.guardsFrames(targetApp: targetApp) }
     public var captureEnabled = true
+    /// Hosts that cannot authorize planner-selected clipboard pictures can refuse them.
+    public var allowRegionCopy = true
     /// Without an overlay (freefall-client), confirmations are answered by this policy.
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
@@ -101,6 +103,10 @@ public struct SessionEvents {
     public var clock: (ClockReport) -> Void = { _ in }
     public var say: (String) -> Void = { _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
+    public var commandStarting: (Command) -> Void = { _ in }
+    /// Optional real-pointer motion for approved Drive actions. Quartz global
+    /// points, no buttons. Check authorization on every frame, throw to abort.
+    public var approach: (@MainActor (CGPoint, () -> Bool) async throws -> Void)?
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
@@ -110,6 +116,9 @@ public struct SessionEvents {
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// Hosts with their own companion can present the native approval UI instead.
     public var approval: ((ConfirmRequest, @escaping (Bool) -> Void) -> Void)?
+    /// A Return approval supplies a one-shot executor check, or nil to decline.
+    public var reviewReturn: ((ConfirmRequest, @escaping ((() -> Bool)?) -> Void) -> Void)?
+    public var cancelReturn: (() -> Void)?
     public var emergencyStop: () -> Void = {}
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
@@ -136,6 +145,24 @@ public final class ClientSession {
     public private(set) var stopped = false
     private var planning = false
     private var takeoverPending = false
+    private var escapeEpoch = UUID()
+    private var pendingInput: (id: UUID, decision: InputArbiter.Decision)?
+
+    func observeDecision(_ decision: InputArbiter.Decision) {
+        guard !stopped, decision != .ignore else { return }
+        if pendingInput != nil {
+            if decision == .killAll { pendingInput?.decision = .killAll }
+            return
+        }
+        let id = UUID()
+        generation = id
+        pendingInput = (id, decision)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let next = self.pendingInput, next.id == id else { return }
+            self.pendingInput = nil
+            self.userInput(next.decision)
+        }
+    }
     var acceptsTakeover: Bool {
         config.interruptsOnInput && !takeoverPending && !stopped &&
             (planning || busy || !executor.held.isEmpty)
@@ -151,14 +178,14 @@ public final class ClientSession {
     /// before it runs, and `halt` changes it before it waits on that queue,
     /// so a command still queued when the user stops never posts input.
     private var generation: UUID {
-        get { generationLock.withLock { _generation } }
-        set { generationLock.withLock { _generation = newValue } }
+        get { dispatchLock.withLock { _generation } }
+        set { dispatchLock.withLock { _generation = newValue } }
     }
     private var _generation = UUID()
-    private let generationLock = NSLock()
+    private let dispatchLock = NSLock()
 
     func backend(for command: WireCommand) -> Executor? {
-        guard !stopped else { return nil }
+        guard !stopped, pendingInput == nil else { return nil }
         if command.mode == InputMode.dryRun.rawValue { return simulation }
         guard command.mode == config.mode.rawValue,
               config.mode != .drive || config.driveConsent else { return nil }
@@ -209,12 +236,17 @@ public final class ClientSession {
         return (win, owner.map { SecureFields.rects(pid: $0) } ?? [])
     }
 
-    public init(config: SessionConfig, overlay: OverlayController? = nil) {
+    public convenience init(config: SessionConfig, overlay: OverlayController? = nil) {
+        self.init(config: config, overlay: overlay, poster: nil)
+    }
+
+    /// Isolated dispatch tests can supply a recording poster.
+    init(config: SessionConfig, overlay: OverlayController? = nil, poster: RecordingPoster?) {
         self.config = config
         confirmCountdown = config.confirmCountdown
         speakLive = config.speakLive
         self.overlay = overlay
-        executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
+        executor = Executor(mode: config.mode, targetApp: config.targetApp, poster: poster, clock: clock)
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)
@@ -292,10 +324,14 @@ public final class ClientSession {
             t.tolerance = config.takeoverTolerance
             t.agentBusy = { [weak self] in self?.acceptsTakeover ?? false }
             t.onDecision = { [weak self] d, _ in
-                DispatchQueue.main.async { self?.userInput(d) }
+                self?.observeDecision(d)
             }
             t.onEscape = { [weak self] in
-                DispatchQueue.main.async { self?.escapePressed() }
+                guard let epoch = self?.escapeEpoch else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.escapeEpoch == epoch else { return }
+                    self.escapePressed()
+                }
             }
             if !t.start() {
                 if config.mode == .drive {
@@ -322,6 +358,8 @@ public final class ClientSession {
     }
 
     public func close() {
+        escapeEpoch = UUID()
+        pendingInput = nil
         stopped = true
         connection.onEvent = nil
         connection.onOpen = nil
@@ -401,25 +439,47 @@ public final class ClientSession {
     /// the numbering: the brain refuses a frame whose seq is not above the
     /// last one it has.
     func newCapturer() -> ScreenCapturer {
+        let source = UUID()
         let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
             DispatchQueue.main.async {
-                self?.noteScreenFrame()
-                self?.sendFrame(f)
+                self?.sendFrame(f, source: source)
             }
         }
-        c.seq = max(c.seq, lastFrameSeq)
+        c.onGap = { [weak self, weak c] in
+            guard let self else { return }
+            self.dispatchLock.withLock {
+                guard self.captureID == source else { return }
+                self.invalidateScreen()
+                if c?.stopped != false { self.captureID = nil }
+            }
+        }
+        c.seq = dispatchLock.withLock {
+            if captureID != nil { invalidateScreen() }
+            captureID = source
+            return lastFrameSeq
+        }
         return c
     }
 
     func startCapture() {
+        capturer?.stop()
         let c = newCapturer()
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
-        c.onHold = { [weak self] why, since in
-            DispatchQueue.main.async { self?.heldFrames(why, since: since) }
-        }
-        c.onError = { [weak self] e in
+        c.onHold = { [weak self, weak c] why, since in
             DispatchQueue.main.async {
+                guard let c, self?.capturer === c, !c.stopped else { return }
+                self?.heldFrames(why, since: since)
+            }
+        }
+        c.onError = { [weak self, weak c] e in
+            DispatchQueue.main.async {
+                guard let c, self?.capturer === c else { return }
                 self?.events.log(e)
+                if e == ScreenCapturer.streamFailure {
+                    self?.capturing = false
+                    self?.events.error(ErrorEvent(code: "capture_stopped", message: e))
+                    return
+                }
                 if e.contains("target app exited") { self?.capturing = false }
                 if e == ScreenCapturer.needsAccessibility {
                     self?.overlay?.model.showError("Allow Accessibility to share the screen")
@@ -512,6 +572,7 @@ public final class ClientSession {
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
+        guard pendingInput?.decision != .killAll else { return }
         resumeInput()
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
@@ -706,19 +767,37 @@ public final class ClientSession {
         return NSBitmapImageRep(cgImage: img).representation(using: .jpeg, properties: [.compressionFactor: 0.7])
     }
 
-    func sendFrame(_ f: CapturedFrame) {
+    func sendFrame(_ f: CapturedFrame, source: UUID? = nil) {
+        guard pendingInput?.decision != .killAll else { return }
         guard connection.isOpen, mayTalk else { return }
+        if config.captureEnabled {
+            let accepted = dispatchLock.withLock {
+                guard let source, captureID == source, f.seq > lastFrameSeq else { return false }
+                guard currentDisplay(f.display) else { return false }
+                guard let t = f.captured, t >= 0, t <= f.ts else { invalidateScreen(); return false }
+                guard t > lastGap, t >= (screenSample ?? 0) else { return false }
+                if let prior = screenSample, t - prior > 2.5 { invalidThrough = lastFrameSeq }
+                lastFrameSeq = f.seq
+                return true
+            }
+            guard accepted else { return }
+            noteScreenFrame()
+        }
         lastCaptureFailure = nil
-        lastFrameSeq = max(lastFrameSeq, f.seq)
         // A frame goes out: whatever held frames before (even a capture that
         // was restarted while holding) is over.
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
-        history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
-        frames[f.seq] = f.mapping
-        if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
-        latest = f.mapping
+        // Publish the mapping and its change history together to the serial
+        // executor. Stop can wait on that queue, so it cannot sync to main.
+        dispatchLock.withLock {
+            history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+            frames[f.seq] = f.mapping
+            if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
+            latest = f.mapping
+            screenSample = f.captured.flatMap { $0 >= 0 && $0 <= f.ts ? $0 : nil }
+        }
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
     }
@@ -818,6 +897,41 @@ public final class ClientSession {
     var framesHeld: (why: SecureFieldMask.Hold, since: Double)?
     /// The last frame seq sent this session, across capture restarts.
     var lastFrameSeq: UInt32 = 0
+    // Guarded with the corresponding mapping. Delivery time cannot renew stale pixels.
+    private var screenSample: Double?
+    private var lastGap = -Double.infinity
+    private var captureID: UUID?
+    private var invalidThrough: UInt32 = 0
+
+    // Called under dispatchLock. Later identical pixels cannot renew older commands.
+    private func invalidateScreen() {
+        lastGap = clock.now()
+        invalidThrough = lastFrameSeq
+    }
+
+    // A monitor can move or disappear between delivery, a warm request and
+    // execution. Remember any observed change even if the old layout returns.
+    // Called under dispatchLock for enabled capture only.
+    private func currentDisplay(_ display: DisplayGeometry) -> Bool {
+        guard config.captureMode == .screen else { return true }
+        guard Displays.activeGeometry(for: display.id) == display else {
+            invalidateScreen()
+            return false
+        }
+        return true
+    }
+
+    private func recentSample(after: Double?, now: Double) -> Bool {
+        if config.captureEnabled {
+            guard let latest, currentDisplay(latest.display) else { return false }
+        }
+        guard framesHeld == nil, let t = screenSample, t > lastGap, t <= now, now - t <= 2.5 else { return false }
+        return after.map { t > $0 } ?? true
+    }
+
+    public func hasRecentScreen(after: Double?) -> Bool {
+        dispatchLock.withLock { recentSample(after: after, now: clock.now()) }
+    }
 
     /// When ScreenCaptureKit last delivered a real frame (never the gray
     /// self-test frames). Proof that Screen Recording works even when
@@ -830,7 +944,7 @@ public final class ClientSession {
     }
 
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
-        framesHeld = why.map { ($0, since) }
+        dispatchLock.withLock { framesHeld = why.map { ($0, since) } }
         if let why {
             events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
             overlay?.model.showError(why.overlayText)
@@ -899,12 +1013,13 @@ public final class ClientSession {
     // MARK: - Incoming
 
     func handle(_ env: Envelope) {
+        guard pendingInput?.decision != .killAll || env.type == EventType.sessionCreated else { return }
         // Before the brain is verified only session.created counts: no
         // command, AX query or confirmation from it runs.
         guard mayTalk || env.type == EventType.sessionCreated else { return }
         switch env.type {
         case EventType.sessionCreated:
-            guard !brainVerified else { return }  // one per session
+            guard !brainVerified, !stopped, pendingInput?.decision != .killAll else { return }
             if let c = try? env.payload(SessionCreated.self), created(c) {
                 sessionID = c.session
                 seenCmds.reset()  // a new session numbers its commands from 1 again
@@ -938,6 +1053,7 @@ public final class ClientSession {
         case EventType.safetyStarted, EventType.safetyFinished:
             if let s = try? env.payload(SafetyEvent.self) {
                 if env.type == EventType.safetyStarted { preview(s) }
+                if s.withdrawn == true, s.cmd_id == returnID { cancelReturn() }
                 events.safety(s, env.type == EventType.safetyFinished)
                 // Blocked, or allowed and then not sent after all (stale target,
                 // repeat guard): no click comes, so the Drop goes back now.
@@ -1025,12 +1141,71 @@ public final class ClientSession {
         return min(asked, cap)
     }
 
+    // Reserve the serial before the UI starts, even on denial. Retain the
+    // high-water mark beyond SeenCommands' bounded duplicate cache.
+    private var returnID = ""
+    private var reviewing: (id: String, bundle: String?)?
+    private var returnCheck: ((Command) -> Bool)?
+
+    private static func pressesReturn(_ command: Command) -> Bool {
+        switch command {
+        case .press(let keys): return keys.contains("return")
+        case .hold("return"): return true
+        default: return false
+        }
+    }
+
+    private func cancelReturn() {
+        returnCheck = nil
+        if let review = reviewing {
+            reviewing = nil
+            if !stopped { send(EventType.confirmReply, ConfirmReply(confirmID: review.id, approved: false)) }
+            events.cancelReturn?()
+        }
+    }
+
+    public func reviewingReturn(_ request: ConfirmRequest, app: NSRunningApplication) -> Bool {
+        // While the alert is up the latest report can name the companion itself.
+        reviewing?.id == request.confirm_id && returnID == request.cmd_id && framesHeld == nil &&
+            reviewing?.bundle == app.bundleIdentifier &&
+            AXSearch.app(target: config.targetApp, bound: capturer?.bound) == app
+    }
+
     func confirm(_ r: ConfirmRequest) {
-        if let approval = events.approval {
-            approval(r) { [weak self] approved in
-                guard let self, !self.stopped else { return }
-                self.send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: approved))
+        let ticket = generation
+        func reply(_ approved: Bool) {
+            guard !stopped else { return }
+            send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: approved && generation == ticket))
+        }
+        if let automatic = r.recheck_return, let review = events.reviewReturn {
+            guard config.mode == .drive, config.driveConsent, config.confirmations, !stopped, !takeoverPending,
+                  !inputUnfinished, framesHeld == nil, reviewing == nil,
+                  let id = r.cmd_id, id.count == 14, id.hasPrefix("c_"),
+                  id.dropFirst(2).allSatisfy({ $0.isASCII && $0.isNumber }), id > returnID,
+                  r.countdown_s.isFinite, r.countdown_s > 0 else { reply(false); return }
+            returnID = id
+            returnCheck = nil
+            reviewing = (r.confirm_id, lastState?.frontmost_bundle)
+            let timeout = min(15, r.countdown_s)
+            let expiry = clock.now() + timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                guard let self, self.returnID == id else { return }
+                self.cancelReturn()
             }
+            review(r) { [weak self] verify in
+                guard let self, self.reviewing?.id == r.confirm_id, self.returnID == id,
+                      self.generation == ticket else { return }
+                self.reviewing = nil
+                guard let verify, !self.stopped, !self.takeoverPending, !self.inputUnfinished,
+                      self.framesHeld == nil, self.clock.now() < expiry else { reply(false); return }
+                self.returnCheck = { [clock = self.clock] command in
+                    (!automatic || command == .press(keys: ["return"])) &&
+                        clock.now() < expiry && verify() && clock.now() < expiry
+                }
+                reply(true)
+            }
+        } else if let approval = events.approval {
+            approval(r, reply)
         } else if let o = overlay {
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
@@ -1055,6 +1230,7 @@ public final class ClientSession {
 
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
     func say(_ text: String) {
+        guard pendingInput?.decision != .killAll else { return }
         overlay?.model.say(text)
         if live == nil, !stopped { speaker?.speak(text) }
         events.say(text)
@@ -1216,9 +1392,32 @@ public final class ClientSession {
 
     // MARK: - Commands
 
+    /// Coordinate commands on both queues must still have their own mapping.
+    /// AX commands re-read the referenced node. Guide lines post no input.
+    private func validFrame(_ seq: UInt32?, _ command: Command, _ mapping: Mapping?) -> Bool {
+        if command.isGuideSafe { return true }
+        switch command {
+        case .release, .releaseMouse: return true
+        default: break
+        }
+        let point = command.point
+        guard point != nil || (config.captureEnabled && config.mode == .drive) else { return true }
+        return dispatchLock.withLock {
+            guard let seq, let mapping, frames[seq] == mapping, latest == mapping, framesHeld == nil else { return false }
+            let now = clock.now()
+            if config.captureEnabled && (seq <= invalidThrough || !recentSample(after: nil, now: now)) { return false }
+            guard let point else { return true }
+            if history.isStale(seq: seq, now: now, point: point) { return false }
+            if case .drag(_, _, let x, let y) = command {
+                return !history.isStale(seq: seq, now: now, point: (x, y))
+            }
+            return true
+        }
+    }
+
     /// Run queued commands one at a time; acknowledge each.
     func pump() {
-        guard inFlight == nil, !queue.isEmpty else { return }
+        guard pendingInput == nil, inFlight == nil, !queue.isEmpty else { return }
         let cmd = queue.removeFirst()
         inFlight = cmd
         busy = true
@@ -1244,6 +1443,25 @@ public final class ClientSession {
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
             return
         }
+        var verifyReturn: (() -> Bool)?
+        let pending = returnCheck
+        let overlap = pending != nil || reviewing != nil
+        if overlap { cancelReturn() }
+        // A later Return cannot borrow an earlier review. Ordinary newer
+        // commands can still run once that review has been invalidated.
+        if !returnID.isEmpty && (cmd.cmd_id <= returnID || (overlap && Self.pressesReturn(command))) {
+            guard cmd.cmd_id == returnID, backend.mode == .drive, Self.pressesReturn(command),
+                  let pending, framesHeld == nil, !takeoverPending else {
+                finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                return
+            }
+            verifyReturn = { pending(command) }
+        }
+        if case .copyRegion = command, !config.allowRegionCopy, backend.mode == .drive || backend.mode == .background {
+            finish(cmd, ExecOutcome(ok: false, error: "region_copy_disabled", via: "none"))
+            return
+        }
+        events.commandStarting(command)
         if command.element != nil {
             runElement(cmd, command, backend: backend, ticket: ticket)
             return
@@ -1254,11 +1472,8 @@ public final class ClientSession {
             finish(cmd, backend.copyPicture(cmd.image.flatMap { Data(base64Encoded: $0.png) }))
             return
         }
-        // inspect posts no input, and the brain cuts its zoom from the turn's
-        // own frame: a screen that changed since is not a reason to fail it
-        // (public #938).
-        let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
-        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+        // inspect reads the original frame without input (public #938).
+        if !validFrame(cmd.frame_seq, command, mapping) {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
@@ -1287,15 +1502,7 @@ public final class ClientSession {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
             o.model.fly(to: CGPoint(x: g.x, y: g.y))
         }
-        work.async { [weak self] in
-            // Stopped while this waited on the queue: post nothing.
-            guard let self, self.generation == ticket else { return }
-            let out = backend.execute(command, mapping: mapping)
-            DispatchQueue.main.async {
-                guard self.generation == ticket else { return }
-                self.finish(cmd, out)
-            }
-        }
+        dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket, verifyReturn: verifyReturn)
     }
 
     /// What the brain gets for one command: `error` and `observed` only,
@@ -1312,19 +1519,86 @@ public final class ClientSession {
         if let o = overlay, let c = entry.snapshot.center, config.flyToTargets, !command.isShow {
             o.model.fly(to: CGPoint(x: c.x, y: c.y))
         }
-        work.async { [weak self] in
-            // Stopped while this waited on the queue: post nothing.
+        dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket, entry: entry)
+    }
+
+    private func dispatchInput(_ cmd: WireCommand, _ command: Command, backend: Executor,
+                               mapping: Mapping?, ticket: UUID, entry: ElementEntry<AXNode>? = nil,
+                               verifyReturn: (() -> Bool)? = nil) {
+        let run: (Executor.DriveTarget?) -> Void = { [weak self] target in
             guard let self, self.generation == ticket else { return }
-            let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
+            // Installed only on the serial executor for this one command,
+            // including any permitted AX-to-pixel fallback.
+            if let verifyReturn {
+                backend.approachGuard = {
+                    backend.held.isEmpty && verifyReturn() && self.generation == ticket
+                }
+            } else if case .drag = command, backend.mode == .drive {
+                let pinned = target ?? backend.driveTarget(command, mapping: mapping, entry: nil)
+                backend.approachGuard = {
+                    guard let pinned else { return false }
+                    // After mouse-down the pointer must move away from the start.
+                    let checkStart = target != nil && backend.pressedAt == nil
+                    return (checkStart ? backend.stillAt(pinned) : backend.sameWindows(pinned))
+                        && self.validFrame(cmd.frame_seq, command, mapping) && self.generation == ticket
+                }
+            } else if target != nil || command.point != nil {
+                backend.approachGuard = {
+                    (target.map(backend.stillAt) ?? true)
+                        && self.validFrame(cmd.frame_seq, command, mapping) && self.generation == ticket
+                }
+            }
+            // A Return approval is one-shot. Recheck only screen provenance for each key.
+            if backend.mode == .drive && self.config.captureEnabled {
+                backend.screenGuard = { self.validFrame(cmd.frame_seq, command, mapping) && self.generation == ticket }
+            }
+            defer { backend.approachGuard = nil; backend.screenGuard = nil }
+            let out: ExecOutcome
+            if !self.validFrame(cmd.frame_seq, command, mapping) {
+                out = ExecOutcome(ok: false, error: "stale_target", via: "none")
+            } else if let entry {
+                out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
                                              axOnly: cmd.ax_only == true)
+            } else {
+                out = backend.execute(command, mapping: mapping)
+            }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
-                if out.ok, case .draw(let d) = command, let area = out.area {
+                if let entry, out.ok, case .draw(let d) = command, let area = out.area {
                     self.runDraw(cmd, d, mapping: mapping, element: (entry.ref, area), ticket: ticket)
                     return
                 }
                 if out.ok, command.isShow { self.show(command, mapping: mapping, outcome: out) }
                 self.finish(cmd, out)
+            }
+        }
+        guard let approach = events.approach, backend.mode == .drive, cmd.ax_only != true,
+              backend.held.isEmpty, Executor.approaches(command) else {
+            work.async { run(nil) }
+            return
+        }
+        // Never block work waiting for the main thread. Stop must be able
+        // to invalidate the generation and synchronously release held input.
+        work.async { [weak self] in
+            guard let self, self.generation == ticket else { return }
+            let target = backend.driveTarget(command, mapping: mapping, entry: entry)
+            Task { @MainActor in
+                func authorized() -> Bool {
+                    guard self.generation == ticket, !Task.isCancelled, !self.takeoverPending,
+                          self.inFlight?.cmd_id == cmd.cmd_id, self.backend(for: cmd) === backend,
+                          self.latest == mapping, self.mayTalk else { return false }
+                    if let ref = cmd.element, self.tables.lookup(table: ref.table, n: ref.n) == nil { return false }
+                    return self.validFrame(cmd.frame_seq, command, mapping)
+                }
+                do {
+                    guard let target, authorized() else { throw CancellationError() }
+                    try await approach(target.point, authorized)
+                    guard authorized() else { throw CancellationError() }
+                    self.work.async { run(target) }
+                } catch {
+                    guard self.generation == ticket else { return }
+                    self.finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                }
             }
         }
     }
@@ -1368,12 +1642,25 @@ public final class ClientSession {
             stopped = true
             overlay?.model.set(state: .paused, text: "Stopped")
             events.emergencyStop()
+            stopBeforeHandshake()
         }
     }
 
+    // Before session.created, no capturer or reconnectable session exists.
+    // End the pending connection rather than accepting a late owner reply
+    // or leaving the startup timer waiting for an event we declined.
+    private func stopBeforeHandshake() {
+        guard !brainVerified, connection.onEvent != nil else { return }
+        close()
+        events.disconnected("Stopped")
+    }
+
     public func userStop() {
+        escapeEpoch = UUID()
+        pendingInput = nil
         stopped = true
         halt(nack: .escape)
+        stopBeforeHandshake()
     }
 
     /// Cancel pending work, release held input, tell the brain.
@@ -1383,6 +1670,7 @@ public final class ClientSession {
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
+        cancelReturn()
         insertPending = false
         if scope == .escape {
             voice.flush()

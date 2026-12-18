@@ -2303,6 +2303,7 @@ class Brain:
         return acting() if not self.cfg.dry_run and not self.cfg.guide else nullcontext()
 
     async def _run(self, task: str) -> RunResult:
+        self._unverified_exit: str | None = None
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:
@@ -2445,6 +2446,9 @@ class Brain:
             result.commands += n
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                break
+            if self._unverified_exit:
+                result.status, result.error = "unverified", self._unverified_exit
                 break
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.

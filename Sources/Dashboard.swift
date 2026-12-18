@@ -26,6 +26,7 @@ enum Page: String, CaseIterable {
 @MainActor final class Navigation: ObservableObject {
   @Published var page = Page.home
   var setup: () -> Void = {}
+  var quit: () -> Void = {}
 }
 
 struct Dashboard: View {
@@ -60,7 +61,7 @@ struct Dashboard: View {
         case .history: HistoryPage(history: history, session: session)
         case .diagnostics: DiagnosticsPage()
         case .settings:
-          Preferences(session: session, updates: updates) { navigation.page = .history }
+          Preferences(session: session, updates: updates, quit: navigation.quit) { navigation.page = .history }
         }
       }.frame(width: 430, height: 590).clipped()
     }.foregroundStyle(scheme.text).background(scheme.canvas).tint(scheme.accent)
@@ -247,6 +248,7 @@ private struct Preferences: View {
   @InterfaceColors private var scheme
   @ObservedObject var session: Session
   let updates: SPUStandardUpdaterController?
+  let quit: () -> Void
   let openHistory: () -> Void
   @AppStorage("appearance") private var appearance = Appearance.system
   @AppStorage("hold") private var hold = false
@@ -320,7 +322,7 @@ private struct Preferences: View {
           }))
       .disabled(updates == nil)
       Spacer(minLength: 8)
-      Group {
+      HStack(spacing: 8) {
         if login == .requiresApproval {
           Button("Allow Sidekick in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
         } else {
@@ -328,8 +330,12 @@ private struct Preferences: View {
             Label("Manage history", systemImage: "clock.arrow.circlepath")
           }
         }
+        Spacer(minLength: 0)
+        Button(action: quit) {
+          Label("Quit Sidekick", systemImage: "power")
+        }
+        .fixedSize()
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
       .buttonStyle(Pressable()).fontWeight(.semibold)
       .foregroundStyle(scheme.highlight).padding(.bottom, 18)
     }

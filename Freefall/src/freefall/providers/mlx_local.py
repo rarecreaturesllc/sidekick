@@ -64,6 +64,9 @@ def _system_audio():
 
 class MLXProvider:
     supports_images = True
+    # Local Gemma 4 emits normalized points even for a pixel prompt. The
+    # planner and single-target grounder must both ask for that same grid.
+    coordinate_space = "norm1000"
 
     def __init__(self, model: str):
         path = Path(model)

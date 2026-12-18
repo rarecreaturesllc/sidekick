@@ -13,15 +13,16 @@ import InputBridge
   private weak var controller: YapController?
   private var target: NSRunningApplication?
   private var previous: TISInputSource?
+  private var revision = 0
   private var connection: Task<Void, Never>?
   private var handling = false
-  private var armed = false
+  private var authorization: YapController.Publication?
   private var direct: DirectInsertion.Target?
-  var usesNativeReturn: Bool { armed && direct == nil }
+  var usesNativeReturn: Bool { authorization != nil }
 
   func directTarget(for owner: Session) -> DirectInsertion.Target? {
     guard owner === session, owner.phase == .listening, !owner.liveMode,
-      owner.returnArmed, armed, !owner.hasEdits, !owner.keysUnavailable,
+      owner.returnArmed, !owner.hasEdits, !owner.keysUnavailable,
       UserDefaults.standard.bool(forKey: Self.setting), !IsSecureEventInputEnabled(),
       let target, target == NSWorkspace.shared.frontmostApplication, !NSApp.isActive
     else { return nil }
@@ -56,76 +57,110 @@ import InputBridge
   }
 
   func start(_ session: Session) {
+    let before = revision
     guard self.session == nil, UserDefaults.standard.bool(forKey: Self.setting),
       session.phase == .listening, !session.liveMode, !session.keysUnavailable,
       !IsSecureEventInputEnabled(), !NSApp.isActive,
       let app = NSWorkspace.shared.frontmostApplication,
-      let id = app.bundleIdentifier, Self.supports(id)
+      let id = app.bundleIdentifier, Self.supports(id), before == revision, session.phase == .listening
     else {
-      session.returnPending = false
+      if before == revision { session.returnPending = false }
       return
     }
+    revision &+= 1
+    let token = revision
     self.session = session
     target = app
+    // Callbacks may stop and restart listening with the same Session and app.
+    func eligible() -> Bool {
+      !app.isTerminated && NSWorkspace.shared.frontmostApplication == app &&
+        !NSApp.isActive && !IsSecureEventInputEnabled() && UserDefaults.standard.bool(forKey: Self.setting) &&
+        !session.liveMode && !session.keysUnavailable && session.phase == .listening && !Task.isCancelled &&
+        revision == token
+    }
+    func abort() { stop(ifCurrent: token) }
     let native = Insertion.shared.ready
+    guard eligible() else { abort(); return }
     if (!native || DirectInsertion.chatEditor(id)), let field = DirectInsertion.capture(app) {
+      guard eligible() else { abort(); return }
       direct = field
-      armed = true
       session.returnPending = false
       session.returnArmed = true
       changed()
       return
     }
-    guard native else { stop(); return }
-    if !Insertion.selected {
+    guard native, revision == token else { abort(); return }
+    let selected = Insertion.selected
+    guard eligible() else { abort(); return }
+    if !selected {
       guard let original = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-        let source = Insertion.source(), TISSelectInputSource(source) == noErr
-      else {
-        stop()
-        return
-      }
+        let source = Insertion.source(),
+        let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+        CFEqual(current, original), !CFEqual(current, source), eligible()
+      else { abort(); return }
+      // stop() can run inside selection or even after a failed switch.
       previous = original
+      guard TISSelectInputSource(source) == noErr, eligible() else { abort(); return }
     }
     connection = Task { [weak self] in
       // Never call the remote client during its activation callback.
       for delay in [0, 20, 30, 60, 120, 240, 360] {
         if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-        guard !Task.isCancelled, let self else { return }
+        guard !Task.isCancelled, let self, self.revision == token else { return }
         guard self.valid(app) else {
-          self.stop()
+          self.stop(ifCurrent: token)
           return
         }
-        if let candidate = YapController.active, candidate.acceptsReturn(in: id),
-          !Task.isCancelled, candidate === YapController.active, self.valid(app)
+        if let candidate = YapController.active, let observed = candidate.publication,
+          candidate.acceptsReturn(in: id), self.valid(app), !Task.isCancelled, candidate.owns(observed)
         {
           self.controller = candidate
-          self.armed = true
+          self.authorization = observed
           session.returnPending = false
           session.returnArmed = true
           self.changed()
           return
         }
       }
-      self?.stop()
+      self?.stop(ifCurrent: token)
     }
   }
 
-  func stop() {
-    guard session != nil, !handling else { return }
+  func stop(ifCurrent expected: Int? = nil) {
+    guard expected == nil || expected == revision, session != nil, !handling else { return }
+    revision &+= 1
+    let token = revision
     connection?.cancel()
     connection = nil
-    let wasArmed = armed
+    let wasArmed = authorization != nil || direct != nil
     direct = nil
-    armed = false
+    authorization = nil
     controller = nil
     session?.returnPending = false
     session?.returnArmed = false
     session = nil
     target = nil
     if wasArmed { changed() }
-    if let original = previous {
-      previous = nil
-      if Insertion.selected { TISSelectInputSource(original) }
+    guard revision == token, let original = previous else { return }
+    let source = Insertion.selected ? Insertion.source() : nil
+    let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+    guard revision == token else { return }
+    previous = nil
+    if let source, let current, CFEqual(current, source) { TISSelectInputSource(original) }
+  }
+
+  // Cross the revision wrap with a reused recorder, without selecting a keyboard.
+  static func checkDeferredStop(_ recorder: Session) {
+    let key = ReturnKey()
+    key.revision = Int.max - 8
+    var expired = [Int]()
+    for _ in 0..<20 {
+      key.session = recorder
+      for token in expired { key.stop(ifCurrent: token) }
+      precondition(key.session === recorder)
+      expired.append(key.revision)
+      key.stop(ifCurrent: key.revision)
+      precondition(key.session == nil)
     }
   }
 
@@ -135,18 +170,20 @@ import InputBridge
 
   func disconnected(_ old: YapController) {
     guard controller === old else { return }
+    let token = revision
     // Reclaim the shortcut synchronously. Restore the keyboard only after
     // Text Input Services has finished deactivating the connection.
-    armed = false
+    authorization = nil
     session?.returnArmed = false
     changed()
     DispatchQueue.main.async { [weak self, old] in
-      if self?.controller === old { self?.stop() }
+      if self?.controller === old, self?.authorization == nil { self?.stop(ifCurrent: token) }
     }
   }
 
   func accepts(_ candidate: YapController) -> Bool {
-    armed && controller === candidate
+    guard let authorization else { return false }
+    return controller === candidate && candidate.owns(authorization)
   }
 
   private func valid(_ app: NSRunningApplication) -> Bool {
@@ -161,25 +198,19 @@ import InputBridge
     guard accepts(candidate), !handling, let session, session.phase == .listening,
       let app = target, let id = app.bundleIdentifier
     else { return true }
+    let token = revision
     handling = true
     defer {
       handling = false
-      DispatchQueue.main.async { self.stop() }
+      DispatchQueue.main.async { self.stop(ifCurrent: token) }
     }
     let maySubmit = session.finishWithReturn { text in
       guard self.valid(app), self.accepts(candidate) else { return .focusChanged }
       let result = YapInsertForReturn(sender, id, text) {
-        self.valid(app) && self.accepts(candidate) && candidate === YapController.active
-          && session.phase == .finishing
+        self.valid(app) && self.accepts(candidate) && session.phase == .finishing
       }
-      switch result {
-      case .sent: return .inserted
-      case .uncertain: return .uncertain
-      case .composing: return .composing
-      case .noCaret: return .noCaret
-      case .blocked: return .focusChanged
-      default: return .unavailable
-      }
+      // A physical Return cannot wait for another activation.
+      return Insertion.deliveryOutcome(result, blocked: .focusChanged, unknown: .unavailable) ?? .unavailable
     }
     return !maySubmit
   }

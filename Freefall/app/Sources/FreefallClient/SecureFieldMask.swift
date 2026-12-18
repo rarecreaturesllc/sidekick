@@ -876,7 +876,7 @@ public final class SecureFieldMask: @unchecked Sendable {
     /// process, or again after `ManualLedger.retryAfter` when the set failed.
     /// (AXEnhancedUserInterface is never set: it changes window behaviour.)
     /// `force`: whatever the app (its focused page showed no content).
-    static func enableManualAccessibility(pid: pid_t, force: Bool = false) {
+    public static func enableManualAccessibility(pid: pid_t, force: Bool = false) {
         manualLock.lock()
         defer { manualLock.unlock() }
         let now = ProcessInfo.processInfo.systemUptime

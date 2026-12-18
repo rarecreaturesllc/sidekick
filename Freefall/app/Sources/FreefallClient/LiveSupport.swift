@@ -47,7 +47,13 @@ public enum AXSearch {
 
     public static func elements(of a: NSRunningApplication?, mapping: Mapping?, limit: Int = 300, maxNodes: Int = 4000) -> (String?, [AXElementInfo]) {
         let (name, found) = collect(of: a, mapping: mapping, limit: limit, maxNodes: maxNodes)
-        return (name, found.map(\.1))
+        // Direct ax.query replies bypass the element-table snapshot. Keep
+        // their enabled flag consistent so Live cannot rank a disabled item.
+        return (name, found.map { node, info in
+            var item = info
+            if !node.enabled { item.enabled = false }
+            return item
+        })
     }
 
     /// The walk behind `elements` and the element table (`ElementReader`):

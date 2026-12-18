@@ -52,16 +52,20 @@ private final class CompanionPanel: NSPanel {
   @Published fileprivate var detail = ""
   @Published fileprivate var live = false
   @Published fileprivate var target: CGPoint?
+  @Published fileprivate var avatarVisible = false
   private(set) var frame = CGRect.zero
   private let avatar = CompanionPanel()
   private let controls = CompanionPanel()
   private let response = CompanionPanel()
   private let issuePanel = CompanionPanel()
+  var inlineLiveControls = false
   private var hoveringAvatar = false
   private var hoveringBar = false
   private var hideBar: Task<Void, Never>?
   private var issueTimer: Task<Void, Never>?
   @Published fileprivate var flagged = false
+  private var replyExpanded = false
+  private var replyRevision = UUID()
   private var replyText = ""
   private var replyTimer: Task<Void, Never>?
   private let defaults = UserDefaults.standard
@@ -77,11 +81,20 @@ private final class CompanionPanel: NSPanel {
     bar.sizingOptions = []
     controls.contentView = bar
     restore()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(visibilityChanged),
+      name: NSWindow.didChangeOcclusionStateNotification, object: avatar)
     avatar.orderFrontRegardless()
+    visibilityChanged()
     refreshControls()
     NotificationCenter.default.addObserver(
       self, selector: #selector(restore), name: NSApplication.didChangeScreenParametersNotification,
       object: nil)
+  }
+
+  @objc private func visibilityChanged() {
+    let visible = avatar.occlusionState.contains(.visible)
+    if avatarVisible != visible { avatarVisible = visible }
   }
 
   func update(live: Bool, state: String, detail: String) {
@@ -89,12 +102,13 @@ private final class CompanionPanel: NSPanel {
     if live != self.live { self.live = live }
     if self.state != state { self.state = state }
     if self.detail != detail { self.detail = detail }
-    if !live || state != "Working" { target = nil }
+    if target != nil && (!live || state != "Working") { target = nil }
     if avatar.isVisible { refreshControls() }
   }
 
   static func showsControls(state: String, hovering: Bool, live: Bool = false) -> Bool {
-    if state == "Listening" { return live && hovering }
+    if live && ["Working", "Thinking", "Done"].contains(state) { return hovering }
+    if state == "Listening" { return false }
     return hovering || (state != "Idle" && state != "Paused")
   }
 
@@ -104,6 +118,15 @@ private final class CompanionPanel: NSPanel {
   }
 
   private func refreshControls() {
+    // The recorder owns the buttons throughout capture, including planner turns.
+    // Remove the old panel immediately so switching modes never stacks two pills.
+    if inlineLiveControls {
+      hideBar?.cancel()
+      hideBar = nil
+      hoveringBar = false
+      if controls.isVisible { controls.orderOut(nil) }
+      return
+    }
     let visible = Self.showsControls(state: state, hovering: hoveringBar || hoveringAvatar, live: live)
     if visible {
       hideBar?.cancel()
@@ -170,8 +193,12 @@ private final class CompanionPanel: NSPanel {
     let width: CGFloat = 242
     let left = min(max(frame.midX - width / 2, bounds.minX), bounds.maxX - width)
     controls.setFrame(CGRect(x: left, y: y - 54, width: width, height: 32), display: true)
-    if response.isVisible { placeReply(bounds) }
+    if avatar.isVisible { refreshControls() }
     onMove?()
+    if response.isVisible {
+      presentReply(expanded: replyExpanded)
+      if !replyExpanded { scheduleDismissal() }
+    }
     if issuePanel.isVisible { placeIssue() }
   }
 
@@ -277,14 +304,18 @@ private final class CompanionPanel: NSPanel {
       !["Idle", "Listening", "Thinking", "Working", "Done", "Paused", "Error"].contains(cleaned)
     else { return }
     guard cleaned != replyText else { return }
+    // Don't leave the previous answer onscreen if its replacement cannot be presented.
+    guard avatar.screen != nil else { hideReply(); return }
     replyText = cleaned
     presentReply(expanded: false)
     scheduleDismissal()
   }
 
   func hideReply() {
+    guard !replyText.isEmpty || response.isVisible else { return }
     replyTimer?.cancel()
     replyTimer = nil
+    replyRevision = UUID()
     replyText = ""
     if response.isVisible { response.orderOut(nil) }
     response.contentView = nil
@@ -292,8 +323,10 @@ private final class CompanionPanel: NSPanel {
 
   private func scheduleDismissal() {
     replyTimer?.cancel()
+    let revision = replyRevision
     replyTimer = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .seconds(22)) } catch { return }
+      guard !Task.isCancelled, self?.replyRevision == revision else { return }
       self?.hideReply()
     }
   }
@@ -301,15 +334,22 @@ private final class CompanionPanel: NSPanel {
   private func presentReply(expanded: Bool) {
     guard let bounds = avatar.screen?.visibleFrame, !replyText.isEmpty else { return }
     replyTimer?.cancel()
+    replyExpanded = expanded
+    // A replaced view may still deliver hover, toggle or dismissal callbacks.
+    let revision = UUID()
+    replyRevision = revision
+    let owner = { [weak self] in self?.replyRevision == revision ? self : nil }
     let view = CompanionReply(
+      scale: BubbleLayout(edge: frame.width, small: false).scale,
       text: replyText, expanded: expanded,
-      toggle: { [weak self] in self?.presentReply(expanded: !expanded) },
-      close: { [weak self] in self?.hideReply() },
-      hover: { [weak self] entered in
+      toggle: { owner()?.presentReply(expanded: !expanded) },
+      close: { owner()?.hideReply() },
+      hover: { entered in
+        guard let current = owner() else { return }
         if entered {
-          self?.replyTimer?.cancel()
-        } else if !expanded, self?.replyText.isEmpty == false {
-          self?.scheduleDismissal()
+          current.replyTimer?.cancel()
+        } else if !expanded, !current.replyText.isEmpty {
+          current.scheduleDismissal()
         }
       })
     let host = NSHostingView(rootView: view)
@@ -321,10 +361,14 @@ private final class CompanionPanel: NSPanel {
     response.orderFrontRegardless()
   }
 
+  func alignReply() {
+    if response.isVisible, let bounds = avatar.screen?.visibleFrame { placeReply(bounds) }
+  }
+
   private func placeReply(_ bounds: CGRect) {
     let size = response.frame.size
     let x = min(max(bounds.minX, frame.midX - size.width / 2), bounds.maxX - size.width)
-    var below = controls.frame.minY - size.height - 6
+    var below = min(controls.frame.minY, frame.minY - 45) - size.height - 6
     var above = avatar.frame.maxY + 6
     for panel in NSApp.windows where panel.isVisible && panel is RecorderPanel {
       guard panel.frame.intersects(bounds), panel.frame.minX < x + size.width,
@@ -337,26 +381,47 @@ private final class CompanionPanel: NSPanel {
     response.setFrameOrigin(CGPoint(x: x, y: max(bounds.minY, min(y, top))))
   }
 
+  static func pingFrame(at point: CGPoint) -> CGRect {
+    // The Live driver already supplies global AppKit points. Center even
+    // at a display edge or on a screen with a negative origin.
+    CGRect(x: point.x - 24, y: point.y - 24, width: 48, height: 48)
+  }
+
   func ping(_ point: CGPoint) {
-    guard live else { return }
-    target = point
+    guard point.x.isFinite, point.y.isFinite,
+          NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -0.5, dy: -0.5).contains(point) }) else { return }
+    if live && state == "Working" { target = point }
     let panel = CompanionPanel()
+    panel.level = .statusBar
     panel.ignoresMouseEvents = true
-    panel.contentView = NSHostingView(rootView: CompanionPulse())
-    panel.setFrame(CGRect(x: point.x - 44, y: point.y - 44, width: 88, height: 88), display: true)
+    let host = NSHostingView(rootView: CompanionPulse())
+    host.sizingOptions = []
+    panel.contentView = host
+    panel.setFrame(Self.pingFrame(at: point), display: true)
     panel.orderFrontRegardless()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { panel.close() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.44) { panel.close() }
   }
 }
 
 private struct CompanionPulse: View {
   @Environment(\.accessibilityReduceMotion) var reduced
+  @InterfaceColors private var scheme
   @State private var expand = false
   var body: some View {
-    Circle().stroke(.cyan, lineWidth: 2).padding(4)
-      .scaleEffect(reduced ? 0.56 : (expand ? 1 : 0.15))
-      .opacity(expand && !reduced ? 0 : 1)
-      .onAppear { withAnimation(.easeOut(duration: 0.54)) { expand = true } }
+    let tint = scheme.theme.modeColor(live: true, dark: scheme.dark)
+    let diameter: CGFloat = reduced ? 20 : (expand ? 40 : 10)
+    ZStack {
+      Circle().stroke(.black.opacity(0.4), lineWidth: 4)
+      Circle().stroke(.white.opacity(0.9), lineWidth: 3)
+      Circle().stroke(tint, lineWidth: 2)
+    }
+    .frame(width: diameter, height: diameter)
+    .opacity(expand && !reduced ? 0 : 1)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .accessibilityHidden(true)
+    .onAppear {
+      if !reduced { withAnimation(.easeOut(duration: 0.42)) { expand = true } }
+    }
   }
 }
 
@@ -419,37 +484,13 @@ private struct CompanionAvatar: View {
   @ObservedObject var model: CompanionController
   @AppStorage("sidekickCharacter") var kind = CompanionKind.orb
   @AppStorage("sidekickTheme") var theme = CompanionTheme.ocean
-  @Environment(\.accessibilityReduceMotion) var reduced
   @State private var hover = false
 
   var body: some View {
     GeometryReader { proxy in
       let edge = max(0, (proxy.size.width - 8) / 1.4)
       ZStack {
-        TimelineView(.animation(minimumInterval: reduced ? 1 : 1 / 30, paused: reduced)) {
-          timeline in
-          let t = timeline.date.timeIntervalSinceReferenceDate
-          ZStack {
-            if model.state == "Working" {
-              ForEach(0..<3) { i in
-                Circle().trim(from: 0, to: 0.19)
-                  .stroke(
-                    theme.accent, style: .init(lineWidth: max(1.5, edge / 32), lineCap: .round)
-                  )
-                  .rotationEffect(
-                    .degrees(
-                      120 * Double(i)
-                        + (reduced ? 0 : (t * 125).truncatingRemainder(dividingBy: 360))))
-              }
-            }
-            CompanionArt(
-              kind: kind, theme: theme, state: model.state, time: t,
-              gaze: gaze(), reduced: reduced, flagged: model.flagged
-            )
-            .frame(width: edge, height: edge).shadow(
-              color: model.flagged ? .orange : theme.accent.opacity(0.25), radius: edge * 0.06)
-          }.frame(width: edge * 1.36, height: edge * 1.36)
-        }
+        AnimatedCompanion(model: model, kind: kind, theme: theme, edge: edge, hover: hover)
         if model.live && model.state == "Idle" && model.detail.hasPrefix("Screen on") {
           Image(systemName: "display")
             .font(.system(size: max(9, edge * 0.18), weight: .bold))
@@ -469,11 +510,79 @@ private struct CompanionAvatar: View {
         .onHover { hover = $0; model.hover($0, bar: false) }
     }
   }
+}
 
-  func gaze() -> CGPoint {
+/// Keep clock updates local to the drawing. The hit target, settings and other
+/// panels never subscribe to this clock. No display link runs in the background.
+private struct AnimatedCompanion: View {
+  @ObservedObject var model: CompanionController
+  let kind: CompanionKind
+  let theme: CompanionTheme
+  let edge: CGFloat
+  let hover: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduced
+
+  private struct Sample {
+    var time: TimeInterval
+    var pointer: CGPoint?
+  }
+  @State private var sample = Sample(time: Date.timeIntervalSinceReferenceDate)
+
+  private enum Cadence { case stopped, resting, watchingPointer, active }
+  private var cadence: Cadence {
+    if reduced || !model.avatarVisible { return .stopped }
+    if hover || model.state == "Working" || model.state == "Thinking" { return .active }
+    return model.state == "Idle" ? .watchingPointer : .resting
+  }
+
+  var body: some View {
+    let rate = cadence
+    ZStack {
+      if model.state == "Working" {
+        ForEach(0..<3) { i in
+          Circle().trim(from: 0, to: 0.19)
+            .stroke(theme.accent, style: .init(lineWidth: max(1.5, edge / 32), lineCap: .round))
+            .rotationEffect(.degrees(120 * Double(i) +
+              (reduced ? 0 : (sample.time * 125).truncatingRemainder(dividingBy: 360))))
+        }
+      }
+      CompanionArt(kind: kind, theme: theme, state: model.state, time: sample.time,
+                   gaze: gaze(), reduced: reduced, flagged: model.flagged)
+        .frame(width: edge, height: edge).shadow(
+          color: model.flagged ? .orange : theme.accent.opacity(0.25), radius: edge * 0.06)
+    }.frame(width: edge * 1.36, height: edge * 1.36)
+      .task(id: rate) { await animate(rate) }
+  }
+
+  private func animate(_ rate: Cadence) async {
+    guard rate != .stopped else { return }
+    var lastPointer: CGPoint?
+    var lastMovement: TimeInterval = 0
+    var nextDraw: TimeInterval = 0
+    while !Task.isCancelled {
+      let now = Date.timeIntervalSinceReferenceDate
+      let pointer = model.state == "Idle" ? NSEvent.mouseLocation : nil
+      if lastPointer != nil && pointer != lastPointer { lastMovement = now }
+      lastPointer = pointer
+      let active = rate == .active || abs(now - lastMovement) < 0.2
+      // Check for gaze changes twice per idle breath frame. Only the local
+      // variables change on a stationary check, so the canvas stays untouched.
+      if active || now >= nextDraw || nextDraw - now > 0.25 {
+        sample = Sample(time: now, pointer: pointer)
+        nextDraw = now + min(0.25, CompanionArt.blink(at: now).untilChange)
+      }
+      let interval = rate == .watchingPointer ? 0.125 : 0.25
+      let delay = active ? 1 / 30.0 : min(interval, max(0.005, nextDraw - now))
+      do {
+        try await Task.sleep(for: .seconds(delay), tolerance: .milliseconds(active ? 1 : 8))
+      } catch { return }
+    }
+  }
+
+  private func gaze() -> CGPoint {
     if model.state == "Thinking" { return CGPoint(x: 0.35, y: -0.75) }
     guard !reduced, model.state == "Idle" || model.state == "Working" else { return .zero }
-    let aim = model.state == "Idle" ? NSEvent.mouseLocation : model.target
+    let aim = model.state == "Idle" ? sample.pointer : model.target
     guard let aim else { return .zero }
     let x = aim.x - model.frame.midX
     let y = model.frame.midY - aim.y
@@ -555,6 +664,7 @@ private struct IssueBubble: View {
 }
 
 private struct CompanionReply: View {
+  let scale: CGFloat
   let text: String
   let expanded: Bool
   let toggle: () -> Void
@@ -589,14 +699,14 @@ private struct CompanionReply: View {
         message.lineLimit(4).fixedSize(horizontal: false, vertical: true)
       }
     }
-    .padding(14).frame(width: expanded ? 414 : 330)
+    .padding(12 * scale).frame(width: (expanded ? 414 : 255) * scale)
     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
     .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.15)))
     .padding(1).onHover(perform: hover)
   }
 
   private var message: some View {
-    Text(verbatim: text).font(.system(size: 14)).lineSpacing(3)
+    Text(verbatim: text).font(.system(size: 14 * scale)).lineSpacing(3)
       .frame(maxWidth: .infinity, alignment: .leading)
   }
 }

@@ -19,18 +19,32 @@ public struct FrameGate {
 
     /// Sample a luma grid from 32-bit BGRA (or RGBA) pixels.
     public static func grid(bytes: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int) -> [UInt8] {
-        var out = [UInt8](repeating: 0, count: cols * rows)
+        precondition(cols.isMultiple(of: 4))
         let p = bytes.assumingMemoryBound(to: UInt8.self)
         // Sample at cell centers so a cell's point is not always its first pixel.
         let xs = (0..<cols).map { min(width - 1, ($0 * width + width / 2) / cols) * 4 }
-        for r in 0..<rows {
-            let row = p + min(height - 1, (r * height + height / 2) / rows) * bytesPerRow
-            for c in 0..<cols {
-                let o = xs[c]
-                out[r * cols + c] = UInt8((Int(row[o]) * 29 + Int(row[o + 1]) * 150 + Int(row[o + 2]) * 77) >> 8)
+        return [UInt8](unsafeUninitializedCapacity: cols * rows) { result, count in
+            let dst = result.baseAddress!
+            for r in 0..<rows {
+                let row = p + min(height - 1, (r * height + height / 2) / rows) * bytesPerRow
+                let line = dst + r * cols
+                // Four independent samples, including unaligned source pixels.
+                for c in stride(from: 0, to: cols, by: 4) {
+                    func pixel(_ i: Int) -> UInt32 {
+                        UInt32(littleEndian: UnsafeRawPointer(row + xs[i]).loadUnaligned(as: UInt32.self))
+                    }
+                    let x = SIMD4(pixel(c), pixel(c + 1), pixel(c + 2), pixel(c + 3))
+                    // The high half of (B + R·65536) × (77 + 29·65536)
+                    // is 29·B + 77·R. The low product 77·B cannot carry.
+                    let br = ((x & 0x00ff00ff) &* 0x001d004d) &>> 16
+                    let gray = (br &+ ((x &>> 8) & 255) &* 150) &>> 8
+                    let bytes = SIMD4<UInt8>(truncatingIfNeeded: gray)
+                    line[c] = bytes[0]; line[c + 1] = bytes[1]
+                    line[c + 2] = bytes[2]; line[c + 3] = bytes[3]
+                }
             }
+            count = cols * rows
         }
-        return out
     }
 
     /// Feed a grid; returns nil when unchanged, else the changed rect
@@ -41,9 +55,23 @@ public struct FrameGate {
             return [0, 0, width, height]
         }
         var minC = Int.max, minR = Int.max, maxC = -1, maxR = -1
-        for i in 0..<grid.count where abs(Int(grid[i]) - Int(prev[i])) > threshold {
-            let r = i / Self.cols, c = i % Self.cols
-            minC = min(minC, c); maxC = max(maxC, c); minR = min(minR, r); maxR = max(maxR, r)
+        // Equal rows need no scan. A changed row contributes only its first
+        // and last above-threshold samples to the enclosing rectangle.
+        grid.withUnsafeBytes { a in
+            prev.withUnsafeBytes { b in
+                guard let current = a.baseAddress, let prior = b.baseAddress else { return }
+                for start in stride(from: 0, to: grid.count, by: Self.cols) {
+                    let end = min(start + Self.cols, grid.count)
+                    if threshold >= 0, memcmp(current + start, prior + start, end - start) == 0 { continue }
+                    var lo = start
+                    while lo < end && abs(Int(a[lo]) - Int(b[lo])) <= threshold { lo += 1 }
+                    if lo == end { continue }
+                    var hi = end - 1
+                    while hi > lo && abs(Int(a[hi]) - Int(b[hi])) <= threshold { hi -= 1 }
+                    minC = min(minC, lo - start); maxC = max(maxC, hi - start)
+                    minR = min(minR, start / Self.cols); maxR = start / Self.cols
+                }
+            }
         }
         guard maxC >= 0 else { return nil }
         // Keep the baseline until a change is reported so successive small
@@ -51,7 +79,9 @@ public struct FrameGate {
         last = grid
         let cw = Double(width) / Double(Self.cols), rh = Double(height) / Double(Self.rows)
         let x = Int(Double(minC) * cw), y = Int(Double(minR) * rh)
-        return [x, y, Int(Double(maxC + 1) * cw) - x, Int(Double(maxR + 1) * rh) - y]
+        // A fractional far edge must include the last sampled pixel.
+        return [x, y, min(width, Int(ceil(Double(maxC + 1) * cw))) - x,
+                min(height, Int(ceil(Double(maxR + 1) * rh))) - y]
     }
 
     public mutating func reset() { last = nil }

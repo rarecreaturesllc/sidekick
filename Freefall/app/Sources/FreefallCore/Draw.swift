@@ -150,6 +150,7 @@ public enum DrawParser {
             if s.count > limit { throw Failure.bad("\(shape.rawValue) text longer than \(limit) chars") }
             if !printable(s, allowNewlines: true) { throw Failure.bad("\(shape.rawValue) text has control characters") }
             let plain = stripLinks(s)
+            if plain.allSatisfy({ $0.isWhitespace }) { throw Failure.bad("\(shape.rawValue) needs text") }
             if asksForSecret(plain) { throw Failure.bad(secretRefusal(shape)) }
             return plain
         }
@@ -191,8 +192,8 @@ public enum DrawParser {
     static func options(_ spec: inout DrawSpec, _ opts: ArraySlice<String>) throws {
         let verb = spec.shape.rawValue
         for o in opts {
-            let parts = o.split(separator: "=", maxSplits: 1).map(String.init)
-            let key = parts[0].lowercased(), eq = o.contains("="), value = parts.count > 1 ? parts[1] : ""
+            let parts = o.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let key = parts[0].lowercased(), eq = parts.count == 2, value = eq ? String(parts[1]) : ""
             if o.hasPrefix("@") || (key == "id" && eq) {
                 let name = o.hasPrefix("@") ? String(o.dropFirst()) : value
                 guard name.range(of: #"^[A-Za-z0-9_-]{1,24}$"#, options: .regularExpression) != nil else {
@@ -340,7 +341,8 @@ public enum DrawParser {
             }
         }
         switch shape {
-        case .box, .highlight, .ellipse, .erase where n == 4:
+        case .erase where n == 0: break  // Erase by id has no rectangle.
+        case .box, .highlight, .ellipse, .erase:
             let (x, y, bw, bh) = (nums[0], nums[1], nums[2], nums[3])
             if !inBounds(x, y) { throw Failure.bad("\(verb) corner \(x),\(y) outside screenshot") }
             if bw <= 0 || bh <= 0 { throw Failure.bad("\(verb) needs positive W H") }

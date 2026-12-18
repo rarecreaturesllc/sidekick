@@ -12,7 +12,7 @@ public final class SessionClock: @unchecked Sendable {
     public func at(hostTicks: UInt64) -> Double? {
         var tb = mach_timebase_info_data_t()
         guard mach_timebase_info(&tb) == 0, tb.denom != 0 else { return nil }
-        let nanos = UInt64((Double(hostTicks) * Double(tb.numer) / Double(tb.denom)).rounded())
+        guard let nanos = UInt64(exactly: (Double(hostTicks) * Double(tb.numer) / Double(tb.denom)).rounded()) else { return nil }
         return at(uptimeNanos: nanos)
     }
     /// An uptime instant in nanoseconds (DispatchTime's) on this clock; nil before the clock started.
@@ -200,8 +200,8 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// Stale-target check (PROTOCOL.md "Ordering and freshness"): drop a command
-/// whose frame is older than `staleMs` when the screen changed since.
+/// Changes close to a pointer target invalidate it immediately. Older
+/// commands also consider a wider margin around the target.
 public struct FrameHistory: Sendable {
     public struct Entry: Equatable, Sendable {
         public var seq: UInt32
@@ -220,7 +220,8 @@ public struct FrameHistory: Sendable {
 
     public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?) {
         entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect))
-        if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
+        let limit = max(0, capacity)
+        if entries.count > limit { entries.removeFirst(entries.count - limit) }
     }
 
     public var latest: Entry? { entries.last }
@@ -229,17 +230,22 @@ public struct FrameHistory: Sendable {
     /// is the command's target in frame pixels; when given, only changes that
     /// touch a small box around it count.
     public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48) -> Bool {
-        guard let seq, let base = entries.first(where: { $0.seq == seq }) else { return false }
-        guard (now - base.ts) * 1000 > staleMs else { return false }
-        let later = entries.filter { $0.seq > seq }
+        guard let seq else { return false }
+        guard let index = entries.lastIndex(where: { $0.seq == seq }) else {
+            return point != nil && !entries.isEmpty // evicted pointer evidence
+        }
+        let later = entries[(index + 1)...]
         guard !later.isEmpty else { return false }
-        guard let p = point else { return true }
+        let old = (now - entries[index].ts) * 1000 > staleMs
+        guard let p = point else { return old }
+        let margin = Double(old ? radius : min(radius, 8))
         for e in later {
-            guard let r = e.changedRect else { return true }  // unknown region: assume it changed
-            if r.isEmpty { continue }  // heartbeat: nothing changed since the previous frame
-            guard r.count == 4 else { return true }
-            let hit = p.x + radius >= r[0] && p.x - radius <= r[0] + r[2] && p.y + radius >= r[1] && p.y - radius <= r[1] + r[3]
-            if hit { return true }
+            guard let r = e.changedRect else { return true }
+            if r.isEmpty { continue }  // unchanged heartbeat
+            guard r.count == 4, r[2] >= 0, r[3] >= 0 else { return true }
+            let dx = Double(p.x) - Double(r[0]), dy = Double(p.y) - Double(r[1])
+            if dx >= -margin && dx <= Double(r[2]) + margin &&
+                dy >= -margin && dy <= Double(r[3]) + margin { return true }
         }
         return false
     }

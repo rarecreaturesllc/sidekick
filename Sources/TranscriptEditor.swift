@@ -6,7 +6,12 @@ import SwiftUI
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
 
-  init(session: Session) {
+  private let session: Session
+  private let live: LiveController
+  private var lastLayout: BubbleLayout?
+  init(session: Session, live: LiveController) {
+    self.session = session
+    self.live = live
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 414, height: 174),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -19,8 +24,37 @@ import SwiftUI
     level = .statusBar
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     hidesOnDeactivate = false
-    contentView = NSHostingView(rootView: Overlay(session: session))
+    configure(edge: 56)
     session.endEditing = { [weak self] in self?.returnKeyboard() }
+  }
+
+  // Settings can run a reviewed check without starting a microphone session.
+  // Reuse the recorder's pill, but never let feedback claim a transcript,
+  // take focus, or intercept a click intended for the app underneath it.
+  var standaloneLive: Bool {
+    session.phase == .ready && !session.queued && (live.working || !live.actionHint.isEmpty)
+  }
+
+  var compactLive: Bool { session.smallLive || standaloneLive }
+
+  func needsLayoutChange(_ edge: CGFloat) -> Bool {
+    ignoresMouseEvents != standaloneLive || lastLayout != BubbleLayout(edge: edge, small: compactLive)
+  }
+
+  func configure(edge: CGFloat) {
+    ignoresMouseEvents = standaloneLive
+    let layout = BubbleLayout(edge: edge, small: compactLive)
+    guard layout != lastLayout else { return }
+    lastLayout = layout
+    let root = RecorderSurface(session: session, live: live, layout: layout)
+    if let host = contentView as? NSHostingView<RecorderSurface> {
+      host.rootView = root
+    } else {
+      let host = NSHostingView(rootView: root)
+      host.sizingOptions = []
+      contentView = host
+    }
+    setContentSize(layout.size)
   }
 
   private func returnKeyboard() {
@@ -77,7 +111,7 @@ import SwiftUI
     case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)):
       session?.complete()
     case #selector(cancelOperation(_:)):
-      session?.cancel()
+      session?.discardRecording()
     default: super.doCommand(by: selector)
     }
   }
@@ -156,8 +190,10 @@ struct TranscriptEditor: NSViewRepresentable {
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = 2
     view.defaultParagraphStyle = paragraph
-    view.setAccessibilityLabel("Live dictation")
-    view.setAccessibilityHelp("Edit these words while recording. Return finishes dictation.")
+    view.setAccessibilityLabel(session.liveMode ? "Live command" : "Live dictation")
+    view.setAccessibilityHelp(session.liveMode
+      ? "Editing turns off voice commands while recording continues. Return sends to Live. Escape ends Live and discards the turn."
+      : "Edit these words while recording. Return finishes dictation.")
     let scroll = NSScrollView()
     scroll.drawsBackground = false
     scroll.borderType = .noBorder

@@ -24,6 +24,14 @@ public enum Displays {
 
     public static var main: DisplayGeometry { geometry(for: CGMainDisplayID()) }
 
+    /// A disconnected or sleeping display must not be replaced by the main one.
+    static func activeGeometry(for id: CGDirectDisplayID) -> DisplayGeometry? {
+        guard CGDisplayIsActive(id) != 0 else { return nil }
+        let area = geometry(for: id)
+        guard area.widthPt > 0, area.heightPt > 0, area.scale > 0 else { return nil }
+        return area
+    }
+
     public static func containing(_ p: CGPoint) -> DisplayGeometry? { all().first { $0.contains(p.x, p.y) } }
 
     /// Mapping for a frame of the given display, with the default long-edge cap.

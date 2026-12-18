@@ -1,0 +1,242 @@
+import Darwin
+import Foundation
+import Synchronization
+
+/// One local, tool-free MLX worker at a time. The host validates all proposed
+/// actions against its authorization. A generated string never executes itself.
+@MainActor final class LiveReason {
+  enum Failure: LocalizedError {
+    case busy, invalid, unavailable, timeout, inference, truncated
+    var errorDescription: String? {
+      switch self {
+      case .busy: "A local reasoning request is already running."
+      case .invalid: "Check the local prompt, image and token limits."
+      case .unavailable: "The bundled local model worker is unavailable."
+      case .timeout: "Local reasoning took too long."
+      case .inference: "The local model could not complete the request."
+      case .truncated: "The local model reached its response limit."
+      }
+    }
+  }
+  struct Sample: Decodable, Sendable {
+    let inputTokens: Int
+    let outputTokens: Int
+    let peakMiB: Int
+    let firstMS: Int?
+    let totalMS: Int
+  }
+  private(set) var lastSample: Sample?
+  private let id = UUID()
+  private static var owner: UUID?
+  private static var worker: ReasonWorker?
+  private static var active: ReasonWorker?
+  private static var idle: Task<Void, Never>?
+
+  func generate(directory: URL, system: String, prompt: String, image: Data? = nil,
+    maxTokens: Int = 256) async throws -> String {
+    try Task.checkCancellation()
+    guard directory.isFileURL, !prompt.isEmpty, system.utf8.count + prompt.utf8.count <= 32_768,
+      image.map({ (1...6_291_456).contains($0.count) }) ?? true, (1...1024).contains(maxTokens)
+    else { throw Failure.invalid }
+    guard Self.active == nil else { throw Failure.busy }
+    Self.idle?.cancel()
+    if Self.worker?.directory != directory || Self.worker?.running == false { Self.release() }
+    let current = try Self.worker ?? ReasonWorker(directory: directory)
+    Self.worker = current
+    Self.active = current
+    Self.owner = id
+    lastSample = nil
+    defer { if Self.active === current { Self.active = nil } }
+    do {
+      let request = ReasonWorker.Request(system: system, prompt: prompt, image: image, maxTokens: maxTokens)
+      let (text, stats) = try await current.generate(request)
+      try Task.checkCancellation()
+      guard Self.worker === current else { throw CancellationError() }
+      lastSample = stats
+      Self.idle = Task { @MainActor [weak current] in
+        do { try await Task.sleep(for: .seconds(60), tolerance: .milliseconds(100)) } catch { return }
+        if !Task.isCancelled && Self.worker === current && Self.active == nil { Self.release() }
+      }
+      return text
+    } catch {
+      guard Self.worker === current else { throw CancellationError() }
+      Self.release()
+      try Task.checkCancellation()
+      throw error
+    }
+  }
+
+  func stop() {
+    if Self.owner == id { Self.release() }
+  }
+
+  private static func release() {
+    idle?.cancel()
+    idle = nil
+    owner = nil
+    active = nil
+    worker?.stop()
+    worker = nil
+  }
+}
+
+/// Shared offline MLX transport. The caller owns startup, deadlines, cancellation
+/// and termination. This file also builds independently for the IPC fixtures.
+struct OfflineModelPipe: Sendable {
+  let child = Process()
+  private let input = Pipe()
+  private let output = Pipe()
+
+  init(script: String, directory: URL, failure: Error) throws {
+    guard let resources = Bundle.main.resourceURL else { throw failure }
+    child.executableURL = resources.appending(path: "brain/python/bin/python3")
+    child.arguments = ["-IB", resources.appending(path: script).path, directory.path]
+    var env = ProcessInfo.processInfo.environment.filter {
+      ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
+    }
+    env["HF_HUB_OFFLINE"] = "1"
+    env["TRANSFORMERS_OFFLINE"] = "1"
+    env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    child.environment = env
+    child.standardInput = input
+    child.standardOutput = output
+    child.standardError = FileHandle.nullDevice
+    let writer = input.fileHandleForWriting.fileDescriptor
+    guard fcntl(writer, F_SETNOSIGPIPE, 1) == 0 else { throw failure }
+    for fd in [writer, output.fileHandleForReading.fileDescriptor] {
+      let flags = fcntl(fd, F_GETFL)
+      guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw failure }
+    }
+  }
+
+  // Keep synchronous pipe waits off the cooperative executor. Each service
+  // keeps its own cancellation policy, including which processes to stop.
+  static func blocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T,
+    onCancel: @escaping @Sendable () -> Void) async throws -> T {
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result(catching: work)) }
+      }
+    } onCancel: { onCancel() }
+  }
+
+  // Recheck the caller's deadline after poll so delayed wakes cannot admit late replies.
+  func exchange(_ payload: Data, limit: Int, failure: Error, closed: Error? = nil,
+                cancelFD: Int32 = -1, remaining: () throws -> Int32) throws -> Data {
+    var fds = [pollfd(), pollfd(fd: cancelFD, events: Int16(POLLIN), revents: 0)]
+    return try exchange(payload, limit: limit, failure: failure) { fd, events in
+      fds[0] = pollfd(fd: fd, events: Int16(events), revents: 0)
+      while true {
+        let ready = poll(&fds, cancelFD < 0 ? 1 : 2, try remaining())
+        if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+        guard ready > 0 else { throw failure }
+        if fds[1].revents != 0 { throw CancellationError() }
+        _ = try remaining()
+        guard fds[0].revents & fds[0].events != 0 else { throw closed ?? failure }
+        return
+      }
+    }
+  }
+
+  func exchange(_ payload: Data, limit: Int, failure: Error,
+                wait: (Int32, Int32) throws -> Void) throws -> Data {
+    let writer = input.fileHandleForWriting.fileDescriptor
+    let reader = output.fileHandleForReading.fileDescriptor
+    try payload.withUnsafeBytes { bytes in
+      var offset = 0
+      while offset < bytes.count {
+        try wait(writer, POLLOUT)
+        let n = Darwin.write(writer, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+        if n > 0 { offset += n }
+        else if n == 0 || (errno != EAGAIN && errno != EINTR) { throw failure }
+      }
+    }
+    var line = Data()
+    return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 4096) { buffer in
+      while line.count < limit {
+        try wait(reader, POLLIN)
+        let count = Darwin.read(reader, buffer.baseAddress!, min(buffer.count, limit - line.count))
+        if count < 0 && (errno == EAGAIN || errno == EINTR) { continue }
+        guard count > 0 else { throw failure }
+        line.append(buffer.baseAddress!, count: count)
+        if line.last == 10 { return line }
+      }
+      throw failure
+    }
+  }
+}
+
+private final class ReasonWorker: Sendable {
+  typealias Failure = LiveReason.Failure
+  struct Request: Encodable, Sendable {
+    let system: String
+    let prompt: String
+    let image: Data?
+    let maxTokens: Int
+  }
+  private struct Reply: Decodable {
+    let text: String?
+    let error: String?
+  }
+  let directory: URL
+  private let pipe: OfflineModelPipe
+  private var child: Process { pipe.child }
+  // Closing this pipe wakes a blocked read immediately, without waiting for
+  // the model's Metal allocations to wind down or a periodic poll to fire.
+  private let cancellation = Pipe()
+  private let stopped = Mutex(false)
+  var running: Bool { child.isRunning }
+
+  init(directory: URL) throws {
+    self.directory = directory
+    pipe = try OfflineModelPipe(script: "live-reason.py", directory: directory, failure: Failure.unavailable)
+  }
+
+  deinit { stop() }
+
+  func stop() {
+    stopped.withLock { flag in
+      guard !flag else { return }
+      flag = true
+      try? cancellation.fileHandleForWriting.close()
+      if child.isRunning {
+        let pid = child.processIdentifier
+        if pid > 1 { kill(getpgid(pid) == pid ? -pid : pid, SIGKILL) }
+      }
+    }
+  }
+
+  func generate(_ request: Request) async throws -> (String, LiveReason.Sample) {
+    try await OfflineModelPipe.blocking({ try self.exchange(request) }, onCancel: { self.stop() })
+  }
+
+  /// Process startup, JSON/base64 conversion and all pipe waits stay off
+  /// MainActor. Never pass prompts or images in command-line arguments.
+  private func exchange(_ request: Request) throws -> (String, LiveReason.Sample) {
+    let deadline = DispatchTime.now() + .seconds(90)
+    try stopped.withLock { flag in
+      if flag { throw CancellationError() }
+      if !child.isRunning {
+        guard child.processIdentifier <= 0 else { throw Failure.unavailable }
+        do { try child.run() } catch { throw Failure.unavailable }
+      }
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+    var payload = try encoder.encode(request)
+    payload.append(10)
+    let line = try pipe.exchange(payload, limit: 128 * 1024, failure: Failure.inference,
+      closed: Failure.unavailable, cancelFD: cancellation.fileHandleForReading.fileDescriptor) {
+      let now = DispatchTime.now()
+      guard now < deadline else { throw Failure.timeout }
+      return Int32((deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000) + 1
+    }
+    let decoder = JSONDecoder()
+    guard let reply = try? decoder.decode(Reply.self, from: line) else { throw Failure.inference }
+    if reply.error == "length" { throw Failure.truncated }
+    guard reply.error == nil, let text = reply.text, !text.isEmpty,
+      let sample = try? decoder.decode(LiveReason.Sample.self, from: line)
+    else { throw Failure.inference }
+    return (text, sample)
+  }
+}

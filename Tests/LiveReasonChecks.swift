@@ -1,0 +1,177 @@
+import Darwin
+import Foundation
+
+@main struct LiveReasonChecks {
+  struct Failure: Error { let description: String }
+  static func require(_ test: Bool, _ description: String) throws {
+    if !test { throw Failure(description: description) }
+  }
+
+  static func main() async {
+    do { try await verify() }
+    catch { print("Failed:", error); exit(1) }
+  }
+
+  @MainActor static func verify() async throws {
+    let runner = LiveReason()
+    defer { runner.stop() }
+    guard let root = Bundle.main.resourceURL else { throw Failure(description: "Missing fixtures") }
+    let args = CommandLine.arguments
+    if args[1] == "--model" {
+      let model = URL(fileURLWithPath: args[2])
+      try await reason(runner, model: model, fixtures: root)
+      try await interrupt(runner, model: model, prompt: "Count from 1 to 1000.")
+      return
+    }
+    func call(_ text: String) async throws -> String {
+      try await runner.generate(directory: root, system: "", prompt: text)
+    }
+    try checkPipes(root)
+    let first = try await call("ping")
+    let large = try await runner.generate(directory: root, system: "", prompt: "large",
+      image: Data(repeating: 0xA5, count: 1_048_576))
+    try require(large == first, "Large request did not survive partial writes")
+    for _ in 0..<30 {
+      try require(try await call("again") == first, "Model process was not reused")
+    }
+    for text in ["", "abort", "malformed", "truncated", "overflow"] {
+      do {
+        _ = try await call(text)
+        throw Failure(description: "Accepted malformed input or response")
+      } catch let error as LiveReason.Failure {
+        switch (text, error) {
+        case ("", .invalid), ("abort", .unavailable), ("abort", .inference),
+             ("malformed", .inference), ("overflow", .inference), ("truncated", .truncated): break
+        default: throw error
+        }
+      }
+    }
+    for _ in 0..<4 {
+      _ = try await call("ping")
+      try await interrupt(runner, model: root, prompt: "stall")
+      let file = root.appending(path: "helper.pid")
+      let helper = pid_t(try String(contentsOf: file, encoding: .utf8))!
+      try FileManager.default.removeItem(at: file)
+      for _ in 0..<30 where kill(helper, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+      try require(kill(helper, 0) != 0 && errno == ESRCH, "Orphaned worker helper")
+    }
+    let pid = try await call("ping")
+    if args[1] == "--idle" {
+      try await Task.sleep(for: .seconds(62))
+    } else {
+      runner.stop()
+    }
+    guard let child = pid_t(pid), child > 1 else { throw Failure(description: "Invalid fixture pid") }
+    for _ in 0..<50 where kill(child, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+    try require(kill(child, 0) != 0 && errno == ESRCH, "Model was not released")
+    try require(try await call("ping") != pid, "Model process was not restarted")
+    print("Worker reuse, response guards, interruption, shutdown and restart passed.", args[1])
+  }
+
+  // Drive both production pipe configurations without starting either worker.
+  static func checkPipes(_ root: URL) throws {
+    enum Fixture: Error { case rejected, expired }
+    let offline = ["HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"]
+    let expected = ProcessInfo.processInfo.environment.filter {
+      ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
+    }.merging(offline) { _, flag in flag }
+    for (script, limit) in [("mlx-dictation.py", 65_536), ("live-reason.py", 131_072)] {
+      // Expire before and after each poll on both a ready write and a
+      // ready read. No sleeping or timing assumptions about the scheduler.
+      for expiry in 1...5 {
+        let pipe = try OfflineModelPipe(script: script, directory: root, failure: Fixture.rejected)
+        guard let response = pipe.child.standardOutput as? Pipe else { throw Fixture.rejected }
+        try response.fileHandleForWriting.write(contentsOf: Data([10]))
+        var tick = 0
+        do {
+          let result = try pipe.exchange(Data([1]), limit: limit, failure: Fixture.rejected) {
+            tick += 1
+            if tick == expiry { throw Fixture.expired }
+            return 10
+          }
+          try require(expiry == 5 && tick == 4 && result == Data([10]), "Admitted a late reply")
+        } catch Fixture.expired {
+          try require(expiry <= 4 && tick == expiry, "Missed a deadline boundary")
+        }
+      }
+      for size in [1, 4095, 4096, 4097, limit - 1, limit, limit + 1] {
+        let pipe = try OfflineModelPipe(script: script, directory: root, failure: Fixture.rejected)
+        let child = pipe.child
+        try require(child.environment == expected, "Unexpected inherited variable or offline flag")
+        try require(child.executableURL?.path == root.appending(path: "brain/python/bin/python3").path &&
+          child.arguments == ["-IB", root.appending(path: script).path, root.path], "Unexpected worker command")
+        guard let input = child.standardInput as? Pipe, let output = child.standardOutput as? Pipe,
+          child.standardError is FileHandle else { throw Failure(description: "Missing worker pipes") }
+        let writer = input.fileHandleForWriting.fileDescriptor
+        try require(fcntl(writer, F_GETNOSIGPIPE) == 1, "Missing SIGPIPE protection")
+        for fd in [writer, output.fileHandleForReading.fileDescriptor] {
+          let flags = fcntl(fd, F_GETFL)
+          try require(flags >= 0 && flags & O_NONBLOCK != 0, "Blocking model pipe")
+        }
+
+        // The first empty read forces EAGAIN. Subsequent fragments straddle
+        // the buffer and reply limits, including a newline one byte too late.
+        var line = Data(repeating: 0x61, count: size - 1)
+        line.append(10)
+        var sent = 0, empty = true
+        do {
+          let reply = try pipe.exchange(Data(), limit: limit, failure: Fixture.rejected) { _, event in
+            try require(event == POLLIN && sent < size, "Unexpected wait")
+            if empty { empty = false; return }
+            let end = min(sent + 4093, size)
+            try output.fileHandleForWriting.write(contentsOf: line[sent..<end])
+            sent = end
+          }
+          try require(size <= limit && reply == line, "Incorrect reply length or bytes")
+        } catch Fixture.rejected {
+          try require(size > limit, "Rejected a reply within the bound")
+        }
+      }
+    }
+    print("Offline environments, descriptors, 14 fragmented replies and 10 deadline boundaries passed.")
+  }
+
+  @MainActor static func interrupt(_ runner: LiveReason, model: URL, prompt: String) async throws {
+    let task = Task { try await runner.generate(directory: model, system: "", prompt: prompt, maxTokens: 1024) }
+    try await Task.sleep(for: .milliseconds(120))
+    do {
+      _ = try await LiveReason().generate(directory: model, system: "", prompt: "Busy")
+      throw Failure(description: "Concurrency guard missing")
+    } catch LiveReason.Failure.busy {}
+    let start = ContinuousClock.now
+    task.cancel()
+    do {
+      _ = try await task.value
+      throw Failure(description: "Cancellation lost")
+    } catch is CancellationError {
+      let duration = start.duration(to: .now)
+      try require(duration < .seconds(1), "Slow cancellation")
+      print("Cancellation acknowledged in", duration)
+    }
+  }
+
+  @MainActor static func reason(_ runner: LiveReason, model: URL, fixtures: URL) async throws {
+    let system = "You are an offline planner. Never use tools. Answer concisely in exactly the requested format."
+    let ready = "Read the blue status box in the image. Return its text only."
+    let plan = """
+      Goal: open Safari and focus the current URL bar. Choose from these allowed actions: Open Safari, Focus URL bar, Open Finder. Return only JSON {"steps":["...","..."]} with the two selected action names in their execution order.
+      """
+    var matched = 0
+    for (label, prompt, image, expected) in [
+      ("text", #"Return exactly this JSON object: {"next":"observe"}"#, nil, "nextobserve"),
+      ("vision", ready, "fixture.jpeg", "readyorchid725"),
+      ("vision_png", ready, "fixture.png", "readyorchid725"),
+      ("plan", plan, nil, "stepsopensafarifocusurlbar"),
+      ("concise", "Does a pending request qualify as complete? Reply only YES or NO.", nil, "no")
+    ] {
+      let bytes = try image.map { try Data(contentsOf: fixtures.appending(path: $0)) }
+      let start = ContinuousClock.now
+      let result = try await runner.generate(directory: model, system: system, prompt: prompt, image: bytes, maxTokens: 128)
+      let correct = result.lowercased().filter({ $0.isLetter || $0.isNumber }) == expected
+      guard let stats = runner.lastSample else { throw Failure(description: "No model measurements") }
+      print(label, correct ? "matched" : "unmatched", start.duration(to: .now), stats)
+      if correct { matched += 1 }
+    }
+    try require(matched == 5, "Failed one or more synthetic model prompts")
+  }
+}

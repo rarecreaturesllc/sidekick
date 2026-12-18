@@ -101,6 +101,14 @@ struct CompanionArt: View {
   var gaze = CGPoint.zero
   var reduced = true
   var flagged = false
+
+  /// Both the renderer and the sparse idle clock use the same blink edges.
+  static func blink(at time: TimeInterval) -> (closed: Bool, untilChange: TimeInterval) {
+    let phase = time.truncatingRemainder(dividingBy: 4.4)
+    let closed = phase >= 4.26
+    return (closed, (closed ? 4.4 : 4.26) - phase)
+  }
+
   var body: some View {
     Canvas { ctx, size in
       let scale = min(size.width, size.height) / 100
@@ -142,7 +150,7 @@ struct CompanionArt: View {
         }
       }
       let eye = pip ? light : Color(rgb: 0x061637)
-      let blink = !reduced && t.truncatingRemainder(dividingBy: 4.4) > 4.26
+      let blink = !reduced && Self.blink(at: t).closed
       if pip { ctx.translateBy(x: 5, y: -11) }
       for sign in [-1.0, 1.0] {
         let x = 11 * sign + gaze.x * 11

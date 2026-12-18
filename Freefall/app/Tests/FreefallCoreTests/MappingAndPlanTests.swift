@@ -12,6 +12,36 @@ import Testing
         #expect(w2 == 800 && h2 == 600)
     }
 
+    @Test func roundTripOnOffsetDisplays() throws {
+        var count = 0
+        var maxError = 0.0
+        for scale in [1.0, 1.5, 2.0] {
+            for (x, y, w, h) in [(0.0, 0.0, 1512.0, 982.0), (-1920, -325, 1920, 1080),
+                                 (126.5, -901.5, 804, 901), (1640, 214, 355, 203)] {
+                let display = DisplayGeometry(id: 3, x: x, y: y, widthPt: w, heightPt: h, scale: scale)
+                let (width, height) = Mapping.frameSize(widthPt: w, heightPt: h, scale: scale)
+                let m = Mapping(shotW: width, shotH: height, display: display)
+                // The axes are separable, so check every row and column including the edges.
+                for index in 0..<max(width, height) {
+                    let i = index % width, j = index % height
+                    let p = m.toGlobal(Double(i), Double(j))
+                    let errorX = abs(p.x - x - w * (Double(i) + 0.5) / Double(width))
+                    let errorY = abs(p.y - y - h * (Double(j) + 0.5) / Double(height))
+                    maxError = max(maxError, errorX, errorY)
+                    guard let pixel = m.toShot(p.x, p.y), pixel.x == i, pixel.y == j else {
+                        Issue.record("Round trip failed at \(i),\(j) on \(display)")
+                        return
+                    }
+                    count += 1
+                }
+                #expect(m.toShot(x + w, y) == nil)
+                #expect(m.toShot(x, y + h) == nil)
+            }
+        }
+        #expect(maxError <= 0.050000001)
+        print("Mapped \(count) pixels. Maximum per-axis error \(maxError) points.")
+    }
+
     @Test func toGlobalAndBack() {
         let m = Mapping(shotW: 1280, shotH: 831, display: main)
         let p = m.toGlobal(640, 415)

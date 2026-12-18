@@ -286,7 +286,9 @@ class LiveAgent:
         self.last_tool_t = -1e9
         self.trace: list[dict[str, Any]] = []
         self.metrics = LiveMetrics()
-        self.refs: dict[str, Found] = {}
+        self._refs: dict[str, Found] = {}
+        self._ref_version = ()
+        self._ref_serial = 0
         self.tasks: set[asyncio.Task] = set()
         self._tool_tasks: dict[str, asyncio.Task] = {}
         self._cancelled_calls: set[str] = set()
@@ -603,15 +605,29 @@ class LiveAgent:
         except Exception as exc:
             self.metrics.errors.append(f"tool reply: {exc}"[:200])
 
+    @property
+    def refs(self) -> dict[str, Found]:
+        version = self.s.ring.target_version
+        if version != self._ref_version:
+            self._refs.clear()
+            self._ref_version = version
+        return self._refs
+
     def _ref(self, found: Found) -> str:
-        key = f"t{len(self.refs) + 1}"
-        self.refs[key] = found
+        # Eviction must never make an old @tN refer to a different control.
+        self._ref_serial += 1
+        key = f"t{self._ref_serial}"
+        refs = self.refs
+        if len(refs) >= 64:
+            refs.pop(next(iter(refs)))
+        refs[key] = found
         return key
 
     async def tool_find(self, target: str = "") -> dict:
         f = await self.resolver.find(target, wait_s=0.6)
         if f is None:
             return {"ok": True, "found": False, "target": target}
+        ref = self._ref(f)
         await self.s.emit(
             "ink.draw",
             shape="circle",
@@ -619,7 +635,7 @@ class LiveAgent:
             color="#4285ff",
             ttl_ms=900,
         )
-        return {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
+        return {"ok": True, "found": True, "ref": ref, "label": f.label, "via": f.via}
 
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
@@ -630,6 +646,7 @@ class LiveAgent:
             parts: list[str] = []
             pos = 0
             target_at = len(line) - len(line[m_verb.end() :].lstrip())
+            version = None
             for m in REF.finditer(resolved):
                 if verb == "point" and m.start() != target_at:
                     continue
@@ -643,7 +660,11 @@ class LiveAgent:
                 else:
                     f = self.refs.get(m.group(3))
                     if f is None:
-                        return None, f"unknown ref {m.group(3)}"
+                        return None, f"unknown or stale ref {m.group(3)}; find the target again"
+                current = self.s.ring.target_version
+                if version is not None and current != version:
+                    return None, "the screen changed between targets; find them again"
+                version = current
                 parts.append(f"{f.x} {f.y}")
                 pos = m.end()
             parts.append(resolved[pos:])
@@ -661,7 +682,7 @@ class LiveAgent:
                 else [(p.args["x"], p.args["y"])]
             )
             for x, y in pts:
-                near = any(
+                near = frame is not None and any(
                     abs(f.x - x) <= RAW_TOLERANCE_PX and abs(f.y - y) <= RAW_TOLERANCE_PX for f in self.refs.values()
                 )
                 if not near:

@@ -33,38 +33,76 @@ struct SourceRegistration {
 
 @objc(SidekickController) final class YapController: IMKInputController {
   static weak var active: YapController? {
-    willSet {
-      guard let active, active !== newValue, Thread.isMainThread else { return }
-      MainActor.assumeIsolated { ReturnKey.shared.disconnected(active) }
+    didSet {
+      // Publish first so a reentrant activation during disconnect wins.
+      guard let oldValue, oldValue !== active, Thread.isMainThread else { return }
+      MainActor.assumeIsolated { ReturnKey.shared.disconnected(oldValue) }
     }
   }
   private var recipient: Any?
+  private static weak var activating: YapController?
+  // Identity distinguishes activations even at identical clock resolution.
+  // Holding this marker never keeps a controller or remote editor alive.
+  final class Publication {
+    let time: ContinuousClock.Instant
+    init(at time: ContinuousClock.Instant = .now) { self.time = time }
+  }
+  private(set) var publication: Publication?
+  func owns(_ observed: Publication) -> Bool {
+    Self.active === self && publication === observed
+  }
   func acceptsReturn(in identifier: String) -> Bool {
-    Self.active === self && YapCanReceiveReturn(client() ?? recipient, identifier)
+    guard let observed = publication, owns(observed) else { return false }
+    return YapCanReceiveReturn(client() ?? recipient, identifier) && owns(observed)
   }
   func insert(_ text: String, into identifier: String, whileCurrent: () -> Bool = { true })
     -> YapDelivery
   {
-    guard Self.active === self else { return .unavailable }
+    guard let observed = publication, owns(observed) else { return .unavailable }
     return YapInsert(client() ?? recipient, identifier, text) {
-      Self.active === self && whileCurrent()
+      // Foreground/source checks can themselves pump a reactivation.
+      whileCurrent() && self.owns(observed)
     }
   }
+
+  // A failed proxy query can return after the same object acquired a new
+  // client. Only the original ticket and activation own the cache mutation.
+  func finishProbe(
+    _ result: YapDelivery, observed: Publication, current: () -> Bool, remember: () -> Void
+  ) {
+    guard result == .sent || result == .unavailable, current(), owns(observed) else { return }
+    if result == .sent { remember() } else { Self.active = nil }
+  }
+
   override func activateServer(_ sender: Any!) {
-    super.activateServer(sender)
+    receiveActivation(sender) { super.activateServer(sender) }
+  }
+  func receiveActivation(_ sender: Any?, activate: () -> Void) {
+    // Even the same controller can now represent a different editor. Retire
+    // its Return authorization before any callback can observe the new one.
+    Self.activating = self
+    publication = nil
+    Self.active = nil
+    activate()
+    // A nested activation of any controller owns the newer connection.
+    guard Self.activating === self else { return }
+    Self.activating = nil
     recipient = sender
-    // Don't call back across the process boundary during activation. Some
-    // clients are waiting for this very callback before accepting requests.
+    publication = Publication()
     Self.active = self
   }
-  override func deactivateServer(_ sender: Any!) {
+  private func disconnect() {
+    if Self.activating === self { Self.activating = nil }
+    publication = nil
     recipient = nil
     if Self.active === self { Self.active = nil }
+  }
+  override func deactivateServer(_ sender: Any!) {
+    disconnect()
     super.deactivateServer(sender)
   }
   override func inputControllerWillClose() {
-    recipient = nil
-    if Self.active === self { Self.active = nil }
+    disconnect()
     super.inputControllerWillClose()
   }
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
@@ -89,13 +127,15 @@ struct SourceRegistration {
   static let shared = Insertion()
   private var server: IMKServer?
   private var previous: TISInputSource?
+  private var pendingSelection = false
   private var preparation: Task<Void, Never>?
   private var target: NSRunningApplication?
+  private var insertTarget: DirectInsertion.Target?
   private(set) var preferDirect = false
   private var ticket = 0
   private var activationObserver: NSObjectProtocol?
   private var lastRecipient: NSRunningApplication?
-  private weak var lastController: YapController?
+  private weak var lastPublication: YapController.Publication?
   private var reconnecting = false
   private var interrupted = false
   private var lastRepair: ContinuousClock.Instant?
@@ -140,7 +180,7 @@ struct SourceRegistration {
 
   func invalidateConnection() {
     lastRecipient = nil
-    lastController = nil
+    lastPublication = nil
   }
 
   static func source(all: Bool = false) -> TISInputSource? {
@@ -185,38 +225,44 @@ struct SourceRegistration {
   }
 
   func captureTarget() {
+    let token = ticket + 1
     reset()
+    let app = NSWorkspace.shared.frontmostApplication
+    guard token == ticket, previous == nil else { return }
     interrupted = false
-    target = NSWorkspace.shared.frontmostApplication
+    target = app
     if target != lastRecipient { invalidateConnection() }
   }
 
-  // Choose one delivery route for this draft. Probe ChatGPT before
-  // switching input sources, then validate the field again at delivery.
+  // Pin the editor before decoding, including when native input is unavailable.
+  // Only a verified chat editor takes precedence over an available native route.
   func chooseRoute() {
-    guard let target, valid(target), ready,
-      let id = target.bundleIdentifier, DirectInsertion.chatEditor(id) else { return }
-    preferDirect = DirectInsertion.capture(target) != nil
+    guard let target, valid(target), let id = target.bundleIdentifier else { return }
+    let token = ticket
+    let field = DirectInsertion.captureForInsertion(target)
+    guard token == ticket, valid(target) else { return }
+    insertTarget = field
+    preferDirect = field != nil && DirectInsertion.chatEditor(id) && CGPreflightPostEventAccess()
   }
 
   private func canReuse(_ app: NSRunningApplication) -> Bool {
-    lastRecipient == app && lastController != nil && lastController === YapController.active
+    lastRecipient == app && lastPublication != nil && lastPublication === YapController.active?.publication
   }
 
   // An editor can establish its text session while the user releases the
   // finish shortcut. Give it that opportunity before a focus change. Never
   // leave the input source selected through a slow decode or a model load.
   func prepareForDelivery() {
+    let token = ticket
     guard let target, let id = target.bundleIdentifier, id != Self.identifier,
       valid(target), !canReuse(target), previous == nil, server != nil, !Self.selected,
       !preferDirect,
       let source = Self.source(),
-      let original = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+      let original = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(), token == ticket
     else { return }
-    let token = ticket
     YapController.active = nil
-    guard TISSelectInputSource(source) == noErr else { return }
-    previous = original
+    guard select(source, replacing: original, token: token, preparing: true,
+                 allowed: { valid(target) }) else { return }
     preparation = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(250))
       guard !Task.isCancelled, let self, token == self.ticket else { return }
@@ -224,21 +270,68 @@ struct SourceRegistration {
     }
   }
 
-  private func endPreparation() {
+  // TIS calls can synchronously change the source or start another request.
+  // Publish the layout before selection so even a reentrant reset can restore it.
+  private func select(
+    _ source: TISInputSource, replacing original: TISInputSource, token: Int,
+    preparing: Bool = false, allowed: () -> Bool
+  ) -> Bool {
+    guard allowed(), !Task.isCancelled, let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+      token == ticket, previous == nil else { return false }
+    guard CFEqual(current, original), !CFEqual(current, source) else { interrupted = true; return false }
+    // The keyboard query may have changed the target without resetting the ticket.
+    guard allowed(), !Task.isCancelled, token == ticket, previous == nil else { return false }
+    previous = original
+    let status = TISSelectInputSource(source)
+    guard token == ticket, previous != nil else { return false }
+    let after = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+    guard token == ticket, previous != nil else { return false }
+    if let after, CFEqual(after, source) {
+      // A failed select can still have changed the keyboard.
+      if status != noErr { endPreparation(); return false }
+      return true
+    }
+    if let after, CFEqual(after, original), status == noErr {
+      pendingSelection = preparing
+      return true
+    }
+    previous = nil
+    if after.map({ !CFEqual($0, original) }) ?? true { interrupted = true }
+    return false
+  }
+
+  @discardableResult
+  private func endPreparation() -> Bool {
+    let token = ticket
     preparation?.cancel()
     preparation = nil
-    if let original = previous {
-      previous = nil
-      if Self.selected { TISSelectInputSource(original) } else { interrupted = true }
+    pendingSelection = false
+    guard let original = previous else { return true }
+    previous = nil
+    // A callback during the bundle check can select a different layout.
+    let source = Self.selected ? Self.source() : nil
+    let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+    guard token == ticket, previous == nil else { return false }
+    guard let source, let current, CFEqual(current, source) else {
+      interrupted = true
+      return false
     }
+    let status = TISSelectInputSource(original)
+    let after = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+    guard token == ticket, previous == nil else { return false }
+    if status == noErr, let after, CFEqual(after, original) { return true }
+    interrupted = true
+    if Self.selected, token == ticket { previous = original }
+    return false
   }
 
   func reset() {
     ticket += 1
-    endPreparation()
     target = nil
+    insertTarget = nil
     preferDirect = false
     reconnecting = false
+    endPreparation()
   }
 
   enum Outcome: Equatable {
@@ -290,6 +383,92 @@ struct SourceRegistration {
     }
   }
 
+  // Poll only while no write has been attempted. A missing controller,
+  // disconnected client or pending identity can resolve on the next callback.
+  static func pollDelivery(
+    waitMS: Int,
+    now: () -> ContinuousClock.Instant = { .now },
+    pause: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    publication: () -> YapController.Publication? = { nil },
+    waitingForPanel: () -> Bool = { false },
+    probe: (YapController.Publication?) -> Outcome?
+  ) async throws -> Outcome? {
+    var probeTime = now()
+    let limit = probeTime + .milliseconds(waitMS)
+    let interval = Duration.milliseconds(6)
+    var split = false
+    while true {
+      try Task.checkCancellation()
+      var observed = publication()
+      if let outcome = probe(observed) { return outcome }
+      var delay = interval
+      if !split && waitingForPanel() {
+        let start = now()
+        let remaining = start.duration(to: limit)
+        if remaining <= interval && remaining > .milliseconds(1) {
+          // Split only the last sleep. A controller hidden behind our own
+          // panel can get one in-budget opportunity after focus returns.
+          split = true
+          try await pause(remaining - .milliseconds(1))
+          try Task.checkCancellation()
+          let check = now()
+          if check < limit, let early = publication() {
+            if let outcome = probe(early) { return outcome }
+            // If focus still hasn't returned, preserve the original fresh
+            // activation window. Never probe a queried marker twice here.
+            if !waitingForPanel() {
+              observed = early
+              probeTime = check
+            }
+          }
+          delay = check < limit ? now().duration(to: start + interval) : .zero
+        }
+      }
+      if delay > .zero { try await pause(delay) }
+      let wake = now()
+      if wake < limit {
+        probeTime = wake
+        continue
+      }
+      // A callback can arrive inside the budget while the last sleep
+      // crosses the deadline. Probe only that new activation, once.
+      guard wake <= limit + interval, let fresh = publication(), fresh !== observed,
+        fresh.time >= probeTime, fresh.time < limit else { return nil }
+      try Task.checkCancellation()
+      return probe(fresh)
+    }
+  }
+
+  static func deliveryOutcome(_ result: YapDelivery, blocked: @autoclosure () -> Outcome,
+                              unknown: Outcome = .uncertain) -> Outcome? {
+    switch result {
+    case .sent: return .inserted
+    case .uncertain: return .uncertain
+    case .composing: return .composing
+    case .noCaret: return .noCaret
+    case .blocked: return blocked()
+    case .connecting, .unavailable: return nil
+    @unknown default: return unknown
+    }
+  }
+
+  // Permission queries and keyboard restoration can reenter delivery. Never
+  // let an obsolete attempt restore the next request's keyboard or use its pin.
+  static func restoreForFallback(
+    current: () -> Bool, eligible: () -> Bool, restore: () -> Bool
+  ) throws -> Bool {
+    func check() throws {
+      guard current(), !Task.isCancelled else { throw CancellationError() }
+    }
+    try check()
+    let allowed = eligible()
+    try check()
+    guard allowed else { return false }
+    let restored = restore()
+    try check()
+    return restored
+  }
+
   func deliver(_ text: String, manualRetry: Bool = false, submit: DirectInsertion.Target? = nil) async throws -> Outcome {
     let token = ticket
     defer { if ticket == token { reset() } }
@@ -299,52 +478,68 @@ struct SourceRegistration {
     guard !text.isEmpty, let target, let id = target.bundleIdentifier, id != Self.identifier
     else { return .unavailable }
     guard valid(target) else { return blocked(target) }
-    if let submit {
-      return await DirectInsertion.deliver(text, to: target, submit: submit)
+    // Every pre-write fallback uses the original request. Never recapture focus after a wait.
+    func direct() async -> Outcome {
+      guard ticket == token, valid(target), ticket == token, !Task.isCancelled else { return .focusChanged }
+      guard let request = DirectInsertion.Request.resolve(insert: insertTarget, submit: submit) else {
+        return AXIsProcessTrusted() ? .noCaret : .unavailable
+      }
+      return await DirectInsertion.deliver(text, to: target, request: request) {
+        self.ticket == token && self.valid(target) && !Task.isCancelled
+      }
     }
-    guard server != nil, let source = Self.source(), !preferDirect else {
-      return await DirectInsertion.deliver(text, to: target)
+    guard submit == nil, !preferDirect, server != nil, let source = Self.source() else {
+      return await direct()
     }
 
     // IMK can keep a session alive when a keyboard layout is restored. Only
     // reuse a previously successful controller for the same uninterrupted app.
     let warm = canReuse(target)
     let alreadySelected = Self.selected
-    if previous != nil && !alreadySelected { return .unavailable }
-    if !warm && !alreadySelected { YapController.active = nil }
+    guard token == ticket else { return .focusChanged }
+    // A successful preparation may still show the original layout. Let only
+    // that request finish during the existing direct settle. Never reselect.
+    let settling = pendingSelection && !alreadySelected
+    pendingSelection = false
+    if settling {
+      guard let original = previous, let before = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+        token == ticket, CFEqual(before, original), YapController.active == nil else { return .unavailable }
+    } else {
+      guard previous == nil || alreadySelected else { return .unavailable }
+      if !warm && !alreadySelected { YapController.active = nil }
+    }
+    guard token == ticket else { return .focusChanged }
     invalidateConnection()
-    if !alreadySelected {
+    if !alreadySelected && !settling {
       guard let original = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-        TISSelectInputSource(source) == noErr
-      else { return await DirectInsertion.deliver(text, to: target) }
-      previous = original
+        select(source, replacing: original, token: token, allowed: { valid(target) })
+      else {
+        guard token == ticket, previous == nil else { return .unavailable }
+        return await direct()
+      }
     }
     let safari = YapIsSafari(id)
     attempts: for attempt in ConnectionStep.plan(for: id, manualRetry: manualRetry) {
       try Task.checkCancellation()
-      guard token == ticket, valid(target) else { break }
+      guard token == ticket, valid(target), token == ticket else { break }
       switch attempt.step {
       case .direct: break
       case .register:
         // An app open during installation may never have seen this source.
         // Rebuild its registration with the user's keyboard restored, then
         // switch directly in the editor, not in our temporary focus panel.
-        guard let original = previous, Self.selected,
-          TISSelectInputSource(original) == noErr
-        else { break attempts }
-        previous = nil
+        guard let original = previous, endPreparation() else { break attempts }
         YapController.active = nil
+        guard token == ticket, !Task.isCancelled else { return .focusChanged }
         if lastRepair.map({ ContinuousClock.now - $0 >= .seconds(30) }) ?? true {
           lastRepair = .now
           refreshRegistration(force: true)
         }
         try await Task.sleep(for: .milliseconds(safari ? 90 : 40))
         guard token == ticket, valid(target) else { return blocked(target) }
-        guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-          CFEqual(current, original), let refreshed = Self.source(),
-          TISSelectInputSource(refreshed) == noErr
+        guard let refreshed = Self.source(),
+          select(refreshed, replacing: original, token: token, allowed: { valid(target) })
         else { return .unavailable }
-        previous = original
       case .handoff, .cycleInPanel:
         guard Self.selected, previous != nil || attempt.step == .handoff else { break attempts }
         guard let refreshed = Self.source() else { return .unavailable }
@@ -355,48 +550,57 @@ struct SourceRegistration {
       // Give the client's activation/deactivation messages a turn on the
       // main run loop before inspecting a possibly retained connection.
       try await Task.sleep(for: .milliseconds(warm && attempt.step == .direct ? 4 : 8))
-      let limit = ContinuousClock.now + .milliseconds(attempt.waitMS)
-      repeat {
+      if settling && attempt.step == .direct {
         try Task.checkCancellation()
+        guard token == ticket, valid(target), token == ticket else { return blocked(target) }
+        let after = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        guard token == ticket, valid(target), token == ticket else { return blocked(target) }
+        guard let after, previous != nil, CFEqual(after, source) else { return .unavailable }
+      }
+      var lastProbe: YapController.Publication?
+      var waiting = false
+      let outcome = try await Self.pollDelivery(
+        waitMS: attempt.waitMS, publication: { YapController.active?.publication },
+        waitingForPanel: { waiting }
+      ) { observed in
         guard token == ticket, !interrupted else { return .focusChanged }
         if attempt.step != .direct && NSApp.isActive {
-          try await Task.sleep(for: .milliseconds(6))
-          continue
+          waiting = (attempt.step == .handoff || attempt.step == .cycleInPanel)
+            && observed != nil && observed !== lastProbe
+          return nil
         }
+        waiting = false
+        if let observed { lastProbe = observed }
         guard valid(target) else { return blocked(target) }
-        if let controller = YapController.active {
-          guard Self.selected else { return .unavailable }
-          let result = controller.insert(text, into: id) {
-            token == self.ticket && self.valid(target) && Self.selected && !Task.isCancelled
-          }
-          switch result {
-          case .sent:
-            if valid(target), YapController.active === controller {
-              lastController = controller
-              lastRecipient = target
-            }
-            return .inserted
-          case .uncertain: return .uncertain
-          case .composing: return .composing
-          case .noCaret: return .noCaret
-          case .blocked: return blocked(target)
-          default:
-            // Disconnected or a different client. Wait for a fresh callback.
-            if YapController.active === controller { YapController.active = nil }
-          }
+        guard let observed, let controller = YapController.active,
+          controller.publication === observed else { return nil }
+        guard Self.selected else { return .unavailable }
+        guard controller.owns(observed) else { return nil }
+        let result = controller.insert(text, into: id) {
+          self.valid(target) && Self.selected && token == self.ticket && !Task.isCancelled
         }
-        try await Task.sleep(for: .milliseconds(6))
-      } while ContinuousClock.now < limit
+        controller.finishProbe(result, observed: observed, current: {
+          (result != .sent || valid(target)) && token == ticket && !Task.isCancelled
+        }) {
+          lastPublication = observed
+          lastRecipient = target
+        }
+        return Self.deliveryOutcome(result, blocked: blocked(target))
+      }
+      if let outcome { return outcome }
     }
     try Task.checkCancellation()
     guard ticket == token else { throw CancellationError() }
     guard valid(target), Self.selected else { return blocked(target) }
     // No client was able to attempt a write. Restore the keyboard before using AX.
-    if AXIsProcessTrusted(), previous != nil {
-      endPreparation()
+    if try Self.restoreForFallback(
+      current: { ticket == token }, eligible: { AXIsProcessTrusted() && previous != nil },
+      restore: { endPreparation() }
+    ) {
       guard valid(target), !Self.selected else { return blocked(target) }
-      return await DirectInsertion.deliver(text, to: target)
+      return await direct()
     }
+    guard valid(target) else { return blocked(target) }
     return .disconnected(
       name: target.localizedName, launch: target.launchDate, installation: registration.created)
   }
@@ -421,11 +625,19 @@ struct SourceRegistration {
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = true
     configuration.addsToRecentItems = false
+    func current() -> Bool {
+      !app.isTerminated && !IsSecureEventInputEnabled() && !interrupted
+        && !Task.isCancelled && token == ticket && target == app
+    }
+    func ownsPanel() -> Bool {
+      NSApp.isActive && panel.isKeyWindow && NSWorkspace.shared.frontmostApplication == .current && current()
+    }
+    guard valid(app), current() else { return }
     reconnecting = true
     defer {
-      if NSApp.isActive && !app.isTerminated && !interrupted {
+      if ownsPanel() {
         NSApp.yieldActivation(to: app)
-        app.activate(options: [])
+        if ownsPanel() { app.activate(options: []) }
       }
       panel.orderOut(nil)
       if token == ticket { reconnecting = false }
@@ -433,22 +645,14 @@ struct SourceRegistration {
     _ = try? await NSWorkspace.shared.openApplication(
       at: Bundle.main.bundleURL, configuration: configuration)
     try Task.checkCancellation()
-    guard token == ticket, !interrupted, !IsSecureEventInputEnabled(), Self.selected,
-      valid(app) || NSWorkspace.shared.frontmostApplication == NSRunningApplication.current
+    guard Self.selected, valid(app) || NSWorkspace.shared.frontmostApplication == .current, current()
     else { return }
     panel.makeKeyAndOrderFront(nil)
     panel.makeFirstResponder(field)
     try await Task.sleep(for: .milliseconds(refresh ? 24 : 9))
-    guard refresh, let previousSource, token == ticket, panel.isKeyWindow, !interrupted,
-      !IsSecureEventInputEnabled(),
-      Self.selected, TISSelectInputSource(previousSource) == noErr
-    else { return }
+    guard refresh, let previousSource, ownsPanel(), endPreparation() else { return }
     try await Task.sleep(for: .milliseconds(24))
-    guard token == ticket, panel.isKeyWindow, !interrupted, !IsSecureEventInputEnabled(),
-      let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-      CFEqual(current, previousSource)
-    else { return }
-    if TISSelectInputSource(source) == noErr { previous = previousSource }
+    guard select(source, replacing: previousSource, token: token, allowed: ownsPanel) else { return }
     try await Task.sleep(for: .milliseconds(30))
   }
 

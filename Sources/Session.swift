@@ -164,16 +164,23 @@ struct DictationDraft {
   }
 
   var onLiveTurn: ((String) -> Void)?
+  var onPauseLive: (() -> Void)?
   var onEndLive: (() -> Void)?
   @Published var screenShared = false
   var onInserted: (() -> Void)?
+  @Published private(set) var hearingVoice = false
+  @Published var expandedLive = false { didSet { if oldValue != expandedLive { changed() } } }
+  var inlineLiveControls: Bool { liveMode && (phase == .listening || phase == .preparing) }
+  var smallLive: Bool { inlineLiveControls && !expandedLive }
+  var recognizing: Bool { !liveDecodes.isEmpty }
   private var endpoint: LiveEndpoint?
-  private var editingTurn = false
+  @Published private(set) var editingTurn = false
 
   // Clicking into the transcript disarms the endpoint even before the first
   // keystroke. The user must explicitly finish an edited Live request.
   func editingBegan() {
     guard liveMode, phase == .listening else { return }
+    cancelShortCheck()
     editingTurn = true
     endpoint = nil
   }
@@ -224,6 +231,32 @@ struct DictationDraft {
     action?()
   }
   private var stagedEntry: UUID?
+  private var recordingPermit: UUID?
+  private var finalized: String?
+
+  func beginHistory() {
+    recordingPermit = liveMode ? nil : history?.recordingPermit
+  }
+
+  func stageFinal(_ text: String) {
+    if let recordingPermit, recordingPermit == history?.recordingPermit { finalized = text }
+  }
+
+  func saveFinal() {
+    let permit = recordingPermit
+    let text = finalized
+    recordingPermit = nil
+    finalized = nil
+    guard !liveMode, let permit, permit == history?.recordingPermit, let text else { return }
+    stagedEntry = history?.add(text)
+  }
+
+  // Sleep and termination can interrupt a finished dictation during delivery.
+  func flushForInterruption() {
+    saveFinal()
+    history?.flush()
+  }
+
   func stageSample() {
     guard inputReady, !busy, phase != .retry else { return }
     stageForInsertion("Hello from Sidekick.")
@@ -371,6 +404,15 @@ struct DictationDraft {
     }
   }
 
+  // Discarding a Live recording must end the listener as well as its current tap.
+  func discardRecording() {
+    if liveMode && (phase == .listening || phase == .preparing), let onEndLive {
+      onEndLive()
+    } else {
+      cancel()
+    }
+  }
+
   func cancel(preservingPress: Bool = false) {
     endEditing()
     if diagnosticID != nil {
@@ -383,11 +425,15 @@ struct DictationDraft {
     }
     Insertion.shared.reset()
     generation += 1
+    cancelShortCheck()
     for (id, work) in liveDecodes {
       work.cancel()
       Diagnostics.shared.finish(id, "Live handoff cancelled")
     }
     liveDecodes.removeAll()
+    voiceReplies.removeAll()
+    hearingVoice = false
+    expandedLive = false
     lastDecode = nil
     releaseWhenIdle()
     operation?.cancel()
@@ -404,6 +450,8 @@ struct DictationDraft {
     recoveryAction = nil
     recover = nil
     retryTitle = "Retry"
+    finalized = nil
+    recordingPermit = nil
     stagedEntry = nil
     draft = DictationDraft()
     preview = ""
@@ -416,7 +464,9 @@ struct DictationDraft {
       ? error.localizedDescription : "\(type(of: error)) (\((error as NSError).code))"
     trace("Error during \(phase)", detail, suspected: true)
     endTrace("Failed")
+    let pauseWork = liveMode && (phase == .listening || phase == .preparing)
     cancel()
+    if pauseWork { onPauseLive?() }
     if let voice = error as? VoiceError {
       switch voice {
       case .microphone, .device:
@@ -478,6 +528,7 @@ struct DictationDraft {
     guard !IsSecureEventInputEnabled() else {
       trace("Secure input enabled", suspected: true)
       endTrace("Blocked")
+      if liveMode { onPauseLive?() }
       notice = "Secure input is on. Choose a regular text field."
       phase = .error
       return
@@ -488,17 +539,24 @@ struct DictationDraft {
     meter.reset()
     editingTurn = false
     endpoint = liveMode ? LiveEndpoint() : nil
+    beginHistory()
     phase = .preparing
     operation = Task {
       do {
+        try Task.checkCancellation()
         if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
           guard await AVCaptureDevice.requestAccess(for: .audio) else {
             throw VoiceError.microphone
           }
         }
         try Task.checkCancellation()
+        if liveMode {
+          let allowed = listeningAllowed?() == true && !IsSecureEventInputEnabled()
+          guard token == generation, phase == .preparing, !Task.isCancelled else { return }
+          guard allowed else { onEndLive?(); return }
+        }
         let liveText = !UserDefaults.standard.bool(forKey: "compact")
-        let capture = Capture(preview: liveText)
+        let capture = Capture(preview: liveText, live: liveMode)
         current = capture
         try capture.start { [weak self = self] value, duration in
           DispatchQueue.main.async {
@@ -508,11 +566,28 @@ struct DictationDraft {
               return
             }
             self.meter.append(value)
+            if self.liveMode && self.current?.consumeLiveWindow() != true { return }
             if self.liveMode && !self.editingTurn {
-              if self.endpoint?.ingest(level: value, duration: duration) == true {
+              let done = self.endpoint?.ingest(level: value, duration: duration) == true
+              if value >= 0.12 {
+                self.cancelShortCheck()
+              } else if !done, self.endpoint?.takeOfflineControlCheck() == true, let capture = self.current {
+                self.checkShortControl(capture)
+              }
+              let speaking = self.endpoint?.hasVoice == true
+              if speaking != self.hearingVoice {
+                if speaking {
+                  self.voiceEpoch = self.liveActionEpoch
+                  self.voiceOwner = self.liveFailureOwner?()
+                }
+                self.voiceReplies = speaking ? (self.liveReplySnapshot?() ?? []) : []
+                self.hearingVoice = speaking
+              }
+              if done {
                 self.complete()
               } else if self.endpoint?.hasVoice == false {
-                self.current?.trimWaitingAudio()
+                self.current?.trimWaitingAudio(recentSound: self.endpoint?.recentSound == true)
+                self.finishShortCheck()
               }
             }
           }
@@ -554,31 +629,138 @@ struct DictationDraft {
 
   // The microphone outlives individual requests. Keep final recognition serialized
   // so a fast second request cannot overtake a slower first one.
-  private var liveDecodes: [UUID: Task<Void, Never>] = [:]
+  @Published private var liveDecodes: [UUID: Task<Void, Never>] = [:]
   private var lastDecode: Task<Void, Never>?
   private(set) var liveTurnID: UUID?
+  var liveFailureOwner: (() -> LiveEndpoint.LiveOwner?)?
+  // The decoder may finish well after playback. Keep only the process-local
+  // reply fingerprints active at voice onset or at the end of this segment.
+  var liveReplySnapshot: (() -> [[Int]])?
+  private var voiceReplies = [[Int]]()
+  private(set) var liveTurnReplies: [[Int]]?
+  // An unsuccessful predecessor also invalidates speech already committed
+  // to the serial decoder. Let final Stop and Pause controls through.
+  private var liveActionEpoch = 0
+  // A discarded false start will acquire a fresh epoch on the next voice onset.
+  private var voiceEpoch = 0
+  private var voiceOwner: LiveEndpoint.LiveOwner?
+  private var negativePrefix = LiveEndpoint.NegativePrefix()
+  private var liveTargets = LiveSpeechTargets()
+
+  func destinationFailed(_ id: UUID) {
+    liveTargets.failed(id, token: generation, part: segment)
+  }
+
+  // Successful keyboard work does not advance the speech segment counter.
+  func completedManualTurn() { liveTargets.completedManualTurn() }
+
+  func revokePendingLiveActions() { liveActionEpoch &+= 1 }
   var onLiveNotice: ((String) -> Void)?
   var listeningAllowed: (() -> Bool)?
 
+  // No timely final preview. Inspect one recent tail without splitting the capture.
+  // A probe cannot invoke the planner, enqueue work, replay or publish text.
+  var onCancelLiveAction: (() -> Void)?
+  private var shortProbe: Task<Void, Never>?
+  private var probeAfter: ContinuousClock.Instant?
+
+  // A short prefix like ‘stop’ can become ‘stop the music’. Only
+  // buffered audio silence, never a wall-clock timer, completes a request.
+  private var shortDecision: (control: LiveControl, token: Int, part: Int, until: ContinuousClock.Instant)?
+
+  private var shortRevision = 0
+
+  // A lost listener cannot clear a queued request to run.
+  var pendingWaitSpeech: Bool? {
+    guard liveMode, phase == .listening, listeningAllowed?() == true else { return nil }
+    return hearingVoice || editingTurn || !liveDecodes.isEmpty || endpoint?.awaitingShortControl == true
+      || shortProbe?.isCancelled == false || shortDecision != nil
+  }
+
+  private func cancelShortCheck() {
+    shortRevision &+= 1
+    shortProbe?.cancel()
+    shortDecision = nil
+  }
+
+  private func finishShortCheck() {
+    guard let decision = shortDecision, endpoint?.quietForControl == true else { return }
+    let revision = shortRevision
+    shortDecision = nil
+    guard let capture = current, listeningAllowed?() == true, !IsSecureEventInputEnabled(),
+      liveMode, phase == .listening, !editingTurn, current === capture,
+      generation == decision.token, segment == decision.part, ContinuousClock.now <= decision.until,
+      revision == shortRevision, endpoint?.quietForControl == true,
+      endpoint?.permitsOfflineControl(decision.control) == true else { return }
+    negativePrefix = .init()
+    switch decision.control {
+    case .stop, .stopListening: onEndLive?()
+    case .pause: onPauseLive?()
+    case .cancel: onCancelLiveAction?()
+    default: break
+    }
+  }
+
+  private func checkShortControl(_ capture: Capture) {
+    let initialRevision = shortRevision
+    let now = ContinuousClock.now
+    guard voiceWorker == nil, shortProbe == nil, liveDecodes.isEmpty, probeAfter.map({ now >= $0 }) ?? true,
+      listeningAllowed?() == true, !IsSecureEventInputEnabled(),
+      liveMode, phase == .listening, !editingTurn, current === capture else { return }
+    guard shortRevision == initialRevision else { return }
+    let tail = capture.shortControlTail()
+    guard !tail.isEmpty else { return }
+    let token = generation, part = segment
+    probeAfter = now + .seconds(3)
+    shortProbe = Task { [weak self, weak capture, model, warmup] in
+      // Never replace an in-flight probe, including a cancelled decoder that
+      // has not yet returned. Only this task may release the slot.
+      defer { self?.shortProbe = nil }
+      do {
+        try Task.checkCancellation()
+        let samples = DictationAudio.controlInput(tail)
+        guard !samples.isEmpty else { return }
+        try await warmup?.value
+        try Task.checkCancellation()
+        guard ContinuousClock.now - now <= .milliseconds(1500) else { return }
+        let words = try await model.decode(samples)
+        guard !Task.isCancelled, !words.isEmpty, words.utf8.count <= 160,
+          case .control(let control) = LiveRouter.route(FillerRemoval.clean(words)),
+          let self, let capture, self.listeningAllowed?() == true, !IsSecureEventInputEnabled(),
+          !Task.isCancelled, self.generation == token, self.segment == part,
+          self.liveMode, self.phase == .listening, self.current === capture, !self.editingTurn,
+          self.endpoint?.permitsOfflineControl(control) == true,
+          ContinuousClock.now - now <= .milliseconds(1500) else { return }
+        self.shortDecision = (control, token, part, now + .milliseconds(1500))
+        self.finishShortCheck()
+      } catch { /* A rejected noise probe is silent. */ }
+    }
+  }
+
   private func resetLiveSegment(_ capture: Capture) {
+    cancelShortCheck()
     reader?.cancel()
     reader = nil
     segment += 1
     draft = DictationDraft()
     preview = ""
     editingTurn = false
+    voiceReplies.removeAll()
+    hearingVoice = false
+    expandedLive = false
     endpoint = LiveEndpoint()
     startedAt = Date()
     if !UserDefaults.standard.bool(forKey: "compact") { startPreview(capture) }
     scheduleLiveLimit(capture)
   }
 
-  private func scheduleLiveLimit(_ capture: Capture) {
+  private func scheduleLiveLimit(_ capture: Capture, after seconds: TimeInterval = Double(Capture.maximumSeconds)) {
     deadline?.cancel()
     let token = generation
     deadline = Task { [weak self, weak capture] in
-      do { try await Task.sleep(for: .seconds(Capture.maximumSeconds)) } catch { return }
-      guard let self, let capture, self.generation == token, self.phase == .listening else { return }
+      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+      guard let self, let capture, !Task.isCancelled, self.generation == token,
+            self.current === capture, self.phase == .listening else { return }
       if self.editingTurn {
         // Never infer permission to execute an edited draft from a timeout.
         self.draft.commitVisibleWords()
@@ -590,23 +772,39 @@ struct DictationDraft {
         self.onLiveNotice?("Review the visible words before sending this long request.")
         return
       }
-      if self.endpoint?.hasVoice == true {
-        self.onLiveNotice?("That request was too long. Please repeat it in shorter parts.")
-        self.trace("Live turn limit", suspected: true)
+      // Idle trimming already discarded most of the segment. Never split a
+      // recent onset, a quiet leading syllable or a short control at rollover.
+      let left = capture.remainingLiveSeconds
+      if left == Double(Capture.maximumSeconds) || self.endpoint?.hasVoice == true ||
+          self.endpoint?.recentSound == true || self.shortProbe?.isCancelled == false || self.shortDecision != nil {
+        if left > 0 {
+          self.scheduleLiveLimit(capture, after: left)
+        } else {
+          self.trace("Live turn limit", suspected: true)
+          self.onPauseLive?()
+          self.onLiveNotice?("That request was too long. Please repeat it in shorter parts.")
+        }
+        return
       }
       do {
-        _ = try capture.nextTurn()
+        _ = try capture.nextTurn(throughMeter: true)
         self.resetLiveSegment(capture)
       } catch { self.fail(error) }
     }
   }
 
   private func finishLiveSegment(_ capture: Capture) {
+    // A manual submission is new intent. An automatic turn owns its first voiced window.
+    let actionEpoch = endpoint?.completed == true ? voiceEpoch : liveActionEpoch
+    let owner = voiceOwner
+    let part = segment
+    let decision = endpoint
     endEditing()
     let audio: [Float]
-    do { audio = try capture.nextTurn() }
+    do { audio = try capture.nextTurn(throughMeter: decision?.completed == true) }
     catch { fail(error); return }
     let committed = draft
+    let replies = decision?.completed == true ? liveReplySnapshot.map { voiceReplies + $0() } : nil
     let id = diagnosticID ?? Diagnostics.shared.begin("Live")
     let token = generation
     let log = Diagnostics.shared
@@ -614,14 +812,17 @@ struct DictationDraft {
     diagnosticID = log.begin("Live")
     if let diagnosticID { log.autoResumed(diagnosticID) }
     resetLiveSegment(capture)
+    let nextPart = segment
     changed()
     guard liveDecodes.count < 6 else {
       log.event("Speech backlog", id: id, suspected: true)
       log.finish(id, "Not sent")
-      onLiveNotice?("Speech recognition is catching up. Please repeat that request.")
+      // A dropped utterance could be a stop or the start of a refusal.
+      onPauseLive?()
+      onLiveNotice?("Live paused because speech recognition fell behind. Resume and repeat your request.")
       return
     }
-    let previous = lastDecode
+    let previous = lastDecode ?? shortProbe
     let task = Task { [weak self, voiceWorker, model, warmup] in
       await previous?.value
       guard let self, token == self.generation, !Task.isCancelled else { return }
@@ -630,10 +831,10 @@ struct DictationDraft {
         if self.liveDecodes.isEmpty { self.lastDecode = nil }
       }
       let decode = Task.detached(priority: .userInitiated) {
-        let samples = DictationAudio.utterance(audio)
+        let samples = DictationAudio.utterance(audio, live: true)
         if samples.isEmpty {
           guard committed.edited else { throw NoSpeech() }
-          return ""
+          return ("", false)
         }
         var words = ""
         do {
@@ -648,35 +849,112 @@ struct DictationDraft {
           words = try await LivePreview(mode: .replay).transcribe(samples)
         }
         guard !words.isEmpty else { throw NoSpeech() }
-        return words
+        if decision?.completed == true, !committed.edited, voiceWorker == nil,
+           let range = DictationAudio.detachedLead(samples) {
+          let normalized = committed.finalized(words)
+          switch LiveRouter.route(normalized, finalSpeech: replies?.isEmpty == true) {
+          case .control, .clarify: break
+          case .actions, .lookup, .planner:
+            if !LiveEndpoint.isHesitation(normalized) {
+              try Task.checkCancellation()
+              let fragment = try? await model.decode(Array(samples[range]))
+              try Task.checkCancellation()
+              if let fragment, LiveEndpoint.NegativePrefix.contradicts(normalized, replay: fragment) {
+                return (words, true)
+              }
+            }
+          }
+        }
+        return (words, false)
       }
       let timeout = Task {
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
         decode.cancel()
       }
       defer { timeout.cancel() }
+      @MainActor func missed(empty: Bool = false) {
+        if decision?.completed == true, decision?.hasVoice == true, !committed.edited, self.liveFailureOwner != nil {
+          // The missing turn could be a stop. Never interrupt a newer owner or a possible echo.
+          guard let owner, let action = LiveEndpoint.missedAction(owner, current: self.liveFailureOwner?(),
+              token: token, generation: self.generation, epoch: actionEpoch, currentEpoch: self.liveActionEpoch),
+              !Task.isCancelled, self.liveMode, self.phase == .listening else { return }
+          if action == .cancelWork { self.onCancelLiveAction?() }
+          else { self.revokePendingLiveActions() }
+        } else if empty { return }
+        self.onLiveNotice?("I missed that. Please repeat your request.")
+      }
       do {
-        let words = try await withTaskCancellationHandler { try await decode.value } onCancel: { decode.cancel() }
+        let (words, veto) = try await withTaskCancellationHandler { try await decode.value } onCancel: { decode.cancel() }
         guard token == self.generation, !Task.isCancelled else { return }
         guard !decode.isCancelled else { throw NoSpeech() }
         let text = committed.finalized(words)
         log.event("Recognition complete", "\(text.count) characters", id: id)
-        guard !text.isEmpty else { log.finish(id, "Empty request"); return }
-        guard self.liveMode, self.phase == .listening, self.listeningAllowed?() == true,
-          !IsSecureEventInputEnabled(), let handoff = self.onLiveTurn else {
+        guard !text.isEmpty else { log.finish(id, "Empty request"); missed(empty: true); return }
+        guard self.liveMode, self.phase == .listening, let handoff = self.onLiveTurn else {
           log.finish(id, "Live handoff cancelled")
           return
         }
-        if log.includeText { log.event("Spoken request", text, id: id) }
+        let allowed = !IsSecureEventInputEnabled() && self.listeningAllowed?() == true
+        let secure = IsSecureEventInputEnabled()
+        // A permission check can outlive this listener. Never affect its replacement.
+        guard token == self.generation, !Task.isCancelled else { return }
+        guard allowed && !secure else {
+          // A skipped turn could itself be Stop. Discard the entire queue.
+          log.finish(id, secure ? "Live paused for secure input" : "Live listening unavailable")
+          self.onPauseLive?()
+          return
+        }
+        if decision?.completed == true, !committed.edited, LiveEndpoint.isHesitation(text) {
+          log.finish(id, "No spoken request")
+          return
+        }
+        if let note = self.negativePrefix.notice(text, token: token, part: part, next: nextPart,
+          automatic: decision?.completed == true && !committed.edited, onset: decision?.onset,
+          trailingQuiet: decision?.quiet ?? 0) {
+          log.finish(id, "Incomplete negative instruction")
+          self.onLiveNotice?(note)
+          return
+        }
+        guard decision?.permitsFinal(text) != false else {
+          log.finish(id, "Early speech cue not confirmed")
+          missed()
+          return
+        }
+        let automatic = decision?.completed == true && !committed.edited
+        switch self.liveTargets.review(LiveRouter.route(text, finalSpeech: replies?.isEmpty == true),
+          token: token, part: part, next: nextPart, epoch: actionEpoch, current: self.liveActionEpoch,
+          automatic: automatic, onset: decision?.onset) {
+        case .stale:
+          log.finish(id, "Previous turn stopped")
+          return
+        case .repeatTarget:
+          self.revokePendingLiveActions()
+          log.finish(id, "Previous target unavailable")
+          self.onLiveNotice?("The previous request was cancelled. Please repeat the full instruction, including the target.")
+          return
+        case .admit: break
+        }
+        if veto {
+          log.finish(id, "Possible negative prefix")
+          self.onLiveNotice?("I heard a possible refusal. Please repeat the whole instruction.")
+          return
+        }
+        if log.includeText, text.count <= 180, LiveObjectiveRequest.parse(text) == nil,
+           !LiveFiles.safe(text).hasPrefix("Details withheld") { log.event("Spoken request", text, id: id) }
+        // A destination can fail before the next word, leaving no stale epoch to catch.
+        self.liveTargets.submitted(id, token: token, automatic: automatic,
+          destinationLead: LiveRouter.destinationLead(text))
         self.liveTurnID = id
         self.liveDecodes[id] = nil
+        self.liveTurnReplies = replies
         handoff(text)
+        self.liveTurnReplies = nil
         self.liveTurnID = nil
       } catch {
         guard token == self.generation, !Task.isCancelled else { return }
         log.event("Live recognition failed", String(describing: type(of: error)), id: id, suspected: true)
         log.finish(id, "Not sent")
-        self.onLiveNotice?("I missed that. Please repeat your request.")
+        missed()
       }
     }
     liveDecodes[id] = task
@@ -699,11 +977,12 @@ struct DictationDraft {
         live = try await LivePreview()
       }
       try Task.checkCancellation()
-      return try await live.transcribe(stream) { [weak self] text, _ in
+      return try await live.transcribe(stream) { [weak self] text, final in
         Task { @MainActor in
           guard let self, token == self.generation, part == self.segment,
             self.phase == .listening
           else { return }
+          if self.liveMode && !self.editingTurn { self.endpoint?.cue(text, final: final) }
           self.receivePreview(text)
         }
       }
@@ -808,12 +1087,13 @@ struct DictationDraft {
         resumeOrDismiss()
         return false
       }
+      stageFinal(text)
       let outcome = submit(text)
       guard token == generation, phase == .finishing else { return false }
       deadline?.cancel()
       current = nil
       self.reader = nil
-      stagedEntry = history?.add(text)
+      saveFinal()
       if outcome == .inserted { trace("Return accepted for submission") }
       completeInsertion(outcome, text: text)
       return outcome == .inserted
@@ -863,8 +1143,9 @@ struct DictationDraft {
         deadline?.cancel()
         current = nil
         self.reader = nil
+        stageFinal(text)
         if !UserDefaults.standard.bool(forKey: "compact") { preview = text }
-        try await insert(text, token: token, saveToHistory: true, direct: direct)
+        try await insert(text, token: token, direct: direct)
       } catch { if token == generation { fail(error) } }
     }
     return false
@@ -899,7 +1180,7 @@ struct DictationDraft {
   }
 
   private func insert(
-    _ text: String, token: Int, saveToHistory: Bool = false, manualRetry: Bool = false,
+    _ text: String, token: Int, manualRetry: Bool = false,
     direct: DirectInsertion.Target? = nil
   ) async throws {
     refreshInput()
@@ -909,7 +1190,7 @@ struct DictationDraft {
     trace("Typing route", "\(route) · \(app?.bundleIdentifier ?? "Unknown")")
     let outcome = try await Insertion.shared.deliver(text, manualRetry: manualRetry, submit: direct)
     guard token == generation else { return }
-    if saveToHistory { stagedEntry = history?.add(text) }
+    saveFinal()
     completeInsertion(outcome, text: text)
   }
 

@@ -13,6 +13,21 @@ struct Installer {
   let archive: URL
   let library: URL
 
+  // Launch Services can return an older process that macOS relaunched while
+  // the archive was unpacking. Check the running code, not just the file that
+  // replaced it at the same path.
+  static func runningPayload(_ pid: pid_t, expectedHash: String) -> Bool {
+    guard pid > 0, expectedHash.count == 40, expectedHash.allSatisfy(\.isHexDigit) else { return false }
+    let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+    let text = "identifier \"\(identifier)\" and cdhash H\"\(expectedHash)\""
+    var guest: SecCode?
+    var requirement: SecRequirement?
+    guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest,
+      SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement
+    else { return false }
+    return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
+  }
+
   private func run(_ path: String, _ arguments: [String]) throws {
     let tool = Process()
     tool.executableURL = URL(fileURLWithPath: path)

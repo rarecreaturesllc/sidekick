@@ -3,6 +3,23 @@ import Testing
 @testable import FreefallCore
 
 @Suite struct ProtocolTests {
+
+    @Test(arguments: [nil, false, true] as [Bool?], ["Which field?", "Choose a destination"])
+    func liveTaskOutcomeIsIndependentOfPunctuation(flag: Bool?, answer: String) throws {
+        var data: [String: JSONValue] = ["task_id": 1, "state": "done", "title": "Prepare draft",
+                                         "origin": "user", "notes": [.string(answer)]]
+        if let flag { data["needs_input"] = .bool(flag) }
+        let event = Envelope(type: EventType.taskUpdated, ts: 0, data: .object(data))
+        let task = try event.payload(TaskUpdated.self)
+        #expect(task.needs_input == flag && task.startedByUser)
+        #expect(task.state == "done" && task.notes?.last == answer)
+        #expect(task.click_sent == nil)
+        data["state"] = "stopped"
+        data["needs_input"] = nil
+        if let flag { data["click_sent"] = .bool(flag) }
+        let receipt = try Envelope(type: EventType.taskUpdated, ts: 1, data: .object(data)).payload(TaskUpdated.self)
+        #expect(receipt.click_sent == flag && receipt.state == "stopped" && receipt.needs_input == nil)
+    }
     @Test func envelopeRoundTrip() throws {
         let create = SessionCreate(
             displays: [DisplayInfo(id: 1, widthPt: 1512, heightPt: 982, scale: 2, originX: 0, originY: 0)],

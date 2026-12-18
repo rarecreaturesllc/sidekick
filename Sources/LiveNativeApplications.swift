@@ -1,0 +1,346 @@
+import AppKit
+import FreefallCore
+import FreefallClient
+
+/// Resolve only exact identities, never substrings. Launch Services knows about
+/// moved bundles such as Safari's cryptex. Do not rescan /Applications per command.
+actor LiveAppResolver {
+  struct App: Sendable {
+    let url: URL
+    let id: String
+  }
+
+  private struct Entry {
+    let app: App
+    let expires: ContinuousClock.Instant
+  }
+  private var cache: [String: Entry] = [:]
+  private let resolve = Executor(mode: .dryRun).resolveOpen
+
+  static let identifiers = LiveAppCatalog.identifiers
+
+  fileprivate static func installed(_ url: URL, expected: String? = nil) -> App? {
+    let path = url.standardizedFileURL.resolvingSymlinksInPath()
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    guard path.pathExtension.lowercased() == "app",
+      ["/Applications/", "/System/Applications/", "/System/Cryptexes/App/System/Applications/",
+       "/System/Volumes/Preboot/Cryptexes/App/System/Applications/", "/System/Library/CoreServices/", home + "/Applications/"].contains(where: { path.path.hasPrefix($0) }),
+      let id = Bundle(url: path)?.bundleIdentifier, expected == nil || id == expected,
+      id != Bundle.main.bundleIdentifier, !id.isEmpty else { return nil }
+    return App(url: path, id: id)
+  }
+
+  enum Lookup: Sendable {
+    case missing, ambiguous, found(App)
+  }
+
+  /// Consult standard installation folders only for a literal app name. This
+  /// never scans user documents or hands a partial name to Launch Services.
+  func exactApplication(_ name: String) -> Lookup {
+    let key = name.lowercased()
+    guard !key.isEmpty, !key.contains("/"), !key.contains(":"), Self.identifiers[key] == nil else {
+      return .missing
+    }
+    let fm = FileManager.default
+    let roots = ["/Applications", "/Applications/Utilities", "/System/Applications",
+                 "/System/Applications/Utilities", fm.homeDirectoryForCurrentUser.path + "/Applications"]
+    var result: App?
+    for directory in roots {
+      guard let names = try? fm.contentsOfDirectory(atPath: directory) else { continue }
+      for filename in names where filename.lowercased() == key + ".app" {
+        let url = URL(fileURLWithPath: directory).appending(path: filename)
+        guard let app = Self.installed(url), app.url.lastPathComponent.lowercased() == filename.lowercased(),
+          !LiveAppCatalog.protectedApps.contains(app.id), app.id != Bundle.main.bundleIdentifier,
+          app.url == url.resolvingSymlinksInPath(), !filename.hasPrefix("."),
+          NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.id)?.resolvingSymlinksInPath().path == app.url.path
+        else { return .ambiguous }
+        if let prior = result, prior.id != app.id || prior.url != app.url { return .ambiguous }
+        result = app
+      }
+    }
+    guard let result else { return .missing }
+    // Pin the identity for immediate execution. LiveDrive also scopes every
+    // subsequent action in this turn to the resolved bundle.
+    if cache.count >= 96 { cache.removeAll(keepingCapacity: true) }
+    cache[key] = Entry(app: result, expires: .now + .seconds(30))
+    return .found(result)
+  }
+
+  func application(_ name: String) -> App? {
+    let key = name.lowercased()
+    guard !key.isEmpty, !key.contains("/"), !key.contains(":") else { return nil }
+    if let hit = cache[key], hit.expires > .now, FileManager.default.fileExists(atPath: hit.app.url.path) {
+      return hit.app
+    }
+    let result: App?
+    if let ids = Self.identifiers[key] {
+      result = ids.lazy.compactMap { id -> App? in
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        // Different releases use the same ID for two differently named
+        // products. Do not silently open an older Codex build for “ChatGPT”.
+        if key == "chatgpt", id == "com.openai.codex",
+           url.deletingPathExtension().lastPathComponent.lowercased() != key,
+           Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String != "ChatGPT" { return nil }
+        return Self.installed(url, expected: id)
+      }.first
+    } else if case .app(let path) = resolve(name) {
+      result = Self.installed(URL(fileURLWithPath: path))
+    } else { result = nil }
+    if cache.count >= 96 { cache.removeAll(keepingCapacity: true) }
+    cache[key] = result.map { Entry(app: $0, expires: .now + .seconds(30)) }
+    return result
+  }
+
+  func defaultBrowser(for url: URL) -> App? {
+    guard let browser = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
+    return Self.installed(browser)
+  }
+}
+
+extension LiveNative {
+  func openApp(_ name: String, _ run: Run) async throws {
+    guard let app = await apps.application(name) else {
+      throw Failure.unsupported("I couldn’t identify that installed app")
+    }
+    try await launch(app, run)
+  }
+
+  /// A slow application may finish launching after Stop. The OS owns that
+  /// launch. Cancel our waiter immediately and never chain a subsequent action.
+  @MainActor private final class LaunchReceipt {
+    private var pending: CheckedContinuation<NSRunningApplication, Error>?
+    private var deadline: Task<Void, Never>?
+
+    func wait(for app: LiveAppResolver.App, urls: [URL], run: Run) async throws -> NSRunningApplication {
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = true
+      config.addsToRecentItems = false
+      return try await withTaskCancellationHandler {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+          // Browser discovery can suspend after the initial authorization.
+          do { try run.beginLaunch(app.id) }
+          catch { continuation.resume(throwing: error); return }
+          pending = continuation
+          deadline = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            self.resolve(.failure(Failure.uncertain("The app is taking too long to open")))
+          }
+          let receive: @Sendable (NSRunningApplication?, Error?) -> Void = { [weak self] app, error in
+            Task { @MainActor [weak self] in
+              if let app, error == nil { self?.resolve(.success(app)) }
+              else { self?.resolve(.failure(Failure.uncertain("macOS couldn’t confirm the open request"))) }
+            }
+          }
+          if urls.isEmpty {
+            NSWorkspace.shared.openApplication(at: app.url, configuration: config, completionHandler: receive)
+          } else {
+            NSWorkspace.shared.open(urls, withApplicationAt: app.url, configuration: config, completionHandler: receive)
+          }
+          run.didDispatch()
+        }
+      } onCancel: {
+        Task { @MainActor [weak self] in self?.resolve(.failure(CancellationError())) }
+      }
+    }
+
+    private func resolve(_ result: Result<NSRunningApplication, Error>) {
+      deadline?.cancel()
+      deadline = nil
+      pending?.resume(with: result)
+      pending = nil
+    }
+  }
+
+  /// Sending an 'open application' event to an already running browser can
+  /// create a new window while the following command is checking the old one.
+  /// Prefer activation of the existing verified window in that case.
+  private func activateBrowser(_ app: LiveAppResolver.App, _ run: Run) async throws -> Bool {
+    guard Self.browsers.contains(app.id), AXIsProcessTrusted() else { return false }
+    let instances = NSRunningApplication.runningApplications(withBundleIdentifier: app.id).filter {
+      !$0.isTerminated && $0.activationPolicy == .regular && $0.bundleURL?.resolvingSymlinksInPath().path == app.url.path
+    }
+    guard instances.count == 1, let browser = instances.first else { return false }
+    let pid = browser.processIdentifier
+    guard let expected = try await Self.background({ () -> AXNode? in
+      let root = Target.bounded(.application(pid: pid))
+      guard let main = Target.child(root, kAXMainWindowAttribute), Target.normal(main, pid: pid) else { return nil }
+      return main
+    }) else { return false }
+    try run.require(browser, front: false)
+    run.willDispatch()
+    let accepted = LiveWindowActivation.request(browser)
+    run.didDispatch()
+    var sawBrowser = false
+    var sawDifferentWindow = false
+    let active = try await Self.until(1500) {
+      try run.require(browser, front: false)
+      guard browser.isActive && NSWorkspace.shared.frontmostApplication == browser else { return false }
+      sawBrowser = true
+      let same: Bool? = try await Self.background {
+        guard let focused = Target.focusedWindow(pid), Target.normal(focused, pid: pid) else { return nil }
+        return CFEqual(focused.element, expected.element)
+      }
+      if same == false { sawDifferentWindow = true }
+      return same == true
+    }
+    guard active else {
+      if !sawBrowser {
+        throw Failure.uncertain(accepted ? "The browser didn’t take focus" : "macOS couldn’t activate the existing browser")
+      }
+      throw Failure.uncertain(sawDifferentWindow ? "A different browser window took focus" :
+        "The browser didn’t expose its focused window")
+    }
+    try run.require(browser)
+    run.verified = true
+    return true
+  }
+
+  func launch(_ app: LiveAppResolver.App, _ run: Run, resource: URL? = nil, pane: String? = nil) async throws {
+    try run.require(app.id)
+    #if DEBUG
+    // The review panel cannot launch a replacement process or open resources.
+    if EditorCheck.enabled {
+      guard resource == nil, pane == nil, let instance = EditorCheck.instance(app.id),
+            instance.bundleURL?.resolvingSymlinksInPath().path == app.url.path else {
+        throw Failure.denied("Expected the original running system application")
+      }
+      try run.require(instance, front: false)
+      run.willDispatch()
+      let accepted = LiveWindowActivation.request(instance)
+      run.didDispatch()
+      guard accepted, try await Self.until(1500, test: {
+        try run.require(instance, front: false)
+        return instance.isActive && NSWorkspace.shared.frontmostApplication == instance
+      }) else { throw Failure.uncertain("Activation unconfirmed") }
+      try run.require(instance)
+      run.verified = true
+      return
+    }
+    #endif
+    let active = NSWorkspace.shared.frontmostApplication
+    if resource == nil, active?.bundleIdentifier == app.id,
+      active?.bundleURL?.resolvingSymlinksInPath().path == app.url.path {
+      run.verified = true
+      return
+    }
+    if resource == nil, try await activateBrowser(app, run) { return }
+    let opened = try await LaunchReceipt().wait(for: app, urls: resource.map { [$0] } ?? [], run: run)
+    guard opened.bundleIdentifier == app.id, opened.bundleURL?.resolvingSymlinksInPath().path == app.url.path,
+      try await Self.until(1500, test: { opened.isActive && NSWorkspace.shared.frontmostApplication == opened })
+    else { throw Failure.uncertain("The requested app didn’t take focus") }
+    try run.require(app.id)
+    guard let resource else { run.verified = true; return }
+    // A launch acknowledgment alone proves neither navigation nor the pane.
+    // Avoid reading page contents, inferring success from a title substring,
+    // or treating a redirect as proof of the requested URL.
+    guard AXIsProcessTrusted() else { return }
+    let pid = opened.processIdentifier
+    let web = pane == nil && !resource.isFileURL
+    run.verified = try await Self.until(web ? 1750 : 650) {
+      try run.require(app.id)
+      guard opened.isActive, NSWorkspace.shared.frontmostApplication == opened
+      else { throw Failure.uncertain("The destination app lost focus") }
+      return try await Self.background {
+        guard let window = Target.focusedWindow(pid), Target.normal(window, pid: pid) else { return false }
+        if let pane { return window.title == pane }
+        if resource.isFileURL {
+          let document = window.attr(kAXDocumentAttribute) ?? window.attr(kAXURLAttribute)
+          return Self.fileURL(document)?.resolvingSymlinksInPath().path == resource.resolvingSymlinksInPath().path
+        }
+        guard Self.showsLoadedPage(resource, in: window),
+              let current = Target.focusedWindow(pid) else { return false }
+        return CFEqual(current.element, window.element) && Target.normal(current, pid: pid)
+      }
+    }
+    if web && run.verified { try run.require(opened) }
+  }
+
+  nonisolated static func sameWebDocument(_ requested: URL, _ raw: CFTypeRef?) -> Bool {
+    guard let actual = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }),
+      let lhs = URLComponents(url: requested, resolvingAgainstBaseURL: false),
+      let rhs = URLComponents(url: actual, resolvingAgainstBaseURL: false),
+      let scheme = lhs.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      rhs.scheme?.lowercased() == scheme, lhs.user == nil, lhs.password == nil, rhs.user == nil, rhs.password == nil,
+      let host = lhs.host?.lowercased(), !host.isEmpty, host == rhs.host?.lowercased(), lhs.port == rhs.port
+    else { return false }
+    func path(_ value: URLComponents) -> String { value.percentEncodedPath.isEmpty ? "/" : value.percentEncodedPath }
+    return path(lhs) == path(rhs) && lhs.percentEncodedQuery == rhs.percentEncodedQuery
+      && lhs.percentEncodedFragment == rhs.percentEncodedFragment
+  }
+
+  func openLink(_ url: URL, _ run: Run) async throws {
+    guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+      let decoded = url.absoluteString.removingPercentEncoding, !decoded.contains("\\"),
+      decoded.rangeOfCharacter(from: .controlCharacters) == nil
+    else { throw Failure.denied("Use a web address without credentials") }
+    let browser: LiveAppResolver.App
+    if let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+      Self.browsers.contains(id), let path = app.bundleURL {
+      guard let resolved = try await Self.background({ LiveAppResolver.installed(path, expected: id) }),
+        app.isActive, NSWorkspace.shared.frontmostApplication == app
+      else { throw Failure.denied("The selected browser changed") }
+      browser = resolved
+    } else if let handler = await apps.defaultBrowser(for: url), Self.browsers.contains(handler.id) {
+      browser = handler
+    } else { throw Failure.unsupported("Open the browser you want to use first") }
+    try await launch(browser, run, resource: url)
+  }
+
+  func openFolder(_ path: String, _ run: Run) async throws {
+    try run.require(Self.finderID)
+    guard let finder = await apps.application("Finder"),
+      let url = try await Self.background({ Self.folder(path) }) else {
+      throw Failure.unsupported("I couldn’t locate that folder")
+    }
+    try await launch(finder, run, resource: url)
+  }
+
+  nonisolated static func folder(_ name: String) -> URL? {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    guard case .folder(let path) = OpenTarget.resolve(name, home: home, isFolder: { path in
+      let url = URL(fileURLWithPath: path)
+      guard let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]) else { return false }
+      return v.isDirectory == true && v.isPackage == false
+    }, list: { _ in [] }) else { return nil }
+    return URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+  }
+
+  func openSettings(_ pane: String, _ run: Run) async throws {
+    guard let app = await apps.application("System Settings"), let target = LiveSettingsPane(rawValue: pane),
+      let url = URL(string: "x-apple.systempreferences:com.apple." + Self.settingsIdentifier(target))
+    else { throw Failure.unsupported("I couldn’t resolve that settings pane") }
+    try await launch(app, run, resource: url, pane: pane)
+  }
+
+  static func settingsIdentifier(_ pane: LiveSettingsPane) -> String {
+    switch pane {
+    case .general: "systempreferences.GeneralSettings"
+    case .wifi: "wifi-settings-extension"
+    case .bluetooth: "BluetoothSettings"
+    case .network: "Network-Settings.extension"
+    case .notifications: "Notifications-Settings.extension"
+    case .sound: "Sound-Settings.extension"
+    case .focus: "Focus-Settings.extension"
+    case .screenTime: "Screen-Time-Settings.extension"
+    case .appearance: "Appearance-Settings.extension"
+    case .accessibility: "Accessibility-Settings.extension"
+    case .privacy: "settings.PrivacySecurity.extension"
+    case .displays: "Displays-Settings.extension"
+    case .wallpaper: "Wallpaper-Settings.extension"
+    case .battery: "Battery-Settings.extension"
+    case .keyboard: "Keyboard-Settings.extension"
+    case .trackpad: "Trackpad-Settings.extension"
+    case .mouse: "Mouse-Settings.extension"
+    case .storage: "settings.Storage"
+    case .about: "SystemProfiler.AboutExtension"
+    case .softwareUpdate: "Software-Update-Settings.extension"
+    case .desktop: "Desktop-Settings.extension"
+    case .lockScreen: "Lock-Screen-Settings.extension"
+    case .dateTime: "Date-Time-Settings.extension"
+    case .printers: "Print-Scan-Settings.extension"
+    case .controlCenter: "ControlCenter-Settings.extension"
+    }
+  }
+}

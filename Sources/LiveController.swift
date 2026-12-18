@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 @preconcurrency import FreefallClient
 import FreefallCore
 import SwiftUI
@@ -6,11 +7,87 @@ import SwiftUI
 /// One owner-authenticated planner session per Live conversation. Sidekick
 /// finalizes speech locally. Freefall receives only text, never microphone PCM.
 @MainActor final class LiveController: ObservableObject {
-  @Published private(set) var status = "Ready"
-  @Published private(set) var working = false
-  @Published private(set) var sharing = false
-  @Published private(set) var connected = false
-  @Published private(set) var answer = ""
+  @Published var actionHint = ""
+
+  // The compact Live surface is visual only. Never send a callout to a
+  // synthesizer, conversation, clipboard, model, or the answer card.
+  func showAction(_ label: String) {
+    quickFeedback?.cancel()
+    quickFeedback = nil
+    guard actionHint != label else { return }
+    actionHint = label
+  }
+
+  /// Keep even a sub-frame native action legible without delaying input.
+  /// The next action or an emergency stop owns the pill immediately.
+  func finishAction(_ finalLabel: String? = nil) {
+    if let finalLabel { showAction(finalLabel) }
+    guard !actionHint.isEmpty else { return }
+    quickFeedback?.cancel()
+    quickFeedback = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }
+      guard let self, !Task.isCancelled, !self.working else { return }
+      self.actionHint = ""
+      self.quickFeedback = nil
+    }
+  }
+
+  // Use only approved display names. Never display typed data, paths or URLs.
+  static func hint(_ command: FreefallCore.Command) -> String? {
+    switch command {
+    case .open(let target):
+      if ["Downloads", "Desktop", "Documents"].contains(target) { return "Opening " + target }
+      let label = LiveAction.openApp(target).feedback
+      return label == "Opening app" ? "Opening…" : label
+    case .press(let keys): return keys == ["cmd", "l"] ? "Focusing URL bar" : "Using shortcut"
+    case .click(_, _, .right, _): return "Right-clicking"
+    case .double: return "Double-clicking"
+    case .click, .pressElement, .holdMouse: return "Clicking…"
+    case .move: return "Moving pointer"
+    case .type, .typeElement: return "Typing…"
+    case .scroll: return "Scrolling…"
+    case .inspect: return "Checking screen"
+    case .wait: return "Waiting…"
+    case .focusElement: return "Focusing field"
+    case .copyRegion: return "Copying area"
+    case .drag: return "Dragging…"
+    default: return nil
+    }
+  }
+
+  // Planner notes can contain raw command arguments. Only promote a note
+  // when there was no action and no explicit answer from the assistant.
+  static func completionReply(answer: String, note: String?, acted: Bool) -> String {
+    let text = (answer.isEmpty ? (acted ? "" : note ?? "") : answer)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.lowercased().hasPrefix("instant:") { return "" }
+    return text
+  }
+
+  /// Legacy planners also emit a terminal "done" event when their turn budget
+  /// runs out. A failure notice is never a successful acknowledgement.
+  static func endedWithoutVerification(_ note: String) -> Bool {
+    let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    return ["Stopped after ", "Task exceeded its time limit", "Task ended without verification",
+            "Stopped: the same actions", "Model call failed", "Task failed", "Task stopped"]
+      .contains(where: text.hasPrefix)
+  }
+
+  @Published var status = "Ready"
+  private static let downloadNotice = "Download your model in Live settings."
+  func refreshReadiness() {
+    guard !active, !listening, builtIn, status == Self.downloadNotice, models.isReady else { return }
+    status = listeningIssue ?? "Ready"
+  }
+  @Published var working = false
+  @Published var listening = false {
+    didSet {
+      if !listening && !working { guardrail.stop() }
+    }
+  }
+  @Published var sharing = false
+  @Published var connected = false
+  @Published var answer = ""
   @Published var draft = ""
   let models = LocalModelManager()
   let sound = LiveSound()
@@ -46,20 +123,29 @@ import SwiftUI
   @Published var apiKey = ""
   @Published var model = "" { didSet { consent = false } }
   @Published var mode: InputMode = .drive { didSet { consent = false } }
-  @Published var target = "" { didSet { consent = false } }
+  // SwiftUI may commit an unchanged target again when the field loses focus.
+  // Revoke for every byte change, even canonically equivalent Unicode spellings.
+  @Published var target = "" {
+    didSet { if !target.utf8.elementsEqual(oldValue.utf8) { consent = false } }
+  }
   @Published var consent = false {
     didSet {
       guard consent != oldValue else { return }
       if !consent { stop() }
-      else { notifyIfReady() }
+      else {
+        if !working { status = listeningIssue ?? "Ready" }
+        notifyIfReady()
+      }
     }
   }
+  var readyAtApproval: (() -> Bool)?
   var onListeningReady: (() -> Void)?
   var canListen: Bool { listeningIssue == nil }
   var listeningIssue: String? {
     if demo { return nil }
+    if IsSecureEventInputEnabled() { return "Live paused for secure input." }
     if !allowsProvider { return "Choose a provider in Live settings." }
-    if builtIn && !models.isReady { return "Download your model in Live settings." }
+    if builtIn && !models.isReady { return Self.downloadNotice }
     if requiresKey && apiKey.isEmpty { return "Enter your provider key in Live settings." }
     if !CGPreflightScreenCaptureAccess() { return "Allow Screen Recording in Live settings." }
     if !AXIsProcessTrusted() { return "Allow \(ControlPermission.name()) in Live settings." }
@@ -71,8 +157,12 @@ import SwiftUI
   }
 
   private func notifyIfReady() {
+    let ticket = generation
+    // Becoming eligible later isn't another request to turn on the mic.
+    guard canListen, readyAtApproval?() != false else { return }
     Task { @MainActor [weak self] in
-      guard let self, self.canListen else { return }
+      guard let self, self.generation == ticket, self.canListen, self.readyAtApproval?() != false,
+            self.generation == ticket else { return }
       self.onListeningReady?()
     }
   }
@@ -89,40 +179,209 @@ import SwiftUI
     alert.addButton(withTitle: "Start Live")
     let previous = NSWorkspace.shared.frontmostApplication
     NSApp.activate(ignoringOtherApps: true)
+    let lost = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+      object: NSApp, queue: .main) { _ in NSApp.abortModal() }
     let result = alert.runModal()
+    NotificationCenter.default.removeObserver(lost)
     if let previous, previous != .current, NSApp.isActive { previous.activate(options: []) }
     if result == .alertSecondButtonReturn && !InjectedInput.shared.posting
       && !InjectedInput.isOurs(NSApp.currentEvent?.cgEvent) { consent = true }
   }
 
-  @Published var speak = false
+  @Published var speak = false {
+    didSet {
+      guard speak != oldValue else { return }
+      client?.setSpeech(SpeechSettings(enabled: speak), key: { nil })
+    }
+  }
+  var onCancelPendingSpeech: (() -> Void)?
   var onClick: ((CGPoint) -> Void)?
   var onEndSession: (() -> Void)?
   var onRequestLive: (() -> Bool)?
+  // A deliberate voice start must not submit a draft or resume an objective.
+  func startVoiceFromSettings() {
+    guard !demo, consent, !active, !listening, !sharing, !checkingFromSettings,
+          NSApp.modalWindow == nil, !InjectedInput.shared.posting,
+          !InjectedInput.isOurs(NSApp.currentEvent?.cgEvent) else { return }
+    if let issue = listeningIssue { status = issue; return }
+    guard idleForTypedCheck?() == true else { status = "Finish the current recording first."; return }
+    guard onRequestLive?() == true, listening else {
+      if status == "Ready" { status = "Check voice setup before starting Live." }
+      return
+    }
+    onPrepareDesktop?()
+  }
+
+  /// An idle settings check never changes voice mode. The app owns the
+  /// recorder and must attest that no dictation or retry is in progress.
+  var idleForTypedCheck: (() -> Bool)?
+  var typedCheckID: UUID?
+  var localDraft: String?
+  var checkingFromSettings: Bool { typedCheckID != nil }
   var onFinished: ((Bool) -> Void)?
 
+  let guardrail = LiveGuard()
+  let native = LiveNative()
+  let interaction = LiveInteraction()
+  let reason = LiveReason()
+  var performance = LivePerformance()
+  var execution: Task<Void, Never>?
+  var operationID = UUID()
+  var plannerIdle: Task<Void, Never>?
+  var driveInProgress = false
+  var onPrepareDesktop: (() -> Void)?
+  var onResumeListening: (() -> Void)?
+  var objective: LiveObjectiveEngine?
+  @Published var objectiveProgress = ""
+  @Published var reportURL: URL?
+  @Published var recoveryAvailable = false
+  var visualDecision: (evidence: LiveScreen.Evidence, key: String, met: Bool)?
+  var suppressReplies = false
+  var quickFeedback: Task<Void, Never>?
+  var benchmark: LiveBenchmarkSink?
+  var currentRequestSpoken = false
+
   private var brain: BrainProcess?
+  private var plannerLogs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("Logs/Sidekick")
   private var client: ClientSession?
   private var generation = UUID()
   private var timeout: Task<Void, Never>?
-  private var approval: NSAlert?
+  var approval: NSAlert?
   private var pending: String?
-  private var queue: [(text: String, id: UUID)] = []
-  private var lastSpoken: (text: String, until: TimeInterval)?
+  private var pendingAfter: Double?
+  private static let screenWait: Double = 4
+  private var queue: [(text: String, id: UUID, spoken: Bool)] = []
+  var onFailedTurn: ((UUID) -> Void)?
+  func markFailedTurn() {
+    if let turnID { onFailedTurn?(turnID) }
+  }
+  var pendingWaitSpeech: (() -> Bool?)?
+
+  func waitSpeech(_ id: UUID, startedListening: Bool) -> Bool? {
+    guard !queue.isEmpty else { return false }
+    guard validDrive(id) else { return nil }
+    if listening { return pendingWaitSpeech?() }
+    return startedListening || queue.contains(where: { $0.spoken }) ? nil : false
+  }
+
+  // The local speaker queues lines. Remember only process-local token
+  // fingerprints. A collision can suppress speech but cannot authorize it.
+  private var spokenReplies: [(tokens: [Int], key: Int?, until: TimeInterval)] = []
+
+  private static func replyTokens(_ text: String) -> [Int] {
+    text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(\.hashValue)
+  }
+
+  // ASR can fuse words or convert spelled numbers to digits. Compare only
+  // a complete, single app or volume action, including its exact parameter.
+  private static func replyKey(_ route: LiveRoute) -> Int? {
+    guard case .actions(let actions) = route, actions.count == 1 else { return nil }
+    switch actions[0] {
+    case .openApp, .volume: return actions[0].hashValue
+    default: return nil
+    }
+  }
+
+  private func rememberReply(_ text: String) {
+    let now = ProcessInfo.processInfo.systemUptime
+    spokenReplies.removeAll { $0.until <= now }
+    let tokens = Self.replyTokens(text)
+    guard !tokens.isEmpty else { return }
+    let start = spokenReplies.last?.until ?? now
+    let until = min(now + 45, start + 2 + Double(text.count) / 10)
+    if spokenReplies.count >= 8 { spokenReplies.removeFirst() }
+    let key = text.utf8.count <= 512 ? Self.replyKey(LiveRouter.route(text)) : nil
+    spokenReplies.append((tokens, key, until))
+  }
+
+  var speechOwner: (turn: UUID?, operation: UUID, busy: Bool)? {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard mode == .drive, !demo, !checkingFromSettings, !guardrail.interruptionPending,
+          !spokenReplies.contains(where: { $0.until > now }) else { return nil }
+    return (turnID, operationID, working)
+  }
+
+  func activeSpokenReplies() -> [[Int]] {
+    let now = ProcessInfo.processInfo.systemUptime
+    spokenReplies.removeAll { $0.until <= now }
+    // A single ASR segment can span consecutive queued utterances.
+    let lines = spokenReplies.map(\.tokens)
+    // Keep keys out of the concatenated word stream.
+    let keys = spokenReplies.compactMap { $0.key.map { [$0] } }
+    return (lines.count > 1 ? [lines.flatMap { $0 }] + lines : lines) + keys
+  }
+
+  private func isSpokenReply(_ text: String, route: LiveRoute? = nil, captured: [[Int]]? = nil) -> Bool {
+    let replies = captured ?? activeSpokenReplies()
+    guard !replies.isEmpty else { return false }
+    let words = Self.replyTokens(text)
+    if !words.isEmpty && replies.contains(where: { $0.firstRange(of: words) != nil }) { return true }
+    guard let key = Self.replyKey(route ?? LiveRouter.route(text)) else { return false }
+    return replies.contains([key])
+  }
+
+  // A reply and a user interruption can arrive as one transcript. Neither
+  // the echoed command nor a guessed remainder may act on the desktop.
+  private func mixedReply(_ text: String, route: LiveRoute, replies: [[Int]]) -> Bool {
+    guard !replies.isEmpty, text.utf8.count <= 1024 else { return false }
+    // An echoed "Open <app>" blended with an interruption can become
+    // a new app name. Ask again before lookup or planning. Different,
+    // fully recognized native requests still have their normal route.
+    switch route {
+    case .lookup, .planner:
+      func opening(_ words: [Int]) -> Int? {
+        let verb = words.dropFirst(words.first == "please".hashValue ? 1 : 0)
+        guard verb.count >= 2, let first = verb.first,
+              first == "open".hashValue || first == "launch".hashValue else { return nil }
+        return first
+      }
+      if let verb = opening(Self.replyTokens(text)), replies.contains(where: { opening($0) == verb }),
+         !LiveRouter.containsControlWord(text) { return true }
+    default: break
+    }
+    // A literal can itself contain an apparent sentence boundary. A later
+    // insertion after a separate echoed app launch is still ambiguous.
+    if case .actions(let actions) = route, let first = actions.first {
+      switch first.descriptor.parameter {
+      case .literal, .search, .link: return false
+      default: break
+      }
+    }
+    if let cut = text.indices.first(where: {
+      ".!?,;".contains(text[$0]) && text[text.index(after: $0)...].first?.isWhitespace == true
+    }) {
+      let prefix = Self.replyTokens(String(text[..<cut]))
+      guard !prefix.isEmpty, replies.contains(where: { $0.firstRange(of: prefix) != nil }) else { return false }
+      let rest = text[text.index(after: cut)...].trimmingCharacters(in: .whitespacesAndNewlines)
+      return LiveRouter.route(rest).isSafetyControl || (prefix.count >= 2 && rest.contains(where: \.isLetter))
+    }
+    // Without punctuation require the entire reply and an exact control.
+    let parts = text.split(whereSeparator: \.isWhitespace)
+    return replies.contains { line in
+      guard line.count >= 2, line.count < parts.count else { return false }
+      let boundary = parts[line.count].startIndex
+      return Self.replyTokens(String(text[..<boundary])) == line && LiveRouter.route(String(text[boundary...])).isSafetyControl
+    }
+  }
+
   private var actionFailed = false
 
-  private func discardQueue(_ reason: String) {
+  func discardQueue(_ reason: String) {
     for request in queue {
+      if request.spoken { onFailedTurn?(request.id) }
       diagnostics.event("Queued request cancelled", reason, id: request.id)
       diagnostics.finish(request.id, "Cancelled")
     }
     queue.removeAll()
   }
 
-  private func nextRequest() {
-    guard !queue.isEmpty, !working else { return }
+  func nextRequest() {
+    guard !queue.isEmpty, !working, !guardrail.interruptionPending else { return }
     let request = queue.removeFirst()
-    send(request.text, diagnosticID: request.id)
+    // Echo classification belongs to arrival. A later reply may
+    // repeat an instruction already waiting in the queue.
+    submit(request.text, diagnosticID: request.id, spoken: request.spoken, settingsCheck: nil, queued: true)
   }
 
   private var processing = false
@@ -150,18 +409,18 @@ import SwiftUI
   }
 
   private var turnID: UUID?
-  private var turnStarted = ProcessInfo.processInfo.systemUptime
+  var turnStarted = ProcessInfo.processInfo.systemUptime
   private var lastRequest: (hash: Int, at: TimeInterval)?
   private var actionWindow: [Int] = []
   private var loopDetected = false
   private var slowTurn: Task<Void, Never>?
 
-  private func trace(_ stage: String, _ detail: String = "", suspected: Bool = false) {
+  func trace(_ stage: String, _ detail: String = "", suspected: Bool = false) {
     guard let turnID else { return }
     diagnostics.event(stage, detail, id: turnID, suspected: suspected)
   }
 
-  private func finishTrace(_ outcome: String, suspected: Bool = false) {
+  func finishTrace(_ outcome: String, suspected: Bool = false) {
     slowTurn?.cancel()
     slowTurn = nil
     guard let turnID else { return }
@@ -205,42 +464,184 @@ import SwiftUI
     }
   }
 
-  func send(_ text: String, diagnosticID: UUID? = nil) {
+  /// Only an explicit settings submission can enter this path. Neither
+  /// an absent speech ID nor a queued turn proves a typed user action.
+  func sendFromSettings(_ text: String, localOnly: Bool = false) {
+    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if localOnly {
+      guard !active, !listening, !checkingFromSettings, queue.isEmpty else { return }
+      guard let action = Self.localAction(value) else {
+        status = "Try Open Safari, Open TextEdit, Focus empty editor or Type followed by quoted text."
+        return
+      }
+      submit(text, diagnosticID: nil, spoken: false, settingsCheck: nil, localAction: action)
+      return
+    }
+    guard let request = LiveObjectiveRequest.parse(value) else {
+      // A mistyped local name or path must not become a planner prompt.
+      if value.firstMatch(of: #/(?i)^(?:check|preflight|test) (?:the )?(?:live )?(?:objective|plan|workflow)\b/#) != nil {
+        if !working { status = "Choose a saved objective by name." }
+        return
+      }
+      send(text)
+      return
+    }
+    switch request {
+    case .check, .probe:
+      guard builtIn, mode == .drive, !usesAudio else {
+        if !working { status = "Choose On this Mac and Drive, with app audio off, to check an objective." }
+        return
+      }
+      if listening || connected { send(text); return }
+      guard !working else { draft = text; return }
+      submit(text, diagnosticID: nil, spoken: false, settingsCheck: request)
+    default: send(text)
+    }
+  }
+
+  static func localAction(_ value: String) -> LiveAction? {
+    #if SIDEKICK_QA
+    if ["Yappy open", "Yappy insertion", "Yappy try sample text"].contains(value) {
+      return .click(String(value.dropFirst(6)))
+    }
+    if value.hasPrefix("TextEdit check "),
+       case .actions(let steps) = LiveRouter.route(String(value.dropFirst("TextEdit check ".count))),
+       steps.count == 1, let action = steps.first, action.isValid, action.textEditProbe { return action }
+    #endif
+    guard case .actions(let actions) = LiveRouter.route(value), actions.count == 1,
+          let action = actions.first, action.isValid else { return nil }
+    switch action {
+    case .openApp("Safari"), .openApp("TextEdit"), .focusField("empty editor"): return action
+    case .insert(let text):
+      guard LiveNative.safeWebText(text), LiveRouter.quotedTyping(value) == text else { return nil }
+      return action
+    default: return nil
+    }
+  }
+
+  func send(_ text: String, diagnosticID: UUID? = nil, spoken: Bool? = nil, capturedReplies: [[Int]]? = nil) {
+    submit(text, diagnosticID: diagnosticID, spoken: spoken, settingsCheck: nil, capturedReplies: capturedReplies)
+  }
+
+  private func submit(_ text: String, diagnosticID: UUID?, spoken: Bool?, settingsCheck: LiveObjectiveRequest?,
+                      localAction: LiveAction? = nil, queued: Bool = false, capturedReplies: [[Int]]? = nil) {
+    let start = LivePerformance.now()
+    let fromSpeech = spoken ?? (diagnosticID != nil)
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !value.isEmpty else { return }
     let log = diagnostics
     let requestID = diagnosticID ?? log.begin("Live")
-    if diagnosticID != nil, speak, let echo = lastSpoken, echo.until > ProcessInfo.processInfo.systemUptime {
-      func words(_ s: String) -> String {
-        s.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    var route: LiveRoute = localAction.map { .actions([$0]) }
+      ?? (settingsCheck != nil ? .planner : LiveRouter.route(value, finalSpeech: fromSpeech && capturedReplies?.isEmpty == true))
+    let safetyControl = route.isSafetyControl
+    // Only the typed submission owns its exact draft. Speech and dequeued
+    // requests may coincide with later edits, including normalized Unicode.
+    func consumeDraft() {
+      if !fromSpeech && !queued && draft.utf8.elementsEqual(text.utf8) { draft = "" }
+    }
+    // Demo never dispatches ordinary commands or timed waits locally.
+    if demo && !safetyControl && localAction == nil { route = .planner }
+    if guardrail.interruptionPending && !safetyControl {
+      if fromSpeech { onFailedTurn?(requestID) }
+      log.finish(requestID, "User interruption")
+      return
+    }
+    if checkingFromSettings && !safetyControl {
+      if !fromSpeech && !queued && draft.isEmpty { draft = value }
+      if fromSpeech { onFailedTurn?(requestID) }
+      log.finish(requestID, "Check in progress · request not queued")
+      return
+    }
+    if !safetyControl, fromSpeech, !queued, isSpokenReply(value, route: route, captured: capturedReplies) {
+      log.finish(requestID, "Ignored spoken reply")
+      return
+    }
+    if fromSpeech && mode == .drive && !demo && !safetyControl {
+      let overlap = !queued && mixedReply(value, route: route, replies: capturedReplies ?? [])
+      // Only an explicit listening control after a known reply can win
+      // here. Never extract a desktop request from overlapping speech.
+      if overlap, working, let replies = capturedReplies,
+         let dot = value.range(of: ". "),
+         case .control(let control) = LiveRouter.route(value, finalSpeech: true),
+         control == .stopListening || (control == .pause && LiveRouter.explicitLivePause(value[dot.upperBound...])),
+         let key = Self.replyKey(LiveRouter.route(String(value[..<dot.lowerBound]))),
+         replies.contains([key]),
+         replies.allSatisfy({ $0 == [key] || $0 == Self.replyTokens(String(value[..<dot.lowerBound])) }) {
+        route = .control(control)
+      } else if overlap || (route == .planner && LiveRouter.spokenFragment(value)) {
+        let question = overlap ? "I heard overlapping speech. Please repeat your request."
+          : "Please say what to do and which item to use."
+        if working || overlap {
+          let busy = working
+          if busy { end("Cancelled") }
+          else {
+            onCancelPendingSpeech?()
+            discardQueue("Overlapping speech")
+            closePlanner()
+          }
+          if !busy || status == "Cancelled" {
+            suppressReplies = false
+            status = (busy ? "Task cancelled. " : "") + question
+          }
+          onFailedTurn?(requestID)
+          log.finish(requestID, "Ambiguous speech")
+          return
+        }
+        route = .clarify(question)
       }
-      let recognized = words(value)
-      if !recognized.isEmpty && (" " + words(echo.text) + " ").contains(" " + recognized + " ") {
-        log.finish(requestID, "Ignored spoken reply")
-        return
-      }
+    }
+    // An emergency command must never queue behind an app launch, a model,
+    // another utterance, or a busy external application.
+    if case .control(let control) = route {
+      consumeDraft()
+      // The keyboard can cancel a captured request before recognition finishes.
+      // An active turn already revokes pending speech through onFinished.
+      if control == .cancel, !fromSpeech, listening, !working { onCancelPendingSpeech?() }
+      performance.routed(.control, ms: LivePerformance.ms(start))
+      handleControl(control)
+      log.finish(requestID, "Live control")
+      return
+    }
+    if working && objective != nil {
+      if !fromSpeech && !queued && draft.isEmpty { draft = value }
+      if fromSpeech { onFailedTurn?(requestID) }
+      log.finish(requestID, "Objective active · pause before changing instructions")
+      return
     }
     if working {
       guard queue.count < 8 else {
-        draft = value
-        log.event("Queue full", "Request left in draft", id: requestID, suspected: true)
+        let empty = draft.isEmpty
+        if empty { draft = value }
+        log.event("Queue full", empty ? "Request left in draft" : "Existing draft kept", id: requestID, suspected: true)
+        if fromSpeech { onFailedTurn?(requestID) }
         log.finish(requestID, "Busy")
         return
       }
-      queue.append((value, requestID))
+      queue.append((value, requestID, fromSpeech))
+      consumeDraft()
       log.event("Queued behind current action", id: requestID)
       return
     }
     actionFailed = false
     turnID = requestID
-    turnStarted = ProcessInfo.processInfo.systemUptime
+    turnStarted = start
+    currentRequestSpoken = fromSpeech
+    let request = demo || localAction != nil ? nil : settingsCheck ?? LiveObjectiveRequest.parse(value)
+    let routeMS = LivePerformance.ms(start)
     actionWindow.removeAll()
     loopDetected = false
     let modelName = builtIn ? models.selection.title : service.defaultModel
     let configuration = (demo ? InputMode.dryRun : mode).rawValue
     let scope = demo ? "blank" : targetName.isEmpty ? "display" : "app"
     trace("Live request", "\(provider) · \(model.isEmpty ? modelName : "custom model") · \(configuration) · \(scope) · audio \(usesAudio)")
-    if log.includeText && diagnosticID == nil { trace("Typed request", value) }
+    if localAction == nil, log.includeText, request == nil, !fromSpeech, value.count <= 180 {
+      // A declined request can mention local files or account details.
+      switch route {
+      case .clarify: break
+      default:
+        if !LiveFiles.safe(value).hasPrefix("Details withheld") { trace("Typed request", value) }
+      }
+    }
     if log.enabled {
       let hash = value.lowercased().filter { $0.isLetter || $0.isNumber }.hashValue
       if let lastRequest, lastRequest.hash == hash, turnStarted - lastRequest.at < 90 {
@@ -249,18 +650,36 @@ import SwiftUI
       lastRequest = (hash, turnStarted)
     }
     func blocked(_ reason: String) {
-      draft = value
+      if draft.isEmpty || settingsCheck != nil { draft = value }
       status = reason
+      markFailedTurn()
       finishTrace(reason, suspected: true)
       discardQueue(reason)
     }
+    // The isolated benchmark ends in an inert, in-memory receiver. It cannot
+    // enter either the native driver or the planner with a simulated grant.
+    if let benchmark {
+      benchmark.accept(route, request, started: start, permission: { _ in false })
+      finishTrace("Inert benchmark")
+      return
+    }
     guard demo || consent else { blocked("Choose what to share in Live settings"); return }
     guard allowsProvider else { blocked("Choose an enabled provider"); return }
-    if builtIn {
-      models.refresh()
-      guard models.isReady else { blocked("Download a local model in Live settings"); return }
+    if settingsCheck != nil || localAction != nil {
+      guard builtIn, consent, mode == .drive, !usesAudio, !active, !listening, !sharing,
+        approval == nil, execution == nil, objective == nil, !driveInProgress,
+        queue.isEmpty, guardrail.desktopAvailable, idleForTypedCheck?() == true,
+        NSApp.modalWindow == nil, !InjectedInput.shared.posting,
+        !InjectedInput.isOurs(NSApp.currentEvent?.cgEvent) else {
+        blocked("Use On this Mac and Drive with app audio off. Finish dictation or the current session first.")
+        return
+      }
+    } else {
+      if builtIn {
+        guard models.isReady else { blocked("Download a local model in Live settings"); return }
+      }
+      guard onRequestLive?() == true else { blocked("Could not switch to Live"); return }
     }
-    guard onRequestLive?() == true else { blocked("Could not switch to Live"); return }
     guard !requiresKey || !apiKey.isEmpty else { blocked("Enter a \(provider) key in Live settings"); return }
     guard demo || CGPreflightScreenCaptureAccess() else { blocked("Allow Screen Recording in Live settings"); return }
     guard demo || AXIsProcessTrusted() else { blocked("Allow \(ControlPermission.name()) in Live settings"); return }
@@ -268,16 +687,48 @@ import SwiftUI
       blocked("Allow Input Monitoring for Drive or choose Simulate")
       return
     }
-    if draft == text { draft = "" }
+    if localAction == nil { consumeDraft() }
+    plannerIdle?.cancel()
+    suppressReplies = false
+    showAction("")
     working = true
     answer = ""
-    if let client, connected {
-      processing = true
-      status = "Thinking"
-      submit(value, to: client)
+    if localAction != nil || settingsCheck != nil {
+      // Neither Settings path may fall through to the planner or voice session.
+      let id = UUID()
+      operationID = id
+      typedCheckID = id
+      if let localAction {
+        localDraft = text
+        beginLocalAction(localAction, id: id, routeMS: routeMS)
+      }
+      else if let settingsCheck { beginObjective(settingsCheck, id: id, routeMS: routeMS) }
       return
     }
+    if !demo && routeLive(value, route: route, request: request, routeMS: routeMS,
+                          allowChatChoice: builtIn && fromSpeech && !queued) { return }
+    beginPlanner(value)
+  }
+
+  func beginPlanner(_ value: String) {
+    reason.stop()
+    plannerIdle?.cancel()
     pending = value
+    if let client, connected {
+      let after = client.clock.now()
+      // Reuse at most one normal capture interval, never across a gap.
+      pendingAfter = after - 0.25
+      submitFirstTurn()
+      if pending == nil { return }
+      pendingAfter = after
+      status = "Reading screen"
+      timeout = Task { [weak self, id = generation] in
+        do { try await Task.sleep(for: .seconds(Self.screenWait)) } catch { return }
+        guard let self, self.generation == id, self.pendingAfter == after else { return }
+        self.end("Live timed out waiting for a fresh frame.")
+      }
+      return
+    }
     status = "Starting Live"
     let id = UUID()
     generation = id
@@ -290,14 +741,13 @@ import SwiftUI
       || (Bundle.main.bundleURL.pathExtension != "app" && FileManager.default.isExecutableFile(atPath: dev.path))
     else { end("Live runtime missing. Rebuild Sidekick with the bundled planner."); return }
     process.install = BrainLaunch.Install(python: dev.path)
-    let logs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Logs/Sidekick")
-    try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
-    process.logURL = logs.appendingPathComponent("planner.log")
+    try? FileManager.default.createDirectory(at: plannerLogs, withIntermediateDirectories: true)
+    process.logURL = plannerLogs.appendingPathComponent("planner.log")
     // Do not inherit a separate Freefall installation's provider, logs or endpoints.
     process.baseEnvironment = process.baseEnvironment.filter {
       ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
     }
+    if mode == .drive && !demo { process.baseEnvironment["SIDEKICK_ROUTED"] = "1" }
     process.baseEnvironment["FREEFALL_DATA_DIR"] = URL.applicationSupportDirectory.appending(path: "Sidekick/Planner").path
     process.baseEnvironment["HF_HOME"] = URL.cachesDirectory.appending(path: "com.rarecreaturesllc.inputmethod.sidekick/HuggingFace").path
     let config = FileManager.default.temporaryDirectory.appendingPathComponent("sidekick-\(id).toml")
@@ -361,6 +811,7 @@ import SwiftUI
     config.inputTap = controlEnabled
     config.blankFrames = demo
     config.flyToTargets = false
+    config.allowRegionCopy = false  // A planner proposal cannot authorize replacing the clipboard.
     config.speech = SpeechSettings(enabled: speak)
     if !demo && !targetName.isEmpty {
       config.targetApp = targetName
@@ -369,6 +820,16 @@ import SwiftUI
     let session = ClientSession(config: config)
     client = session
     let id = generation
+    if config.driveConsent {
+      session.events.approach = { [weak self] point, authorized in
+        try await LivePointer.approach(point) { [weak self] in
+          guard let self, self.generation == id, self.processing, self.consent,
+                self.mode == .drive, !self.demo, self.guardrail.desktopAvailable,
+                self.approval == nil else { return false }
+          return authorized()
+        }
+      }
+    }
     session.events.connected = { [weak self] _ in
       guard let self, self.generation == id else { return }
       self.trace("Planner connected")
@@ -382,15 +843,15 @@ import SwiftUI
       self.submitFirstTurn()
     }
     session.events.say = { [weak self] text in
-      guard let self, self.generation == id else { return }
+      guard let self, self.generation == id, !self.guardrail.interruptionPending else { return }
       if self.speak {
-        self.lastSpoken = (text, ProcessInfo.processInfo.systemUptime + min(45, 2 + Double(text.count) / 10))
+        self.rememberReply(text)
       }
       self.answer = text
       self.status = text
     }
     session.events.label = { [weak self] event in
-      guard let self, self.generation == id, self.pending == nil else { return }
+      guard let self, self.generation == id, self.pending == nil, self.processing else { return }
       if self.status != event.known.rawValue { self.trace("Planner state", event.known.rawValue) }
       switch event.known {
       case .thinking, .working, .waiting:
@@ -402,26 +863,65 @@ import SwiftUI
         if !self.processing { self.working = false }
       }
     }
+    // Unverified is an error followed by a terminal task update on the same connection.
+    // Hold the turn until both arrive so the old stop cannot end the next request.
+    var plannerTask: String?
+    var retired = Set<String>()
+    var unverified = false
     session.events.task = { [weak self] task in
-      guard let self, self.generation == id, self.processing else { return }
-      if task.state == "stopped" { self.end("Stopped"); return }
-      guard task.state == "done" else { return }
+      guard let self, self.generation == id, self.processing, !self.guardrail.interruptionPending else { return }
+      // The server can repeat a completed task with additional notes or
+      // a routine before the next request receives its own active update.
+      guard !retired.contains(task.task_id), task.origin != "model" else { return }
+      if task.state == "active", task.startedByUser, plannerTask == nil, !unverified {
+        plannerTask = task.task_id
+        return
+      }
+      guard task.state == "done" || task.state == "stopped" else { return }
+      if let plannerTask, task.task_id != plannerTask { return }
+      if task.state == "stopped" && !unverified { self.end("Stopped"); return }
+      guard plannerTask != nil else { self.end("Planner task not verified."); return }
+      retired.insert(task.task_id)
+      let uncertain = unverified
+      unverified = false
+      plannerTask = nil
       if let folder = self.audioFolder {
         try? FileManager.default.removeItem(at: folder.appending(path: "context.wav"))
       }
       self.processing = false
       self.working = false
-      if self.answer.isEmpty {
-        self.answer = task.notes?.last ?? (self.controlEnabled ? "Done" : "Simulation complete")
-      }
-      self.status = self.answer
-      if self.actionFailed || self.loopDetected {
-        self.status = self.loopDetected ? "Repeated action. Please try again." : "An action failed. Please try again."
+      self.evictPlannerWhenIdle()
+      self.answer = uncertain ? "" : Self.completionReply(answer: self.answer, note: task.notes?.last,
+        acted: !self.actionHint.isEmpty)
+      let failure = uncertain || task.click_sent == true || Self.endedWithoutVerification(self.answer) ||
+        Self.endedWithoutVerification(task.notes?.last ?? "")
+      if self.actionFailed || self.loopDetected || failure {
+        let clickSent = uncertain && task.state == "stopped" && task.startedByUser &&
+          task.click_sent == true && task.needs_input != true && self.controlEnabled &&
+          !self.actionFailed && !self.loopDetected
+        if clickSent {
+          self.showAction("")
+          self.status = "Click sent. Check the result."
+        } else {
+          if !self.actionHint.isEmpty { self.finishAction("Check the result") }
+          self.status = self.loopDetected ? "Repeated action. Please try again." :
+            failure ? "Task unfinished. Check the result." : "An action failed. Please try again."
+        }
         self.answer = self.status
         self.discardQueue(self.status)
-        self.finishTrace("Action failed", suspected: true)
+        self.markFailedTurn()
+        self.finishTrace(clickSent ? "Click sent · unverified" : "Action failed", suspected: true)
+        self.onFinished?(false)
+      } else if task.needs_input == true {
+        self.status = self.answer.isEmpty ? "Waiting for your reply" : self.answer
+        self.showAction("")
+        self.discardQueue("Waiting for your reply")
+        self.markFailedTurn()
+        self.finishTrace("Planner requested input")
         self.onFinished?(false)
       } else {
+        self.status = self.answer.isEmpty ? (self.controlEnabled ? "Done" : "Simulation complete") : self.answer
+        self.finishAction()
         self.finishTrace(self.controlEnabled ? "Planner reported done" : "Simulation complete")
         self.onFinished?(true)
         self.nextRequest()
@@ -435,21 +935,32 @@ import SwiftUI
       guard let self, self.generation == id, finished, event.withdrawn == true else { return }
       self.trace("Action withdrawn", "Planner did not send the action", suspected: true)
     }
+    session.events.commandStarting = { [weak self] command in
+      guard let self, self.generation == id, self.processing, self.controlEnabled,
+        let hint = Self.hint(command) else { return }
+      self.showAction(hint)
+    }
     session.events.commandDone = { [weak self] command, result in
       guard let self, self.generation == id else { return }
       self.recordAction(command, result)
-      guard self.controlEnabled, result.ok, result.via != "dry-run",
+      guard self.mode == .drive, !self.demo, self.consent, result.ok, result.via != "dry-run",
         result.via == "ax-press" || result.planned.contains(where: { $0.kind == .mouseDown }),
         let point = result.cursor, let screen = NSScreen.screens.first else { return }
       self.onClick?(CGPoint(x: point.x, y: screen.frame.maxY - point.y))
     }
     session.events.approval = { [weak self] request, reply in
       guard let self, self.generation == id else { return }
-      self.trace("Approval requested")
       self.ask(request) { [weak self] approved in
         if self?.generation == id { self?.trace("Approval", approved ? "Allowed" : "Declined or expired") }
         reply(approved)
       }
+    }
+    session.events.reviewReturn = { [weak self] request, reply in
+      guard let self, self.generation == id else { reply(nil); return }
+      self.reviewReturn(request, generation: id, reply: reply)
+    }
+    session.events.cancelReturn = { [weak self] in
+      if let self, self.generation == id, self.approval != nil { NSApp.abortModal() }
     }
     session.events.emergencyStop = { [weak self] in
       guard let self, self.generation == id else { return }
@@ -457,6 +968,10 @@ import SwiftUI
     }
     session.events.error = { [weak self] error in
       guard let self, self.generation == id else { return }
+      if error.code == "unverified", self.processing, plannerTask != nil {
+        unverified = true
+        return
+      }
       self.trace("Planner error", error.code, suspected: true)
       self.end(error.message)
     }
@@ -465,10 +980,19 @@ import SwiftUI
       self.end(why)
     }
     session.start()
+    // Freefall installs its own emergency tap synchronously before connecting.
+    // Keep a single tap and return ownership when closing the client.
+    if client === session, mode == .drive, !demo { guardrail.stop() }
   }
 
   private func submitFirstTurn() {
-    guard audioStart == nil, connected, let client, let pending, demo || client.lastScreenFrameAt != nil else { return }
+    guard !guardrail.interruptionPending, audioStart == nil, connected, let client, let pending else { return }
+    if let after = pendingAfter, client.clock.now() - after >= Self.screenWait {
+      end("Live timed out waiting for a fresh frame.")
+      return
+    }
+    guard demo || client.hasRecentScreen(after: pendingAfter) else { return }
+    pendingAfter = nil
     timeout?.cancel()
     self.pending = nil
     processing = true
@@ -479,10 +1003,17 @@ import SwiftUI
   private func submit(_ text: String, to client: ClientSession) {
     if let folder = audioFolder {
       let clip = folder.appending(path: "context.wav")
-      try? FileManager.default.removeItem(at: clip)
-      if let data = sound.snapshot() {
-        do { try data.write(to: clip, options: .atomic) }
-        catch { draft = text; end(error.localizedDescription); return }
+      do {
+        // A silent turn must not inherit the previous turn’s still-readable WAV.
+        do { try FileManager.default.removeItem(at: clip) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { }
+        if let data = try sound.snapshot(target: targetName, bound: client.executor.boundTarget()) {
+          try data.write(to: clip, options: .atomic)
+        }
+      } catch {
+        if draft.isEmpty { draft = text }
+        end(error.localizedDescription)
+        return
       }
     }
     trace("Sent to planner")
@@ -494,7 +1025,180 @@ import SwiftUI
     client.sendText(text)
   }
 
-  private func ask(_ request: ConfirmRequest, reply: @escaping (Bool) -> Void) {
+  typealias Focus = (role: String, title: String, context: String)
+
+  // Candidate metadata only. A fresh, same-owner AX path is required below.
+  nonisolated static func routineReturn(bundle: String, focus: Focus?, absence: AXError? = nil,
+    parents: [String] = []) -> Bool {
+    let music = ["com.spotify.client", "com.apple.Music"].contains(bundle)
+    guard let focus else { return music && absence == .noValue }
+    guard absence == nil, focus.context.isEmpty, !LiveControlQuery.risky(focus.title),
+      parents.last == "AXWindow", !parents.dropLast().contains(where: {
+        ["", "AXWindow", "AXWebArea", "AXSheet", "AXDialog", "AXAlert", "AXMenu", "AXPopover", "AXForm"].contains($0)
+      }) else { return false }
+    let name = focus.title.lowercased()
+    if music {
+      if focus.role == "AXRow" || focus.role == "AXCell" {
+        return parents.contains { ["AXList", "AXTable", "AXOutline"].contains($0) }
+      }
+      return ["AXSearchField", "AXTextField"].contains(focus.role)
+        && ["search", "what do you want to play?"].contains(name)
+    }
+    let browsers = ["com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox",
+      "com.microsoft.edgemac", "com.brave.Browser"]
+    if browsers.contains(bundle) {
+      return parents.contains("AXToolbar") && ["AXTextField", "AXComboBox", "AXSearchField"].contains(focus.role)
+        && ["address and search bar", "search or enter address", "smart search field"].contains(name)
+    }
+    return ["com.apple.finder", "com.apple.Notes"].contains(bundle)
+      && focus.role == "AXSearchField" && name == "search"
+  }
+
+  // Never use AXSearch.focus's inherited names or lossy nil for permission.
+  // No AXValue, URLs, document names or dialog contents are read here.
+  private struct ReturnTarget: @unchecked Sendable {
+    let window: AXNode
+    let field: AXNode?
+    let role: String
+    let routine: Bool
+
+    static func read(app: NSRunningApplication, bundle: String, classify: Bool) -> ReturnTarget? {
+      let deadline = ProcessInfo.processInfo.systemUptime + 0.25
+      let result = probe(app: app, bundle: bundle, classify: classify, deadline: deadline)
+      return ProcessInfo.processInfo.systemUptime < deadline ? result : nil
+    }
+
+    private static func probe(app: NSRunningApplication, bundle: String, classify: Bool,
+      deadline: Double) -> ReturnTarget? {
+      let pid = app.processIdentifier
+      let root = LiveNative.Target.bounded(.application(pid: pid))
+      guard app.isActive, !app.isTerminated, app.bundleIdentifier == bundle,
+        root.attr(kAXFrontmostAttribute) as? Bool == true,
+        let window = LiveNative.Target.child(root, kAXFocusedWindowAttribute),
+        window.pid == pid, window.role == "AXWindow", window.subrole == "AXStandardWindow",
+        window.attr(kAXModalAttribute) as? Bool == false,
+        window.attr(kAXMinimizedAttribute) as? Bool == false else { return nil }
+      var raw: CFTypeRef?
+      let sheets = AXUIElementCopyAttributeValue(window.element, "AXSheets" as CFString, &raw)
+      guard sheets == .noValue || sheets == .attributeUnsupported
+        || (sheets == .success && (raw as? [AXUIElement])?.isEmpty == true) else { return nil }
+      guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+      raw = nil
+      let status = AXUIElementCopyAttributeValue(root.element, kAXFocusedUIElementAttribute as CFString, &raw)
+      guard status == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+        guard raw == nil, routineReturn(bundle: bundle, focus: nil, absence: status) else { return nil }
+        // With no focus path, a missing sheets API needs independent evidence.
+        if sheets == .attributeUnsupported {
+          guard let children = window.attr(kAXChildrenAttribute) as? [AXUIElement], children.count <= 32,
+            children.allSatisfy({ child in
+              let role = LiveNative.Target.bounded(AXNode(child)).role
+              return ProcessInfo.processInfo.systemUptime < deadline &&
+                !["", "AXSheet", "AXDialog", "AXAlert", "AXPopover"].contains(role)
+            }) else { return nil }
+        }
+        return ReturnTarget(window: window, field: nil, role: "", routine: true)
+      }
+      let field = LiveNative.Target.bounded(AXNode(raw as! AXUIElement))
+      let role = field.role
+      guard !role.isEmpty, let subrole = metadata(field, kAXSubroleAttribute),
+        !AXSearch.isSecure(role: role, subrole: subrole),
+        field.attr(kAXEnabledAttribute) as? Bool == true, field.attr(kAXFocusedAttribute) as? Bool == true,
+        LiveNative.Target(app: app, id: bundle, root: root, window: window, focus: field, document: 0)
+          .ownsFocus(field, requireWindow: true) else { return nil }
+      let reported = AXSearch.reportedRole(role: role, subrole: subrole)
+      let routine = classify && field.pid == pid && ElementContext.layer(role: role, subrole: subrole) == nil
+        && recognized(field, role: reported, window: window, bundle: bundle, pid: pid, deadline: deadline)
+      return ReturnTarget(window: window, field: field, role: reported, routine: routine)
+    }
+
+    private static func recognized(_ field: AXNode, role: String, window: AXNode, bundle: String,
+      pid: pid_t, deadline: Double) -> Bool {
+      guard let owner = LiveNative.Target.child(field, kAXWindowAttribute),
+        CFEqual(owner.element, window.element) else { return false }
+      var node = field, parents: [String] = []
+      for _ in 0..<13 {
+        guard ProcessInfo.processInfo.systemUptime < deadline,
+          let parent = LiveNative.Target.child(node, kAXParentAttribute), parent.pid == pid else { return false }
+        let kind = parent.role
+        guard !kind.isEmpty, kind != "AXWebArea", let subrole = metadata(parent, kAXSubroleAttribute),
+          !AXSearch.isSecure(role: kind, subrole: subrole),
+          ElementContext.layer(role: kind, subrole: subrole) == nil else { return false }
+        parents.append(kind)
+        if kind == "AXWindow" {
+          guard CFEqual(parent.element, window.element) else { return false }
+          break
+        }
+        node = parent
+      }
+      guard parents.last == "AXWindow" else { return false }
+      if ["AXRow", "AXCell"].contains(role), field.attr(kAXSelectedAttribute) as? Bool != true { return false }
+      var named = false
+      for key in [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"] {
+        guard let name = metadata(field, key) else { return false }
+        if name.isEmpty { continue }
+        guard routineReturn(bundle: bundle, focus: (role, name, ""), parents: parents) else { return false }
+        named = true
+      }
+      return named
+    }
+
+    // Optional metadata can be absent, but a timeout or unreadable attribute is a veto.
+    private static func metadata(_ node: AXNode, _ key: String) -> String? {
+      var value: CFTypeRef?
+      switch AXUIElementCopyAttributeValue(node.element, key as CFString, &value) {
+      case .success: return value as? String
+      case .noValue, .attributeUnsupported: return ""
+      default: return nil
+      }
+    }
+
+    static func ready(_ app: NSRunningApplication) -> Bool {
+      app.isActive && !app.isTerminated && !IsSecureEventInputEnabled() &&
+        NSEvent.modifierFlags.intersection([.command, .option, .control, .shift, .function]).isEmpty &&
+        NSEvent.pressedMouseButtons == 0
+    }
+
+    func stillFocused(app: NSRunningApplication, bundle: String, automatic: Bool) -> Bool {
+      guard let next = Self.read(app: app, bundle: bundle, classify: automatic),
+        !automatic || next.routine, role == next.role,
+        CFEqual(window.element, next.window.element), Self.ready(app) else { return false }
+      if let field, let current = next.field { return CFEqual(field.element, current.element) }
+      return field == nil && next.field == nil
+    }
+  }
+
+  private func reviewReturn(_ request: ConfirmRequest, generation id: UUID,
+    reply: @escaping ((() -> Bool)?) -> Void) {
+    guard let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier,
+      app != .current, let classify = request.recheck_return else { reply(nil); return }
+    func current() -> Bool {
+      generation == id && consent && mode == .drive && controlEnabled && guardrail.desktopAvailable &&
+        approval == nil && ReturnTarget.ready(app) && NSWorkspace.shared.frontmostApplication == app &&
+        (targetName.isEmpty || AXSearch.app(target: targetName) == app) &&
+        client?.reviewingReturn(request, app: app) == true
+    }
+    guard current() else { reply(nil); return }
+    Task { @MainActor in
+      let target = await Task.detached(priority: .userInitiated) {
+        ReturnTarget.read(app: app, bundle: bundle, classify: classify)
+      }.value
+      guard let target, current() else { reply(nil); return }
+      let automatic = classify && target.routine
+      @MainActor func finish(_ approved: Bool) {
+        guard approved, current() else { reply(nil); return }
+        reply { target.stillFocused(app: app, bundle: bundle, automatic: automatic) }
+      }
+      if automatic {
+        trace("Routine Return", "Live · search or media selection")
+        finish(true)
+      } else {
+        ask(request, reply: finish)
+      }
+    }
+  }
+
+  func ask(_ request: ConfirmRequest, reply: @escaping @MainActor (Bool) -> Void) {
+    trace("Approval requested")
     guard approval == nil else { reply(false); return }
     let alert = NSAlert()
     alert.messageText = "Allow this Live action?"
@@ -506,31 +1210,84 @@ import SwiftUI
       [weak self, weak alert] in
       if let alert, self?.approval === alert { NSApp.abortModal() }
     }
+    let previous = NSWorkspace.shared.frontmostApplication
     NSApp.activate(ignoringOtherApps: true)
+    let lost = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+      object: NSApp, queue: .main) { _ in NSApp.abortModal() }
     let result = alert.runModal()
+    NotificationCenter.default.removeObserver(lost)
     guard approval === alert else { return }
     approval = nil
-    reply(result == .alertSecondButtonReturn && !InjectedInput.shared.posting
-      && !InjectedInput.isOurs(NSApp.currentEvent?.cgEvent))
+    let allowed = result == .alertSecondButtonReturn && !InjectedInput.shared.posting
+      && !InjectedInput.isOurs(NSApp.currentEvent?.cgEvent)
+    guard NSApp.isActive else { reply(false); return }
+    guard let previous, previous != .current else { reply(allowed); return }
+    previous.activate(options: [])
+    guard allowed else { reply(false); return }
+    let id = generation
+    Task { @MainActor [weak self] in
+      for _ in 0..<20 {
+        guard self?.generation == id, !previous.isTerminated else { reply(false); return }
+        if previous.isActive && NSWorkspace.shared.frontmostApplication == previous {
+          reply(true)
+          return
+        }
+        try? await Task.sleep(for: .milliseconds(25))
+      }
+      reply(false)
+    }
   }
 
   func stop() { end("Stopped") }
   func pause() { end("Paused") }
 
-  private func end(_ message: String) {
+  func end(_ message: String) {
+    let message = guardrail.emergencyPending ? "Stopped" : message
     let explicitStop = message == "Stopped" || message == "Paused"
     let unfinished = working
     discardQueue(explicitStop ? message : "Previous action interrupted")
-    lastSpoken = nil
+    if explicitStop || !listening { spokenReplies.removeAll() }
+    let wasConnected = connected
+    cancelExecution(message)
+    closePlanner(rearm: !explicitStop)
+    status = BrainLaunch.redact(message, secrets: [apiKey].filter { !$0.isEmpty })
+    if turnID != nil {
+      let reason: String
+      switch message {
+      case "Stopped", "Paused", "Cancelled": reason = message
+      case "Live timed out waiting for the first frame.", "Live timed out waiting for a fresh frame.": reason = "Screen capture timed out"
+      default: reason = wasConnected ? "Live service interrupted" : "Live interrupted"
+      }
+      markFailedTurn()
+      finishTrace(reason, suspected: message != "Paused")
+    } else if wasConnected && message != "Stopped" && message != "Paused" {
+      let log = diagnostics
+      let id = log.begin("Live")
+      log.event("Unexpected disconnect", id: id, suspected: true)
+      log.finish(id, "Disconnected")
+    }
+    working = false
+    if unfinished { onFinished?(false) }
+    if explicitStop { onEndSession?() }
+  }
+
+  func closePlanner(rearm: Bool = true) {
+    plannerIdle?.cancel()
+    plannerIdle = nil
     generation = UUID()
     audioStart?.cancel()
     audioStart = nil
     sound.stop()
-    if let audioFolder { try? FileManager.default.removeItem(at: audioFolder) }
+    if let audioFolder {
+      // Remove the recording even when the directory itself cannot be removed.
+      try? FileManager.default.removeItem(at: audioFolder.appending(path: "context.wav"))
+      try? FileManager.default.removeItem(at: audioFolder)
+    }
     audioFolder = nil
     timeout?.cancel()
     if approval != nil { approval = nil; NSApp.abortModal() }
-    if let pending { draft = pending }
+    pendingAfter = nil
+    if let pending, draft.isEmpty { draft = pending }
     pending = nil
     processing = false
     client?.stopSpeaking()
@@ -539,38 +1296,61 @@ import SwiftUI
     client = nil
     if let brain { DispatchQueue.global().async { brain.stop() } }
     brain = nil
-    status = BrainLaunch.redact(message, secrets: [apiKey].filter { !$0.isEmpty })
-    if turnID != nil {
-      // Provider and process errors may contain request bodies. Keep only a safe category.
-      let reason: String
-      switch message {
-      case "Stopped", "Paused": reason = message
-      case "Live timed out waiting for the first frame.": reason = "Screen capture timed out"
-      default: reason = connected ? "Live service interrupted" : "Live startup failed"
-      }
-      finishTrace(reason, suspected: true)
-    } else if connected && message != "Stopped" && message != "Paused" {
-      let log = diagnostics
-      let id = log.begin("Live")
-      log.event("Unexpected disconnect", id: id, suspected: true)
-      log.finish(id, "Disconnected")
-    }
-    working = false
     connected = false
     sharing = false
-    if unfinished { onFinished?(false) }
-    if explicitStop { onEndSession?() }
+    if rearm && listening && !ensureEmergencyStop() { onEndSession?() }
+  }
+
+  /// Own double Escape from the first listening frame through idle waits,
+  /// including sessions that have never made a planner connection.
+  func ensureEmergencyStop() -> Bool {
+    guard !demo, mode == .drive, client == nil else { return true }
+    guard consent, guardrail.desktopAvailable, guardrail.start() else {
+      status = "Check Input Monitoring and close secure fields to continue."
+      return false
+    }
+    return true
+  }
+
+  func evictPlannerWhenIdle() {
+    guard !demo else { return }
+    plannerIdle = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(18)) } catch { return }
+      guard let self, !self.working else { return }
+      self.closePlanner()
+      if self.status == "Done" { self.status = "Ready" }
+    }
   }
 
   /// Exercises the bundled planner and signed owner handshake without opening
   /// the microphone, capturing a screen, reading API keys or posting input.
   static func runOfflineChecks() -> Never {
+    LiveScreen.checkEpoch()
+    LiveNative.runOfflineChecks()
+    LiveInteraction.check()
+    precondition(DirectInsertion.allowsEditing(.attributeUnsupported, value: nil, role: "AXTextArea", canReplace: true))
+    precondition(!DirectInsertion.allowsEditing(.attributeUnsupported, value: nil, role: "AXButton", canReplace: true))
+    precondition(!DirectInsertion.allowsEditing(.noValue, value: nil, role: "AXTextArea", canReplace: false))
+    precondition(!DirectInsertion.allowsEditing(.cannotComplete, value: nil, role: "AXTextArea", canReplace: true))
+    precondition(!DirectInsertion.allowsEditing(.success, value: false, role: "AXTextArea", canReplace: true))
+    precondition(routineReturn(bundle: "com.spotify.client", focus: nil, absence: .noValue))
+    precondition(routineReturn(bundle: "com.apple.Music", focus: ("AXRow", "Track", ""), parents: ["AXTable", "AXWindow"]))
+    precondition(routineReturn(bundle: "com.apple.Safari", focus: ("AXTextField", "Smart Search Field", ""), parents: ["AXToolbar", "AXWindow"]))
+    precondition(!routineReturn(bundle: "com.apple.Terminal", focus: nil))
+    precondition(!routineReturn(bundle: "com.spotify.client", focus: ("AXButton", "Delete", "")))
+    precondition(!routineReturn(bundle: "com.spotify.client", focus: ("AXRow", "", "Confirm")))
+    precondition(!routineReturn(bundle: "com.openai.chat", focus: ("AXTextArea", "Message", "")))
+    print("Live Return focus and approval checks passed")
     let name = UUID().uuidString
     let dir = URL.temporaryDirectory.appending(path: name)
     let prefs = UserDefaults(suiteName: name)!
     let log = Diagnostics(directory: dir, defaults: prefs)
+    checkSpokenControls(log)
+    LiveEndpoint.checkSpeechControls()
     log.start()
     let live = LiveController(diagnostics: log)
+    // BrainProcess rotates prior logs on start. Tests must never rotate production history.
+    live.plannerLogs = dir.appendingPathComponent("Logs")
     live.turnID = log.begin("Live")
     let simulated = ExecOutcome(ok: true, via: "dry-run")
     for index in 0..<6 {
@@ -589,6 +1369,152 @@ import SwiftUI
     precondition(choice(32, 12) == .moe && choice(24, 10) == .medium && choice(8, 8) == .small)
     precondition(choice(4, 8) == nil && choice(32, 8) == .medium)
     precondition(live.mode == .drive && !live.consent)
+    let scopes = ["", "Safari", "safari", "Safari ", "TextEdit", "Yappy", "Café", "Cafe\u{301}"]
+    for original in scopes {
+      for committed in scopes {
+        live.target = original
+        live.consent = true
+        live.target = committed
+        precondition(live.consent == original.utf8.elementsEqual(committed.utf8))
+        live.consent = false
+        live.target = committed
+        precondition(!live.consent && !live.active)
+      }
+    }
+    live.target = ""
+    print("128 same-target commit and changed-target revocation checks passed")
+    // Settings-only checks never override consent or start a queued turn.
+    // No recorder, screen access, planner or input tap is active in this test.
+    live.onRequestLive = { preconditionFailure("Unexpected voice session") }
+    #if SIDEKICK_QA
+    for command in ["select all", "go to the beginning of the document", "scroll down one page"] {
+      let action = localAction("TextEdit check " + command)
+      precondition(action?.localEditor("com.apple.TextEdit", scope: "TextEdit") == true)
+      precondition(action?.localEditor("com.apple.Safari", scope: "TextEdit") == false)
+      precondition(action?.localEditor("com.apple.TextEdit", scope: "") == false)
+    }
+    for command in ["copy", "paste", "cut", "undo", "type “hello”", "select all then cut", "press Return", "close window"] {
+      precondition(localAction("TextEdit check " + command) == nil)
+    }
+    for step in ["open", "insertion", "try sample text", "insert", "dismiss", "send", "open and type", ""] {
+      precondition((localAction("Yappy " + step) != nil) == ["open", "insertion", "try sample text"].contains(step))
+    }
+    #endif
+    precondition(localAction("Focus empty editor") == .focusField("empty editor"))
+    precondition(localAction("Open Safari") == .openApp("Safari"))
+    precondition(localAction("Open TextEdit") == .openApp("TextEdit"))
+    for phrase in ["hello", "QA 2358 👩🏽‍💻 café 한글 日本語", "👨‍👩‍👧‍👦", "🏳️‍🌈", "❤️‍🔥"] {
+      for count in [1, 2, 12] {
+        let text = String(repeating: phrase, count: count)
+        precondition(localAction("Type “\(text)”") == .insert(text))
+      }
+    }
+    for rejected in ["Open Safari and paste", "Type hello", "Type “line\nbreak”", "Press Return",
+                     "Open Terminal", "Select all", "Search for a test", "Run objective Fixture"] {
+      precondition(localAction(rejected) == nil)
+      live.sendFromSettings(rejected, localOnly: true)
+      precondition(!live.active && !live.checkingFromSettings && live.execution == nil)
+    }
+    live.sendFromSettings("Open TextEdit", localOnly: true)
+    precondition(live.draft == "Open TextEdit" && !live.active && !live.checkingFromSettings)
+    for text in ["Check objective Fixture", "Test objective Fixture"] {
+      live.sendFromSettings(text)
+      precondition(live.draft == text && !live.active && !live.checkingFromSettings && live.execution == nil)
+    }
+    live.draft = ""
+    live.sendFromSettings("Test objective ../unexpected")
+    precondition(live.draft.isEmpty && !live.active)
+    let checkID = UUID()
+    live.operationID = checkID
+    live.typedCheckID = checkID
+    live.working = true
+    live.sendFromSettings("Run objective Fixture")
+    precondition(live.queue.isEmpty && live.draft == "Run objective Fixture")
+    live.completeTurn(checkID, outcome: "Inert check", message: "", success: true)
+    precondition(live.operationID != checkID && !live.checkingFromSettings && !live.active)
+    live.typedCheckID = live.operationID
+    live.working = true
+    live.sendFromSettings("Stop")
+    precondition(!live.checkingFromSettings && !live.working && live.status == "Stopped")
+    live.onRequestLive = nil
+    print("Settings check consent, isolation and Stop passed")
+    // A standalone wait must be interruptible even before a planner session.
+    // Feed the in-memory arbiter directly. Do not install a system input tap.
+    live.guardrail.onEmergency = { [weak live] in live?.stop() }
+    live.guardrail.canStop = { [weak live] in live?.active == true }
+    let device = live.guardrail.configuredTap()
+    live.beginWait(30)
+    live.draft = "Queued test while waiting"
+    live.send(live.draft, diagnosticID: log.begin("Live"), spoken: false)
+    precondition(live.working && live.queue.count == 1 && live.draft.isEmpty)
+    device.handle(ObservedInput(kind: .keyDown, keyCode: 53, time: 1))
+    live.guardrail.localEscapePressed(at: 1.01)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    precondition(live.working)
+    device.handle(ObservedInput(kind: .keyDown, keyCode: 53, time: 1.25))
+    // The tap returns before deferred teardown. A completion in that gap
+    // must not consume the stop or advance to the queued request.
+    precondition(live.guardrail.emergencyPending && live.guardrail.interruptionPending)
+    for owner in [live.operationID, UUID()] {
+      for success in [false, true] {
+        live.completeTurn(owner, outcome: "Late result", message: "", success: success)
+        precondition(live.working && live.queue.count == 1 && live.guardrail.interruptionPending)
+      }
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    precondition(!live.working && live.queue.isEmpty && live.execution == nil && live.status == "Stopped")
+    precondition(!live.guardrail.emergencyPending && !live.guardrail.interruptionPending)
+    live.beginWait(30)
+    // Callbacks retained by an old monitor must not stop the new wait.
+    for time in [2.0, 2.24] {
+      device.handle(ObservedInput(kind: .keyDown, keyCode: 53, time: time))
+    }
+    precondition(!live.guardrail.interruptionPending)
+    live.guardrail.localEscapePressed(at: 1.5)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    precondition(live.working)
+    live.guardrail.localEscapePressed(at: 1.7)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    precondition(!live.working && live.execution == nil && live.status == "Stopped")
+    print("Double Escape cancelled the wait and discarded queued work")
+    for stop in ["Stop, stop!", "Stop and cancel", "Cancel then stop now"] {
+      live.beginWait(30)
+      live.send("Queued fixture")
+      precondition(live.working && live.queue.count == 1)
+      live.send(stop)
+      precondition(!live.working && live.queue.isEmpty && live.execution == nil && live.status == "Stopped")
+      live.send(stop)
+      precondition(!live.active && live.queue.isEmpty && live.brain == nil)
+    }
+    print("Compound stops preempted active work, discarded the queue and stayed idle")
+    // A speaker and the keyboard can submit identical text independently.
+    // A subsequent keyboard edit can also look identical after normalization.
+    for text in ["Stop", "Pause", "Cancel"] {
+      live.draft = text
+      live.send(text, diagnosticID: log.begin("Live"))
+      precondition(live.draft == text && !live.working)
+      live.send(text, spoken: false)
+      precondition(live.draft.isEmpty)
+    }
+    let manual = "Type \"Cafe\u{301}\""
+    live.draft = manual
+    live.beginWait(30)
+    live.send("Type \"Café\"", spoken: false)
+    let destinations = (0..<8).map { _ in log.begin("Live") }
+    var discarded = [UUID]()
+    live.onFailedTurn = { discarded.append($0) }
+    for (i, id) in destinations.enumerated() { live.send("Open fixture \(i)", diagnosticID: id) }
+    precondition(discarded == [destinations.last!])
+    precondition(live.draft.utf8.elementsEqual(manual.utf8) && live.queue.count == 8)
+    live.stop()
+    precondition(Set(discarded) == Set(destinations) && discarded.count == destinations.count)
+    live.onFailedTurn = nil
+    precondition(live.queue.isEmpty && live.draft.utf8.elementsEqual(manual.utf8))
+    live.draft = ""
+    print("Speech, controls and a full Live queue preserved the manual draft")
+    precondition(LiveController.endedWithoutVerification("Stopped after 10 turns without finishing"))
+    precondition(LiveController.endedWithoutVerification("Task ended without verification"))
+    precondition(!LiveController.endedWithoutVerification("Done"))
     precondition(live.builtIn && live.providerSpec.hasPrefix("mlx:/") && !live.cloudEnabled && !live.usesAudio)
     live.provider = "OpenAI"
     precondition(!live.allowsProvider)
@@ -642,31 +1568,50 @@ struct LiveSettings: View {
   @ObservedObject var controller: LiveController
   @State private var screenAllowed = false
   @State private var accessAllowed = false
+  @State private var inputAllowed = false
 
 
   private func permissions() {
     screenAllowed = CGPreflightScreenCaptureAccess()
     accessAllowed = AXIsProcessTrusted()
+    inputAllowed = CGPreflightListenEventAccess()
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
-        Label(controller.sharing ? "Sharing screen" : controller.connected ? "Simulation" : "Session",
-              systemImage: controller.sharing ? "rectangle.inset.filled.and.person.filled" : "display")
+        Label(controller.sharing ? "Sharing screen" : controller.listening ? "Listening" : controller.demo ? "Simulation" : "Session",
+              systemImage: controller.sharing ? "rectangle.inset.filled.and.person.filled" : controller.listening ? "waveform" : "display")
           .font(.title2.bold())
         Spacer()
-        if controller.active { Button("End session", role: .destructive) { controller.stop() } }
+        if controller.active || controller.listening {
+          Button("End session", role: .destructive) { controller.stop() }
+        } else if !controller.demo && controller.consent {
+          Button("Start listening") { controller.startVoiceFromSettings() }
+            .help("Start Live by voice and return to your app. Your typed draft stays here.")
+        }
       }
       if controller.active && controller.usesAudio { SoundStatus(sound: controller.sound) }
       Text(controller.status).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       HStack {
         TextField("Ask Sidekick…", text: $controller.draft, axis: .vertical)
           .lineLimit(1...5)
-          .onSubmit { if !controller.working { controller.send(controller.draft) } }
-        Button("Send") { controller.send(controller.draft) }
-          .disabled(controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || controller.working)
+          .onSubmit { controller.sendFromSettings(controller.draft) }
+        Button("Send") { controller.sendFromSettings(controller.draft) }
+          .disabled(controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
+      if controller.builtIn && controller.mode == .drive && !controller.usesAudio {
+        HStack {
+          Button("Run locally") { controller.sendFromSettings(controller.draft, localOnly: true) }
+            .disabled(controller.active || controller.listening || controller.draft.isEmpty)
+          Text("Open Safari, Open TextEdit, Focus empty editor or Type “hello”. Run locally uses no microphone or model. Send starts Live.")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      #if SIDEKICK_QA
+      Text("Local QA build · Yappy open, Yappy insertion, Yappy try sample text, TextEdit check select all or scroll").font(.caption)
+      #endif
+      LiveObjectiveControls(controller: controller)
       Divider()
       Group {
         Toggle("Enable cloud providers for this launch", isOn: $controller.cloudEnabled)
@@ -718,24 +1663,29 @@ struct LiveSettings: View {
             }
           }
           if controller.mode == .drive {
-            Text("Drive uses the real mouse and keyboard. Enable Input Monitoring and press Escape twice to stop.")
-            Button("Open Input Monitoring…") {
-              NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+            Text("Drive uses the real mouse and keyboard. Press Escape twice to stop.")
+            if !inputAllowed {
+              Button("Open Input Monitoring…") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+              }
             }
           }
           Toggle(isOn: $controller.consent) {
             Text(controller.disclosure).fixedSize(horizontal: false, vertical: true)
           }
         }
-        Text("Live listens continuously, including while it works. Pause between instructions. Use Stop or switch to Dictation to stop listening.")
+        Text("Live listens while it works. Pause between commands. Say “Please pause” to pause or “Stop listening” to end Live. You can also press Stop or switch to Dictation.")
           .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Toggle("Read replies aloud", isOn: $controller.speak)
       }.disabled(controller.active)
-      Text("Speech is transcribed on this Mac. Each completed turn goes to the selected planner. End the session to stop sharing.")
+      Text("Speech and common commands stay on this Mac. More complex requests use your selected planner. End the session to stop sharing.")
         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     .padding(.vertical, 8)
-    .onAppear { permissions() }
+    .onAppear { permissions(); controller.refreshReadiness() }
+    .onReceive(controller.models.$isReady.dropFirst().filter { $0 }.receive(on: RunLoop.main)) { _ in
+      controller.refreshReadiness()
+    }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in permissions() }
   }
 }
@@ -743,4 +1693,147 @@ struct LiveSettings: View {
 private struct SoundStatus: View {
   @ObservedObject var sound: LiveSound
   var body: some View { Label(sound.status, systemImage: "speaker.wave.2") }
+}
+
+extension LiveController {
+  private static func checkSpokenControls(_ log: Diagnostics) {
+    // A delayed final transcript may stop work after a predecessor failed.
+    // Neither a timed wait, resumption nor literal text is a safety control.
+    for phrase in ["Stop", "Stop listening", "Cancel", "Pause", "Wait", "Cancel then stop now"] {
+      precondition(LiveRouter.route(phrase).isSafetyControl)
+    }
+    for phrase in ["Type stop", "Type stop listening", "Wait ten seconds", "Resume Live", "Open Notes"] {
+      precondition(!LiveRouter.route(phrase).isSafetyControl)
+    }
+    let test = LiveController(diagnostics: log)
+    let manual = "typed e\u{301}"
+    // A stale failure cannot touch the new queue. The owning failure
+    // must discard every dependent request and notify each speaker once.
+    for depth in [1, 2, 8] {
+      var failures = [UUID]()
+      test.onFailedTurn = { failures.append($0) }
+      test.working = true
+      test.draft = manual
+      let ids = (0..<depth).map { _ in UUID() }
+      test.queue = ids.enumerated().map { ("", $0.element, $0.offset.isMultiple(of: 2)) }
+      let spoken = test.queue.filter { $0.spoken }.map { $0.id }
+      test.completeTurn(UUID(), outcome: "Stale", message: "")
+      precondition(test.working && test.queue.map({ $0.id }) == ids && failures.isEmpty)
+      test.completeTurn(test.operationID, outcome: "Unverified", message: "")
+      precondition(!test.working && test.queue.isEmpty && failures == spoken)
+      precondition(test.draft.utf8.elementsEqual(manual.utf8))
+    }
+    test.onFailedTurn = nil
+    // Echoes belong to capture, even if playback expires or starts during decode.
+    for (phrase, fragment) in [("Open Notes", false), ("In blue.", true)] {
+      for echo in [false, true] {
+        test.beginWait(30)
+        test.draft = manual
+        if echo { test.rememberReply(phrase) }
+        let replies = test.activeSpokenReplies()
+        if echo { test.spokenReplies[0].until = 0 } else { test.rememberReply(phrase) }
+        precondition((test.speechOwner != nil) == echo)
+        test.send(phrase, spoken: true, capturedReplies: replies)
+        precondition(test.working == (echo || !fragment))
+        precondition(test.queue.count == (!echo && !fragment ? 1 : 0))
+        precondition(test.draft.utf8.elementsEqual(manual.utf8))
+        test.stop()
+      }
+    }
+    for tail in ["Stop listening.", "Pause.", "Please pause Live.", "Please pass Live.", "Please pause.",
+                 "Don't pause Live.", "Type Stop listening.", "Don't stop listening."] {
+      test.beginWait(30)
+      test.rememberReply("Open Safari")
+      test.send("Open Safari. " + tail, spoken: true, capturedReplies: test.activeSpokenReplies())
+      precondition((test.status == "Stopped") == (tail == "Stop listening."))
+      precondition((test.status == "Paused") == (tail == "Please pause Live."))
+      precondition(test.queue.isEmpty && !test.working && test.draft.utf8.elementsEqual(manual.utf8))
+      test.stop()
+    }
+    test.provider = "Demo"
+    // Approval and delivery are separate MainActor turns. Stop can even
+    // reenter while the second eligibility check is in progress.
+    precondition(test.demo)
+    for (event, probes) in [("current", 2), ("late setup", 1), ("busy", 2), ("stop", 1), ("reentrant", 2)] {
+      var reads = 0, starts = 0
+      test.readyAtApproval = { [weak test] in
+        reads += 1
+        if reads == 2 && event == "reentrant" { test?.stop() }
+        return reads == 1 ? event != "late setup" : event != "busy"
+      }
+      test.onListeningReady = { starts += 1 }
+      test.consent = true
+      precondition(starts == 0 && reads == 1)
+      if event == "stop" { test.stop() }
+      let deadline = Date().addingTimeInterval(1)
+      repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+      while reads < probes && Date() < deadline
+      precondition(reads == probes && starts == (event == "current" ? 1 : 0))
+      test.consent = false
+    }
+    test.readyAtApproval = nil
+    test.onListeningReady = nil
+    for spoken in [true, false] {
+      for (phrase, status) in [("Stop", "Stopped"), ("Turn off the mic", "Stopped"),
+                               ("Pause", "Paused"), ("Wait", "Paused"), ("Cancel", "Cancelled")] {
+        test.beginWait(30)
+        test.rememberReply("Open Notes")
+        test.rememberReply(phrase)
+        test.send("OPEN NOTES!", spoken: true)
+        precondition(test.queue.isEmpty)
+        test.send("Open Notes", spoken: false)
+        precondition(test.queue.count == 1 && test.working)
+        test.send(phrase, spoken: spoken, capturedReplies: test.activeSpokenReplies())
+        precondition(test.draft.utf8.elementsEqual(manual.utf8))
+        precondition(!test.active && test.status == status && test.queue.isEmpty)
+        precondition(test.execution == nil && test.client == nil && test.brain == nil)
+      }
+    }
+    test.rememberReply("Please open Notes")
+    let beforeSafari = test.activeSpokenReplies()
+    test.rememberReply("Open Safari")
+    let both = test.activeSpokenReplies()
+    precondition(!test.isSpokenReply("Open Safari", captured: beforeSafari))
+    precondition(test.isSpokenReply("Open Notes. Open Safari.", captured: both))
+    precondition(test.isSpokenReply("OPEN notes!") && !test.isSpokenReply("Open note"))
+    test.spokenReplies[0].until = 0
+    precondition(!test.isSpokenReply("open notes") && test.isSpokenReply("open Safari"))
+    test.stop()
+    precondition(!test.isSpokenReply("Open Safari"))
+    precondition(test.isSpokenReply("Open Safari", captured: both))
+    precondition(!test.isSpokenReply("Open Notes then Open Safari", captured: both))
+    for request in ["Open Sephora Console.", "Please open codecs.", "Open shut GPT, select all.",
+                    "Open TextEdit", "Type Open Safari Council", "Search for open codecs"] {
+      let route = LiveRouter.route(request)
+      let suspect: Bool
+      switch route { case .lookup, .planner: suspect = true; default: suspect = false }
+      precondition(test.mixedReply(request, route: route, replies: both) == suspect)
+      precondition(!test.mixedReply(request, route: route, replies: []))
+    }
+    for (spoken, alias, other) in [
+      ("Open Chat GPT.", "OpenChat GPT.", "Open Notes."),
+      ("Set volume to forty percent.", "Set volume to 40%.", "Set volume to 41%.")
+    ] {
+      test.rememberReply(spoken)
+      let snapshot = test.activeSpokenReplies()
+      test.stop()
+      precondition(!test.isSpokenReply(alias) && test.isSpokenReply(alias, captured: snapshot))
+      for value in [other, "Type " + alias, "Search for " + alias] {
+        precondition(!test.isSpokenReply(value, captured: snapshot))
+      }
+    }
+    // An idle typed cancellation owns any earlier unfinished recognition.
+    // A spoken cancellation is already ordered before later utterances.
+    for phrase in ["Cancel", "Never mind"] {
+      for listening in [true, false] {
+        for spoken in [true, false] {
+          var revoked = 0
+          test.listening = listening
+          test.onCancelPendingSpeech = { revoked += 1 }
+          test.send(phrase, spoken: spoken)
+          precondition(revoked == (listening && !spoken ? 1 : 0) && test.status == "Cancelled")
+        }
+      }
+    }
+  }
 }

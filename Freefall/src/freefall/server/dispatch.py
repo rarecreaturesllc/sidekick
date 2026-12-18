@@ -3,6 +3,7 @@
 import base64
 import math
 import os
+import re
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -13,11 +14,11 @@ from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
-from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
+from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, POINTER, Command, describe_command, parse_line
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
+from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside, presses_return
 from ..tasks.routines import Recording
 
 
@@ -87,13 +88,13 @@ def stale(cmd, frame, latest, now):
     if cmd.verb in READS_ITS_FRAME:
         return False  # posts no input; its zoom comes from the turn's own frame (public #938)
     point = target(cmd, frame)
-    if not point or latest is frame or now - frame.t <= 1.5:
+    if not point or latest is frame or (cmd.verb not in POINTER and now - frame.t <= 1.5):
         return False
-    if (frame.width, frame.height, frame.meta.get("display")) != (
-        latest.width,
-        latest.height,
-        latest.meta.get("display"),
-    ):
+    # A fast response can still target a replaced button or a remapped crop.
+    # Pixel equality alone cannot show the display stayed in the same place.
+    if latest is None or (frame.width, frame.height, frame.display) != (latest.width, latest.height, latest.display):
+        return True
+    if any(frame.meta.get(k) != latest.meta.get(k) for k in ("display", "region", "scale", "hold_generation")):
         return True
     if frame.jpeg == latest.jpeg:
         return False
@@ -105,7 +106,10 @@ def stale(cmd, frame, latest, now):
         with Image.open(BytesIO(f.jpeg)) as im:
             return im.crop(box).tobytes()
 
-    return pixels(frame) != pixels(latest)
+    try:
+        return pixels(frame) != pixels(latest)
+    except (OSError, ValueError):
+        return True
 
 
 def _reported_name(name: str) -> str:
@@ -149,7 +153,7 @@ class WireGate(SafetyGate):
         and cmd, so each name goes through normalize_key and loses its side
         (rightctrl is control). A report the gate cannot read counts as every
         modifier held."""
-        names = self.s.state.get("held") or []
+        names = self.s.state.get("held", [])
         if not isinstance(names, list) or not all(isinstance(k, str) for k in names):
             return set(MODIFIER_KEYS)
         return {_reported_name(k) for k in names}
@@ -164,6 +168,20 @@ class WireGate(SafetyGate):
 
     def mouse_held(self, held=()):
         return super().mouse_held(set(held) | self.reported_held())
+
+    def recheck_return(self, cmd, verdict):
+        # Only a missing focus report can be resolved by a fresh client read.
+        # Never infer this permission from a string supplied by the planner.
+        return (
+            self.s.mode == "drive" and self.platform == "macos" and self.confirmations
+            and verdict.action == "confirm" and verdict.reason == "the focused element is unknown"
+            and type(verdict.risk) in (int, float) and 0 <= verdict.risk < self.threshold <= 1
+            and self.s.state.get("held") == [] and self.s.frame_hold() is None
+            and "ax_focus" not in self.s.state
+            and cmd.verb == "press" and cmd.args.get("keys") == ["return"]
+            and not self.held_keys() and not self.mouse_held()
+            and self.line_check(cmd) is None
+        )
 
     async def ask(self, cmd, verdict):
         s = self.s
@@ -185,6 +203,10 @@ class WireGate(SafetyGate):
             cmd_id=s.cmd_id,
             summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
             countdown_s=60,
+            # False marks a Return that *requires* local review. Omit for
+            # unrelated commands so the client never parses the summary.
+            **({"recheck_return": self.recheck_return(cmd, verdict)}
+               if self.platform == "macos" and s.mode == "drive" and presses_return(cmd) else {}),
         )
         await s.label("Working")
         return approved is True
@@ -302,6 +324,9 @@ class WireSink(Executor):
         if point := target(cmd, frame):
             item["target"] = point
         if cmd.verb == "copy":
+            if s.mode == "drive" and os.environ.get("SIDEKICK_ROUTED") == "1":
+                # A guessed rectangle is not authorization to replace the clipboard.
+                return ExecResult(cmd, error="region_copy_disabled")
             # The picture is cut from the frame the model looked at, so it is
             # exactly what it asked for and nothing the client did not send.
             image = crop_png(frame, cmd.args)
@@ -406,7 +431,79 @@ def client_to_session(at, frame):
     return at + (frame.t - client_ts)
 
 
+def single_click_request(task: str) -> bool:
+    """Restrict a short, direct click request. Never grants input permission."""
+    text = task.strip().casefold().rstrip(".!")
+    m = re.fullmatch(r"(?:please )?(?:single[- ])?click (?:on )?([\w '\"“”’-]{1,96})", text)
+    return bool(m and _single_target(m[1].removesuffix(" once")))
+
+
+_CHOICE_MODIFIERS = frozenset("""
+    the a an any either neither some several few many more pair couple half dozen both none
+    one four five six seven eight nine ten eleven twelve first last next previous best random
+    if unless when once not no never except without for from in on by per via using through
+    menu dropdown list range options items files choose select apply confirm submit send delete
+    remove erase clear trash cancel undo save close open press scroll
+""".split())
+
+
+def direct_choice_request(task: str) -> bool:
+    """Restrict short named choices only. Do not interpret paths, conditions or compound requests."""
+    text = task.strip().casefold().rstrip(".!").removesuffix(" once")
+    m = re.fullmatch(r"(?:please )?choose (?:the )?([a-z]{1,32}(?: [a-z]{1,32})?)", text)
+    if m:
+        return _single_target(m[1]) and _CHOICE_MODIFIERS.isdisjoint(m[1].split())
+
+    # A location can qualify one named control. Do not infer completion of
+    # navigation, shortcuts or compound tasks from a pointer receipt.
+    name = r"([a-z]{1,32}(?: [a-z]{1,32})?)"
+    side = r"(?: on the (?:left|right))?"
+    place = rf"(?:(?:under|in|near|by|down by) (?:the )?{name}{side}, )?"
+    text = text.removeprefix("please ")
+    match = (
+        re.fullmatch(rf"{place}(?:pick|choose|go with) (?:the )?{name}", text)
+        or re.fullmatch(rf"give (?:the )?{name}{side} a click", text)
+        or re.fullmatch(rf"use (?:the )?{name} button(?: at the (?:top|bottom) of the {name})?", text)
+        # A details disclosure can move after the first click. Clicking
+        # again at a new position can toggle it closed or hit another item.
+        or re.fullmatch(r"(?:reveal|show|expand) (?:the )?((?:[a-z]{1,32} )?details) "
+                        r"(?:using|via) (?:the )?(?:show|view|expand) details(?: button)?", text)
+        or re.fullmatch(rf"(?:place|put) (?:my |the )?cursor (?:in|inside) (?:the )?{name} (?:box|field)", text)
+    )
+    return _named_slots(match)
+
+
+def named_navigation(task: str) -> bool:
+    """One named destination or disclosure qualified by its location or control."""
+    text = task.strip().casefold().rstrip(".!").removeprefix("please ")
+    slot = r"(?:the )?([a-z]{1,32}(?: [a-z]{1,32})?)"
+    return _named_slots(
+        re.fullmatch(rf"(?:take me|go|navigate) to {slot} (?:under|in) {slot}", text)
+        or re.fullmatch(rf"(?:reveal|show|expand) {slot} (?:using|via) {slot}", text)
+    )
+
+
+def _named_slots(match) -> bool:
+    if not match:
+        return False
+    words = " ".join(match.groups("")).split()
+    return (_single_target(" ".join(words)) and _CHOICE_MODIFIERS.isdisjoint(words)
+            and not {"up", "out", "apart", "off", "pick", "tap", "use", "give", "please", "under",
+                     "with", "circumstances", "only", "later", "instead", "now", "once"}.intersection(words))
+
+
+def _single_target(label: str) -> bool:
+    return bool(label.strip()) and not re.search(
+        r"\b(?:and|then|or|also|plus|followed|before|after|until|while|each|all|both|every|repeat|"
+        r"twice|thrice|again|times|double|triple|multiple|another|two|three|x\d+|\d+x|click)\b", label
+    )
+
+
 class SessionBrain(Brain):
+    _named_navigation = False
+    _navigation_receipt = None
+    _single_click = False
+    _direct_choice = False
     recording: Recording | None = None
     _recoveries = 0
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
@@ -496,6 +593,11 @@ class SessionBrain(Brain):
             el["dialog"] = context
         return el
 
+    def _stop_after_click(self, receipt):
+        receipt.extra["bounded_click_ack"] = True
+        self._unverified_exit = "click sent. Check the result before repeating it."
+        self.interrupt("single click acknowledged")
+
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
@@ -507,6 +609,29 @@ class SessionBrain(Brain):
             self._not_run(cmd)
             if assessment:
                 assessment.cancel()
+            return
+        bounded = (self._single_click and cmd.verb in MUTATING) or (
+            self._direct_choice and cmd.verb in ("click", "double")
+        )
+        single = cmd.verb == "click" and cmd.args.get("button") == "left" and cmd.args.get("count") == 1
+        retry = None
+        if self._navigation_receipt and cmd.verb in ("click", "double"):
+            prior, x, y = self._navigation_receipt
+            # A later plan near the same point may repeat a completed step.
+            # Proximity can pause a run, never authorize input or prove success.
+            if (timing.turn > prior.turn and abs(x - cmd.args["x"] / frame.width) <= 1 / 24
+                    and abs(y - cmd.args["y"] / frame.height) <= 1 / 96):
+                retry = prior
+        if retry or (bounded and not single):
+            if assessment:
+                assessment.cancel()
+            self._not_run(cmd)
+            timing.extra["skipped"] = True
+            if retry:
+                self._stop_after_click(retry)
+            else:
+                self._unverified_exit = "expected a single left click. Check the target before continuing."
+                self.interrupt("unexpected action for a single click")
             return
         if self.refuses_draw(cmd, timing, assessment):
             return  # over a limit or not drawable on this client: no command id, the run goes on
@@ -567,7 +692,19 @@ class SessionBrain(Brain):
                 self.killswitch.trigger("command failed or denied")
         elif cmd.verb == "note":
             await s.publish_tasks()
+        elif cmd.verb == "task" and s.sent_cmd_id == cmd_id and s.current in s.user_tasks:
+            # Task bookkeeping posts no desktop input. Check ownership after
+            # every step so switching away and back cannot conceal a handoff.
+            active = s.tasks.active()
+            if active is not None and active.id == s.current:
+                timing.extra["task_owner"] = active.id
         elif cmd.verb in MUTATING:
+            self._navigation_receipt = None
+            if single and s.sent_cmd_id == cmd_id:
+                if bounded:
+                    self._stop_after_click(timing)
+                elif self._named_navigation and timing.extra.get("verdict") == "allow":
+                    self._navigation_receipt = (timing, cmd.args["x"] / frame.width, cmd.args["y"] / frame.height)
             self._recoveries = 0
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
@@ -638,12 +775,40 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
+    def _task_cmd(self, cmd):
+        # Session.plan owns the terminal update for the user's running task.
+        # Publishing it early can release queued work before verification.
+        if cmd.args["op"] == "done" and isinstance(self.executor, WireSink):
+            s = self.executor.s
+            if cmd.args["id"] == s.current and s.current in s.user_tasks:
+                return
+        super()._task_cmd(cmd)
+
     async def _turn(self, turn):
         result = await super()._turn(turn)
+        # Setup alone cannot be a selection receipt, even without a task log.
+        # Keep questions and explicit denials on their existing paths.
+        if turn == 1 and self._direct_choice and not self._unverified_exit:
+            verbs = self._turn_verbs - {"task", "note"}
+            announcement = self._done_summary if verbs == {"done"} else None
+            if verbs == {"say"} and len(self.said) == 1:
+                announcement = self.said[0]
+            if announcement and re.fullmatch(r"task\s+started(?:[.!]+|\s*:[^?？]*)?", announcement.strip(), re.I):
+                self._unverified_exit = "No selection made. Please repeat the request with the visible label."
         await self.report_updates()
         return result
 
     async def run(self, task):
+        s = self.executor.s if isinstance(self.executor, WireSink) else None
+        routed = (
+            os.environ.get("SIDEKICK_ROUTED") == "1" and s is not None and not s.local and s.mode == "drive"
+            and s.platform == "macos" and not s.target_app and s.current in s.user_tasks
+            and self.provider.name.startswith("mlx:")
+        )
+        self._single_click = routed and single_click_request(task)
+        self._direct_choice = routed and direct_choice_request(task)
+        self._named_navigation = routed and named_navigation(task)
+        self._navigation_receipt = None
         result = await super().run(task)
         await self.report_updates()
         return result

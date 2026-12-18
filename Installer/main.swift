@@ -71,7 +71,11 @@ final class Setup: ObservableObject {
       phase = nil
     }
     do {
-      if installed == nil {
+      guard let hash = Bundle.main.object(forInfoDictionaryKey: "SidekickPayloadHash") as? String,
+            let archive = Bundle.main.url(forResource: "Sidekick", withExtension: "zip") else {
+        throw InstallError("This installer is incomplete. Download a fresh copy of Sidekick.")
+      }
+      if installed == nil || canQuit {
         if !running.isEmpty {
           guard canQuit else { throw InstallError("Sidekick is open. Finish your current session before installing.") }
           phase = "Waiting for Sidekick to close…"
@@ -79,10 +83,8 @@ final class Setup: ObservableObject {
           for _ in 0..<60 where !running.isEmpty { try await Task.sleep(for: .milliseconds(150)) }
           guard running.isEmpty else { throw InstallError("Finish your current session and quit Sidekick to continue.") }
         }
-        guard let hash = Bundle.main.object(forInfoDictionaryKey: "SidekickPayloadHash") as? String,
-              let archive = Bundle.main.url(forResource: "Sidekick", withExtension: "zip") else {
-          throw InstallError("This installer is incomplete. Download a fresh copy of Sidekick.")
-        }
+      }
+      if installed == nil {
         let installer = Installer(expectedHash: hash, archive: archive, library: FileManager.default
           .urls(for: .libraryDirectory, in: .userDomainMask)[0])
         installed = try await Task.detached {
@@ -93,7 +95,17 @@ final class Setup: ObservableObject {
       }
       phase = "Opening Sidekick…"
       if let installed {
-        _ = try await NSWorkspace.shared.openApplication(at: installed, configuration: .init())
+        // An app opened midway through the swap may now have unsaved work.
+        // Only the explicitly labeled retry can request that it quit.
+        let opened = try await NSWorkspace.shared.openApplication(at: installed, configuration: .init())
+        let pid = opened.processIdentifier
+        let verified = await Task.detached {
+          Installer.runningPayload(pid, expectedHash: hash)
+        }.value
+        guard verified, !opened.isTerminated, opened.bundleIdentifier == Installer.identifier,
+              opened.bundleURL?.resolvingSymlinksInPath().path == installed.resolvingSymlinksInPath().path else {
+          throw InstallError("The update is installed. Finish any active session, then reopen Sidekick to verify the running version.")
+        }
       }
       NSApp.terminate(nil)
     } catch {
@@ -125,7 +137,7 @@ struct SetupView: View {
         Button {
           Task { await setup.begin(canQuit: canQuit) }
         } label: {
-          Text(setup.installed != nil ? "Open Sidekick" :
+          Text(setup.installed != nil ? (canQuit ? "Quit and reopen Sidekick" : "Open Sidekick") :
             (canQuit ? "Quit Sidekick and install" : (setup.problem == nil ? "Install Sidekick" : "Try again")))
             .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
             .frame(width: 284, height: 46).background(ocean, in: Capsule())

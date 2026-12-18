@@ -60,4 +60,47 @@ import Testing
             #expect(!s.acceptsTakeover)
         }
     }
+
+    // Replay the decisions without starting a tap. All arrivals precede the queued stop.
+    @MainActor @Test(arguments: ["interrupt", "escalate", "killFirst", "replace"])
+    func liveStopPendingDecision(_ path: String) async throws {
+        let (s, sent) = BrainProofTests().session(owner: false)
+        defer { s.close() }
+        let first = WireCommand(cmdID: "first", line: "fixture", mode: "dry-run")
+        let second = WireCommand(cmdID: "second", line: "fixture", mode: "dry-run")
+        s.queue = [first, second]
+        var emergencies = 0, replies = 0
+        s.events.emergencyStop = { emergencies += 1 }
+        s.events.say = { _ in replies += 1 }
+
+        s.observeDecision(.ignore)
+        #expect(s.backend(for: first) === s.simulation)
+        s.observeDecision(path == "killFirst" ? .killAll : .interrupt)
+        #expect(s.backend(for: first) == nil)
+        if path == "escalate" || path == "replace" { s.observeDecision(.killAll) }
+        s.observeDecision(.interrupt)
+        s.pump()
+        s.say("reply")
+        #expect(s.inFlight == nil && s.queue.count == 2)
+        #expect(replies == (path == "interrupt" ? 1 : 0))
+        if path != "interrupt" { s.sendText("queued") }
+        #expect(sent.value.isEmpty)
+
+        if path == "replace" {
+            s.userStop()
+            s.resumeInput()
+            s.queue = [WireCommand(cmdID: "fresh", line: "fixture", mode: "dry-run")]
+        }
+        // The FIFO barrier waits for the actual main-queue decision, without sleeping.
+        await withCheckedContinuation { (barrier: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { barrier.resume() }
+        }
+        let kill = path == "escalate" || path == "killFirst"
+        #expect(s.stopped == kill && emergencies == (kill ? 1 : 0))
+        #expect(s.queue.map(\.cmd_id) == (path == "replace" ? ["fresh"] : []))
+        #expect(sent.value.map(\.type) == [EventType.inputNack])
+        let nack = try #require(sent.value.first).payload(InputNack.self)
+        #expect(nack == InputNack(scope: path == "interrupt" ? .userInput : .escape,
+                                  cmdIDs: ["first", "second"], released: []))
+    }
 }

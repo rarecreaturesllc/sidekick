@@ -79,18 +79,18 @@ import Testing
         e.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
         e.targetAlive = { _ in true }
         var clicks = 0
-        let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
+        let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, matchesFocus: { true }, axInsert: { nil },
                                     clickCenter: { clicks += 1; return ExecOutcome(ok: true, via: "stub-click") })
         #expect(!out.ok && out.error == "off_target_element")
         #expect(clicks == 1)  // it tried to bring the target forward first
         #expect(poster.log.isEmpty && e.postedCount == 0)
         // A refused click (e.g. another window covers the field) also posts no keys.
-        let blocked = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { false }, axInsert: { nil },
+        let blocked = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { false }, matchesFocus: { true }, axInsert: { nil },
                                         clickCenter: { ExecOutcome(ok: false, error: "off_target_window: blocked", via: "none") })
         #expect(blocked.error == "off_target_window: blocked" && poster.log.isEmpty)
         // Once the target is frontmost the key fallback runs (recorded here, not posted).
         e.frontmostPID = { 42 }
-        let typed = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
+        let typed = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, matchesFocus: { true }, axInsert: { nil },
                                       clickCenter: { Issue.record("no click needed"); return ExecOutcome(ok: true, via: "x") })
         #expect(typed.ok && poster.log.contains { $0.0.kind == .unicode && $0.0.text == "Jev" })
     }
@@ -307,7 +307,7 @@ import Testing
             let poster = RecordingPoster()
             let e = Executor(mode: mode, targetApp: "FixtureApp", poster: poster)
             e.frontmostPID = { 42 }
-            let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { false }, axOnly: true, axInsert: { nil },
+            let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { false }, axOnly: true, matchesFocus: { true }, axInsert: { nil },
                                         clickCenter: { Issue.record("no click on a fast line"); return ExecOutcome(ok: true, via: "x") })
             #expect(!out.ok && out.error == "ax_focus_failed")
             #expect(poster.log.isEmpty && e.postedCount == 0)
@@ -316,13 +316,13 @@ import Testing
         let poster = RecordingPoster()
         let e = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
         e.frontmostPID = { 999 }
-        let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axOnly: true, axInsert: { nil },
+        let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axOnly: true, matchesFocus: { true }, axInsert: { nil },
                                     clickCenter: { Issue.record("no click on a fast line"); return ExecOutcome(ok: true, via: "x") })
         #expect(!out.ok && out.error == "ax_focus_failed" && poster.log.isEmpty)
         // Without the flag (the normal path) the click fallback is unchanged.
         var clicks = 0
         let normal = Executor(mode: .background, targetApp: "FixtureApp", poster: RecordingPoster())
-        _ = normal.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { false }, axInsert: { nil },
+        _ = normal.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { false }, matchesFocus: { true }, axInsert: { nil },
                                    clickCenter: { clicks += 1; return ExecOutcome(ok: false, error: "stub", via: "none") })
         #expect(clicks == 1)
         // The wire field decodes.
@@ -335,11 +335,10 @@ import Testing
         let poster = RecordingPoster()
         let e = Executor(mode: .background, targetApp: "FixtureApp", poster: poster)
         e.frontmostPID = { 999 }
-        let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
+        let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, matchesFocus: { true }, axInsert: { nil },
                                     clickCenter: { Issue.record("no click in background"); return ExecOutcome(ok: true, via: "x") })
-        // Not refused for frontmost; whatever it posts goes to one process, never the system stream.
-        #expect(out.error != "off_target_element")
-        #expect(poster.log.allSatisfy { $0.1 != .system })
+        #expect(out.ok && poster.log.contains { $0.0.text == "Jev" })
+        #expect(poster.log.allSatisfy { $0.1 == .process(42) })
     }
 
     @Test func dryRunSessionChecksElementsAgainstItsTarget() {
@@ -613,6 +612,77 @@ import Testing
         #expect(released == ["shift", "mouse_left"])
         #expect(ex.held.isEmpty)
         #expect(ex.releaseAll().isEmpty)
+    }
+
+    private func monitoredDrive() -> (Executor, RecordingPoster) {
+        let poster = RecordingPoster()
+        let e = Executor(mode: .drive, poster: poster)
+        e.injected = InjectedInput()
+        e.screenGuard = { true }
+        e.frontmostPID = { 42 }
+        return (e, poster)
+    }
+
+    @Test func liveHeldRegressionChordOwnership() {
+        for key in ["shift", "option", "cmd", "control", "a"] {
+            let (e, poster) = monitoredDrive()
+            #expect(e.execute(.hold(key: key), mapping: nil).ok)
+            #expect(e.execute(.press(keys: [key]), mapping: nil).error == "key_held")
+            if key != "a" {
+                #expect(e.execute(.press(keys: [key, "a"]), mapping: nil).ok)
+                #expect(poster.log.last?.0.flags == poster.log.first?.0.flags)
+            }
+            #expect(e.held.keys == [key])
+            e.screenGuard = { false }
+            #expect(e.execute(.release(key: "all"), mapping: nil).ok)
+            #expect(poster.log.compactMap(\.0.key) == (key == "a" ? [key, key] : [key, "a", "a", key]))
+            #expect(poster.log.filter { $0.0.key == key }.map(\.0.kind) == [.keyDown, .keyUp])
+            #expect(e.held.isEmpty)
+        }
+    }
+
+    @Test func liveHeldRegressionPointerDrift() {
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+        let double = Command.double(x: 60, y: 70)
+        let origin = m.toGlobal(10, 20)
+        for button in [MouseButton.left, .middle, .right] {
+            let (e, poster) = monitoredDrive()
+            #expect(e.execute(.move(x: 10, y: 20), mapping: m).ok)
+            #expect(e.execute(.holdMouse(button: button), mapping: m).ok)
+            for cmd in [double, .click(x: 60, y: 70, button: .left, count: 1)] {
+                #expect(e.execute(cmd, mapping: m).error == "button_held")
+            }
+            #expect(e.held.button == button && poster.log.count == 2)
+            e.screenGuard = { false }
+            #expect(!e.execute(.move(x: 60, y: 70), mapping: m).ok)
+            #expect(poster.log.map(\.0.kind) == [.mouseMove, .mouseDown, .mouseDrag, .mouseUp])
+            #expect(poster.log.suffix(2).allSatisfy { $0.0.button == button && $0.0.x == origin.x && $0.0.y == origin.y })
+            #expect(e.releaseAll().isEmpty && e.pressedAt == nil)
+        }
+        for limit in [1, 3, 5] {
+            let (e, poster) = monitoredDrive()
+            e.approachGuard = { poster.log.count < limit }
+            #expect(e.execute(double, mapping: m).ok == (limit == 5))
+            #expect(poster.log.count == limit && e.held.isEmpty)
+        }
+        for limit in 0...2 {
+            let (e, poster) = monitoredDrive()
+            e.screenGuard = { poster.log.count < limit }
+            #expect(e.execute(.scroll(x: 10, y: 20, dx: 0, dy: 40), mapping: m).ok == (limit == 2))
+            #expect(poster.log.count == limit)
+        }
+    }
+
+    @Test func liveHeldRegressionUnicodeFocusDrift() {
+        let chunks = ["a", "🌱", "c"].map { String(repeating: $0, count: EventPlanner.typeChunk / $0.utf16.count) }
+        for limit in 0...chunks.count {
+            let (e, poster) = monitoredDrive()
+            e.frontmostPID = { limit == 0 ? nil : (poster.log.count < limit ? 42 : 73) }
+            let result = e.execute(.type(text: chunks.joined()), mapping: nil)
+            #expect(result.ok == (limit == chunks.count))
+            if !result.ok { #expect(result.error == Executor.targetChanged) }
+            #expect(poster.log.compactMap(\.0.text) == Array(chunks.prefix(limit)))
+        }
     }
 
     @Test func aStopLetsGoWhereTheButtonWentDown() {
@@ -1083,16 +1153,21 @@ import Testing
         #expect(setCalls.count == 1 && setCalls[0].0 == kAXValueAttribute)
         #expect(setCalls[0].1 == phrase)
 
-        // Preserve real multi-line prefixes (non-empty draft ending in newline).
-        var multiWritten: String?
-        let multiField = Executor.AXTextField(
-            readValue: { multiWritten ?? "line 1\n" },
-            isSettable: { $0 == kAXValueAttribute },
-            set: { _, value in multiWritten = value; return true }
+        // Preserve real multi-line prefixes. Only insert at the caret.
+        var draft = "line 1\n"
+        var multiField = Executor.AXTextField(
+            readValue: { draft },
+            isSettable: { _ in true },
+            set: { attribute, value in
+                #expect(attribute == kAXSelectedTextAttribute)
+                draft += value
+                return true
+            }
         )
+        multiField.readRange = { NSRange(location: draft.utf16.count, length: 0) }
         let multiOut = ex.axType("line 2", field: multiField, planned: [])
-        #expect(multiOut?.ok == true && multiOut?.via == "ax-value")
-        #expect(multiWritten == "line 1\nline 2")
+        #expect(multiOut?.ok == true && multiOut?.via == "ax-insert")
+        #expect(draft == "line 1\nline 2")
     }
 
     @Test func axTypeAcceptsNBSPNormalizationAndSecureFieldsWithoutFallback() {
@@ -1123,39 +1198,252 @@ import Testing
         #expect(secureOut?.observed["value"] == nil)
         #expect(secureSets == 1)
 
-        // Genuine AX no-op still returns nil so pid-events fallback remains available.
+        // A silent setter and a slow renderer are indistinguishable. Do not replay.
         var noopSets = 0
         let noopField = Executor.AXTextField(
             readValue: { "" },
             isSettable: { $0 == kAXSelectedTextAttribute || $0 == kAXValueAttribute },
             set: { _, _ in noopSets += 1; return true }
         )
-        #expect(ex.axType("hello", field: noopField, planned: []) == nil)
-        #expect(noopSets == 2)
+        let silent = ex.axType("hello", field: noopField, planned: [])
+        #expect(silent?.ok == false && silent?.error == "insertion_unverified")
+        #expect(noopSets == 1)
     }
 
-    @Test func axTypeRequiresCountIncreaseWhenAppendingDuplicateTextViaAXValue() {
+    @Test func axTypeRequiresTheRequestedFieldEvenInTheSameProcess() {
+        for axOnly in [false, true] {
+            for change in ["none", "other field", "other window", "missing focus", "during read", "before keys"] {
+                let (ex, poster) = privateDrive(front: { 42 })
+                var window = 1, focused: Int? = 10, writes = 0
+                let matches = { window == 1 && focused == 10 }
+                let field = Executor.AXTextField(
+                    readValue: {
+                        if change == "during read" { focused = 11 }
+                        return writes == 0 ? "" : "X"
+                    },
+                    isSettable: { _ in true },
+                    set: { _, _ in writes += 1; return true }
+                )
+                let out = ex.typeIntoElement("X", pid: 42, mapping: nil, focus: {
+                    if change == "other field" { focused = 11 }
+                    if change == "missing focus" { focused = nil }
+                    if change == "other window" { window = 2 }
+                    return true
+                }, axOnly: axOnly, matchesFocus: matches, axInsert: {
+                    if change == "before keys" { focused = 11; return nil }
+                    return ex.axType("X", field: field, planned: [], matchesFocus: matches)
+                }, clickCenter: { Issue.record("Unexpected click"); return ExecOutcome(ok: false, via: "none") })
+                #expect(out.ok == (change == "none"))
+                #expect(writes == (change == "none" ? 1 : 0))
+                #expect(poster.log.isEmpty)
+            }
+        }
+    }
+
+    @Test func axTypeKeyFallbackRechecksTheFieldBeforeEveryChunk() {
+        let text = String(repeating: "abcdefghij", count: 40)
+        for mode in [InputMode.drive, .background] {
+            for limit in [0, 1, 2, Int.max] {
+                let (ex, poster) = privateDrive(front: { mode == .drive ? 42 : 999 })
+                ex.mode = mode
+                func chunks() -> [String] {
+                    poster.log.filter { $0.0.kind == .unicode }.compactMap(\.0.text)
+                }
+                var attemptedAX = false
+                let result = ex.typeIntoElement(text, pid: 42, mapping: nil, focus: { true },
+                    matchesFocus: { !attemptedAX || chunks().count < limit },
+                    axInsert: { attemptedAX = true; return nil },
+                    clickCenter: { Issue.record("Unexpected click"); return ExecOutcome(ok: false, via: "none") })
+                #expect(result.ok == (limit == Int.max))
+                #expect(poster.log.allSatisfy { $0.1 == .process(42) })
+                if limit == Int.max {
+                    #expect(chunks().joined() == text)
+                } else {
+                    #expect(chunks().count == limit && text.hasPrefix(chunks().joined()))
+                }
+            }
+        }
+    }
+
+    @Test func axTypeRequiresStableSelectionAndValueAtTheSetter() {
+        // Angstrom sign and A-ring compare equal as Swift Strings, with distinct UTF-16.
+        for change in ["none", "same length", "canonical", "missing", "late missing", "old selection",
+                       "value", "canonical value", "focus", "range", "unavailable value", "missing range"] {
+            let (ex, poster) = privateDrive(front: { 42 })
+            ex.axTypeSettleTimeout = 0
+            var writes = 0, reads = 0, late = false, focused = true
+            var field = Executor.AXTextField(readValue: {
+                if writes > 0 { return "AXB" }
+                if late {
+                    if change == "value" { return "ZÅB" }
+                    if change == "canonical value" { return "A\u{212B}B" }
+                    if change == "unavailable value" { return nil }
+                }
+                return "AÅB"
+            }, isSettable: { _ in late = true; return true }, set: { _, _ in writes += 1; return true })
+            field.readRange = {
+                change == "missing range" ? nil : NSRange(location: change == "range" && late ? 0 : 1, length: 1)
+            }
+            field.readSelection = {
+                reads += 1
+                if change == "missing" || (change == "late missing" && reads > 1) { return nil }
+                if change == "old selection" && reads == 1 { return "Z" }
+                if reads > 1 {
+                    if change == "same length" { return "Z" }
+                    if change == "canonical" { return "\u{212B}" }
+                    if change == "focus" { focused = false }
+                }
+                return "Å"
+            }
+            let out = ex.typeIntoElement("X", pid: 42, mapping: nil, focus: { true },
+                matchesFocus: { focused }, axInsert: { ex.axType("X", field: field, planned: []) { focused } },
+                clickCenter: { Issue.record("Unexpected click"); return ExecOutcome(ok: false, via: "none") })
+            #expect(out.ok == (change == "none"))
+            #expect(writes == (change == "none" ? 1 : 0))
+            #expect(poster.log.isEmpty)
+            if change != "none" { #expect(out.error == "stale_target") }
+        }
+    }
+
+    @Test func axTypeRejectsBrokenUTF16BoundariesBeforeWriting() {
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
+        ex.axTypeSettleTimeout = 0
+        for (start, count) in [(1, 2), (2, 0), (1, 1), (2, 1), (3, 2), (NSNotFound, 0), (1, Int.max)] {
+            let valid = start == 1 && count == 2
+            var writes = 0
+            var field = Executor.AXTextField(readValue: { writes == 0 ? "A😀B" : "AXB" },
+                isSettable: { _ in true }, set: { _, _ in writes += 1; return true })
+            field.readRange = { NSRange(location: start, length: count) }
+            field.readSelection = { count == 0 ? "" : "😀" }
+            let result = ex.axType("X", field: field, planned: [])
+            #expect(writes == (valid ? 1 : 0))
+            #expect(valid ? result?.ok == true : result?.error == "stale_target")
+        }
+    }
+
+    @Test func axTypeSelectAllRejectsCanonicallyEquivalentReplacement() throws {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        ex.axTypeSettleTimeout = 0
+        for change in ["none", "canonical", "during capability check", "focus"] {
+            var value = "Å", writes = 0, focused = true
+            var field = Executor.AXTextField(readValue: { value }, isSettable: { attribute in
+                if attribute == kAXSelectedTextAttribute {
+                    if change == "during capability check" { value = "B" }
+                    if change == "focus" { focused = false }
+                }
+                return true
+            }, set: { _, text in writes += 1; value = text; return true })
+            field.readRange = { NSRange(location: 0, length: 1) }
+            field.readSelection = { value }
+            field.setRange = { _ in true }
+            _ = ex.selectAll(field: field, pid: 42, planned: []) { _ in focused }
+            let selection = try #require(ex.selectedAll)
+            if change == "canonical" { value = "\u{212B}" }
+            let out = ex.replaceSelection(selection, text: "X", pid: 42, requested: nil, planned: [])
+            #expect(out.ok == (change == "none"))
+            #expect(writes == (change == "none" ? 1 : 0))
+        }
+    }
+
+    @Test func axTypeUncertainSetterNeverReplaysThroughKeys() {
+        for axOnly in [false, true] {
+            for acknowledged in [false, true] {
+                for visibleAfter in [1, 3, 4, 100] {
+                    let (ex, poster) = privateDrive(front: { 42 })
+                    ex.axTypeSettleTimeout = 0.02  // three reads, no real delay
+                    ex.axTypeSleep = { _ in }
+                    var sets = [String](), polls = 0
+                    var field = Executor.AXTextField(
+                        readValue: {
+                            if sets.isEmpty { return "AB" }
+                            polls += 1
+                            return polls >= visibleAfter ? "AXB" : "AB"
+                        },
+                        isSettable: { _ in true },
+                        set: { attribute, _ in sets.append(attribute); return acknowledged }
+                    )
+                    field.readRange = { NSRange(location: 1, length: 0) }
+                    let result = ex.typeIntoElement("X", pid: 42, mapping: nil, focus: { true }, axOnly: axOnly,
+                        matchesFocus: { true }, axInsert: { ex.axType("X", field: field, planned: []) },
+                        clickCenter: { Issue.record("Unexpected click"); return ExecOutcome(ok: false, via: "none") })
+                    #expect(sets == [kAXSelectedTextAttribute])
+                    #expect(poster.log.isEmpty)
+                    if acknowledged && visibleAfter <= 3 {
+                        #expect(result.ok && result.via == "ax-insert")
+                    } else {
+                        #expect(!result.ok && result.error == "insertion_unverified")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func axTypeDoesNotRewriteAnUnreadableOrNonemptyField() {
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
+        ex.axTypeSettleTimeout = 0
+        for before: String? in [nil, "AB", "a😀b"] {
+            var writes = 0
+            var field = Executor.AXTextField(
+                readValue: { before }, isSettable: { $0 == kAXValueAttribute },
+                set: { _, _ in writes += 1; return true }
+            )
+            field.readRange = { NSRange(location: 1, length: 0) }
+            let result = ex.axType("X", field: field, planned: [])
+            #expect(writes == 0 && result?.ok != true)
+        }
+    }
+
+    @Test func axTypeDoesNotOverwriteAFieldThatStoppedBeingEmpty() {
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
+        ex.axTypeSettleTimeout = 0
+        var reads = 0, writes = 0
+        let field = Executor.AXTextField(
+            readValue: { reads += 1; return reads == 1 ? "" : "New draft" },
+            isSettable: { $0 == kAXValueAttribute },
+            set: { _, _ in writes += 1; return true }
+        )
+        let result = ex.axType("X", field: field, planned: [])
+        #expect(writes == 0 && result?.error == "stale_target")
+    }
+
+    @Test func axTypeAnUnrelatedEditCannotConfirmExistingText() {
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
+        ex.axTypeSettleTimeout = 0
+        var wrote = false
+        var field = Executor.AXTextField(
+            readValue: { wrote ? "hello!" : "hello" },
+            isSettable: { $0 == kAXSelectedTextAttribute },
+            set: { _, _ in wrote = true; return true }
+        )
+        field.readRange = { NSRange(location: 5, length: 0) }
+        let result = ex.axType("hello", field: field, planned: [])
+        #expect(wrote && result?.ok == false && result?.error == "insertion_unverified")
+    }
+
+    @Test func axTypeRequiresAnExactEditWhenAppendingDuplicateText() {
         let ex = Executor(mode: .background, poster: RecordingPoster())
         ex.axTypeSettleTimeout = 0.02
         ex.axTypeSleep = { _ in }
 
         // Field already contains "hello"; if AXValue stays "hello!" without adding a second "hello", do not falsely accept.
         var changed = false
-        let field = Executor.AXTextField(
+        var field = Executor.AXTextField(
             readValue: { changed ? "hello!" : "hello" },
-            isSettable: { $0 == kAXValueAttribute },
+            isSettable: { $0 == kAXSelectedTextAttribute },
             set: { _, _ in changed = true; return true }
         )
-        #expect(ex.axType("hello", field: field, planned: []) == nil)
+        field.readRange = { NSRange(location: 5, length: 0) }
+        #expect(ex.axType("hello", field: field, planned: [])?.error == "insertion_unverified")
 
         // When it truly appends a second "hello", accept it.
         var appended = false
-        let okField = Executor.AXTextField(
+        var okField = Executor.AXTextField(
             readValue: { appended ? "hellohello" : "hello" },
-            isSettable: { $0 == kAXValueAttribute },
+            isSettable: { $0 == kAXSelectedTextAttribute },
             set: { _, _ in appended = true; return true }
         )
+        okField.readRange = field.readRange
         let out = ex.axType("hello", field: okField, planned: [])
-        #expect(out?.ok == true && out?.via == "ax-value")
+        #expect(out?.ok == true && out?.via == "ax-insert")
     }
 }

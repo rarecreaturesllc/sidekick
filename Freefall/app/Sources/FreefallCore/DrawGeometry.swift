@@ -55,10 +55,14 @@ public enum DrawGeometry {
             let a = g(n[0], n[1]), b = g(n[2], n[3])
             return DrawPlacement(rect: bounding([a, b]), points: [a, b], anchor: label(forArrowFrom: a, to: b))
         case .stroke:
+            guard n.count.isMultiple(of: 2), (4...2 * DrawLimits.maxStrokePoints).contains(n.count) else { return nil }
             let pts = stride(from: 0, to: n.count - 1, by: 2).map { g(n[$0], n[$0 + 1]) }
             return DrawPlacement(rect: bounding(pts), points: pts)
         case .pen, .marker:
-            guard n.count >= 4 else { return nil }
+            // Public specs can bypass the parser. At most 65 signed 32-bit
+            // terms per axis cannot overflow a 64-bit coordinate accumulator.
+            guard n.count.isMultiple(of: 2), (4...2 + 2 * DrawLimits.maxInkMoves).contains(n.count),
+                  n.allSatisfy({ Int32(exactly: $0) != nil }) else { return nil }
             var x = n[0], y = n[1]
             var pts = [g(x, y)]
             for j in stride(from: 2, to: n.count - 1, by: 2) {

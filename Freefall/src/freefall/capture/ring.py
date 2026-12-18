@@ -67,6 +67,18 @@ class FrameRing:
             return self._frames[-1] if self._frames else None
 
     @property
+    def target_version(self) -> tuple:
+        """Epoch for cached screen coordinates. Equal timestamps can hide a
+        changed frame. A display remap can also move identical pixels."""
+        with self._lock:
+            if not self._frames:
+                return ()
+            f = self._frames[-1]
+            d = f.display
+            return (self.changes, f.width, f.height,
+                    (d.display_id, d.x, d.y, d.width_pt, d.height_pt, d.scale) if d else None)
+
+    @property
     def seq(self) -> int:
         return self._seq
 

@@ -590,6 +590,7 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
     public var cmd_id: String?
     public var summary: String
     public var countdown_s: Double
+    public var recheck_return: Bool? = nil
     public init(confirmID: String, cmdID: String?, summary: String, countdown: Double) {
         self.confirm_id = confirmID
         self.cmd_id = cmdID
@@ -638,6 +639,8 @@ public struct NamedRoutine: Codable, Equatable, Sendable {
 
 public struct TaskUpdated: Codable, Equatable, Sendable {
     public var routine: RoutinePlan? = nil
+    public var needs_input: Bool? = nil
+    public var click_sent: Bool? = nil
     public var task_id: String
     public var state: String
     public var title: String
@@ -674,6 +677,8 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
         }
         origin = try? c.decode(String.self, forKey: .origin)
         routine = try? c.decode(RoutinePlan.self, forKey: .routine)
+        needs_input = try? c.decode(Bool.self, forKey: .needs_input)
+        click_sent = try? c.decode(Bool.self, forKey: .click_sent)
     }
 }
 

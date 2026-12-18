@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Combine
 import FreefallClient
+import FreefallCore
 import ScreenCaptureKit
 
 /// A separate, opt-in local context stream. No microphone, screen frames or files.
@@ -10,12 +11,34 @@ import ScreenCaptureKit
   private var stream: SCStream?
   private var output: SoundOutput?
   private var session = UUID()
+  private var owner: ProcessIdentity?
+
+  // Match Freefall's bundle, name, then executable priority. A tie at the
+  // winning priority cannot safely identify a single audio stream.
+  private static func resolve(_ target: String) throws -> ProcessIdentity? {
+    guard !target.isEmpty else { return nil }
+    let pid: Int32
+    if let explicit = Int32(target) { pid = explicit }
+    else {
+      let query = target.lowercased()
+      let apps = NSWorkspace.shared.runningApplications
+      var matches = apps.filter { $0.bundleIdentifier?.lowercased() == query }
+      if matches.isEmpty { matches = apps.filter { $0.localizedName?.lowercased() == query } }
+      if matches.isEmpty { matches = apps.filter { $0.executableURL?.lastPathComponent.lowercased() == query } }
+      guard matches.count <= 1 else { throw SoundError.ambiguous }
+      guard let app = matches.first, !app.isTerminated else { throw SoundError.target }
+      pid = app.processIdentifier
+    }
+    guard pid != getpid(), let id = ProcessIdentity.of(pid) else { throw SoundError.target }
+    return id
+  }
 
   func start(target: String) async throws {
     stop()
     let id = session
     status = "Connecting audio…"
     do {
+      let intended = try Self.resolve(target)
       let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
       guard session == id else { throw CancellationError() }
       try Task.checkCancellation()
@@ -27,12 +50,10 @@ import ScreenCaptureKit
         filter = SCContentFilter(display: display, excludingApplications:
           content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
       } else {
-        // Match Freefall's target by PID, bundle or exact name. Never widen a missing target.
-        let pid = Int32(target) ?? Apps.find(target)?.processIdentifier
-        guard let pid, pid != getpid(),
-          let app = content.applications.first(where: { $0.processID == pid }),
+        guard let intended, ProcessIdentity.of(intended.pid) == intended,
+          let app = content.applications.first(where: { $0.processID == intended.pid }),
           content.windows.contains(where: {
-            $0.owningApplication?.processID == pid && $0.isOnScreen && $0.windowLayer == 0
+            $0.owningApplication?.processID == intended.pid && $0.isOnScreen && $0.windowLayer == 0
           }) else { throw SoundError.target }
         filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
       }
@@ -62,6 +83,8 @@ import ScreenCaptureKit
         throw CancellationError()
       }
       try Task.checkCancellation()
+      if let intended, ProcessIdentity.of(intended.pid) != intended { throw SoundError.changed }
+      owner = intended
       status = target.isEmpty ? "Listening to system audio" : "Listening to \(target)"
     } catch {
       if id == session {
@@ -76,20 +99,32 @@ import ScreenCaptureKit
     session = UUID()
     output?.clear()
     output = nil
+    owner = nil
     stream?.stopCapture(completionHandler: nil)
     stream = nil
     status = ""
   }
 
-  func snapshot() -> Data? { output?.snapshot() }
+  // Screen capture can rebind on relaunch. Check every turn, including
+  // silent ones, against that exact process lifetime before writing a clip.
+  func snapshot(target: String, bound: ProcessIdentity?) throws -> Data? {
+    if target.isEmpty {
+      guard bound == nil, owner == nil else { throw SoundError.changed }
+    } else {
+      guard let owner, bound == owner, ProcessIdentity.of(owner.pid) == owner else { throw SoundError.changed }
+    }
+    return output?.snapshot()
+  }
 }
 
 private enum SoundError: LocalizedError {
-  case display, target, format
+  case display, target, format, ambiguous, changed
   var errorDescription: String? {
     switch self {
     case .display: "Connect a display to include system audio."
     case .target: "Show the selected app’s window to include its audio."
+    case .ambiguous: "Several apps match. Use a unique bundle ID or process ID for app audio."
+    case .changed: "Couldn’t verify the shared app for audio. Restart Live."
     case .format: "Couldn’t read system audio. Restart Live or turn audio off."
     }
   }

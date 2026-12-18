@@ -22,6 +22,7 @@ import Testing
         let c = ScreenCapturer(options: CaptureOptions(), clock: SessionClock()) { box.frames.append($0) }
         c.display = SecureFieldMaskTests.area
         c.fullDisplay = SecureFieldMaskTests.area
+        c.activeGeometry = { $0 == SecureFieldMaskTests.area.id ? SecureFieldMaskTests.area : nil }
         c.secureFields = { _ in .mask([]) }
         let now = c.clock.now()
         c.lastCallback = now - quiet
@@ -37,6 +38,26 @@ import Testing
 
     /// Wait until what the capture queue was given has run.
     func drain(_ c: ScreenCapturer) { c.queue.sync {} }
+
+    @Test func unchangedPixelsDoNotAuthorizeAnOldDisplayOrigin() throws {
+        let (c, _) = try capturer(quiet: 2)
+        let image = try SecureFieldMaskTests.white()
+        let start = c.fullDisplay
+        #expect(c.geometry(of: image, displayTime: nil) == start)
+        for dx in [-2000.0, 2048, 0] {
+            var moved = start
+            moved.x += dx
+            moved.y -= dx / 2
+            c.activeGeometry = { [moved] id in id == moved.id ? moved : nil }
+            let generation = c.filterGeneration
+            #expect(c.geometry(of: image, displayTime: nil) == nil)
+            #expect(c.filterGeneration != generation)
+            #expect(c.geometry(of: image, displayTime: nil) == moved)
+        }
+        c.activeGeometry = { _ in nil }
+        #expect(c.geometry(of: image, displayTime: nil) == nil)
+        #expect(c.geometry(of: image, displayTime: nil) == nil)
+    }
 
     @Test func aSilentStreamGetsAFreshPictureAsAHeartbeat() throws {
         let (c, box) = try capturer(quiet: 1.5)

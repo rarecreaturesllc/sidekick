@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -265,7 +266,7 @@ class Session:
         self.modes = {"dry-run"}
         self.consent = False
         self._publish_lock = asyncio.Lock()
-        self._published_tasks: dict[int, tuple[str, bool, bool]] = {}
+        self._published_tasks: dict[int, tuple[str, bool, bool, bool]] = {}
         self._last_note_id = 0
         self.serial = 0
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
@@ -517,16 +518,15 @@ class Session:
         kind, ts, seq = HEADER.unpack_from(msg)
         if not math.isfinite(ts) or ts < 0:
             raise ValueError("invalid timestamp")
-        payload = msg[HEADER.size :]
-        if kind == 2 and self.live is not None:
-            if len(payload) % 2:
-                raise ValueError("invalid PCM16")
-            self.live.feed_audio(payload)
-            return
         if kind == 2:
+            payload = msg[HEADER.size :]
             if len(payload) % 2:
-                self.drop_audio()
+                if self.live is None:
+                    self.drop_audio()
                 raise ValueError("invalid PCM16")
+            if self.live is not None:
+                self.live.feed_audio(payload)
+                return
             if self.audio_overflow:
                 return  # past the cap: dropped until input.audio.end, which says so
             if len(self.audio) + len(payload) > 24000 * 2 * MAX_TALK_S:
@@ -540,13 +540,13 @@ class Session:
             return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
-        # An exact heartbeat can share the last accepted JPEG and its decoded
-        # dimensions. The privacy mask and observation time can still change.
-        payload = bytes(payload)
+        # Compare before slicing. Reuse only identical JPEGs and always recheck the privacy mask.
+        msg = bytes(msg)
         previous = self._validated_jpeg
-        if previous is not None and payload == previous[0]:
+        if previous is not None and len(msg) == HEADER.size + len(previous[0]) and msg.endswith(previous[0]):
             payload, w, h = previous
         else:
+            payload = msg[HEADER.size :]
             try:
                 image = Image.open(BytesIO(payload), formats=["JPEG"])
             except Image.DecompressionBombError as exc:
@@ -814,8 +814,9 @@ class Session:
                 # never half of it.
                 self.note_frames_held(d.get("frames_held"))
                 self.state.pop("ax_focus", None)
-                # The same for the front app's bundle id: a report without
+                # The same for the front app name and bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
+                self.state.pop("frontmost_app", None)
                 self.state.pop("frontmost_bundle", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
@@ -920,8 +921,8 @@ class Session:
         )
 
     def describe_mcp(self, t):
-        """`describe` plus `outcome`, for MCP clients only (the app's
-        task.updated schema stays as it is): how a finished task ended.
+        """`describe` plus `outcome` for MCP clients. The app receives
+        the equivalent needs_input flag on a completed question.
         "needs_input" when its last run ended on a question to the user (a
         say line, public #1164): the caller should bring the question back,
         not read the task as done. "completed", "stopped", and None while it
@@ -935,11 +936,11 @@ class Session:
             d["outcome"] = None
         return d
 
-    async def publish_tasks(self, completed=None, candidate=None):
+    async def publish_tasks(self, completed=None, candidate=None, *, click_sent=False):
         if self.ws is None:
             return
         # One connection per session: send each task once, then only when its
-        # state, stopped flag, origin or notes change. Titles never change, and
+        # state, stopped flag, origin, question or notes change. Titles never change, and
         # a new note invalidates its task even when nothing else did.
         async with self._publish_lock:
             for note_id, key in self.tasks.note_targets_since(self._last_note_id):
@@ -947,11 +948,15 @@ class Session:
                     self._published_tasks.pop(key, None)
                 self._last_note_id = note_id
             for t in self.tasks.list():
-                version = (t.status, t.id in self.stopped, t.id in self.user_tasks)
+                version = (t.status, t.id in self.stopped, t.id in self.user_tasks, t.id in self.asked)
                 routine = t.id == completed and candidate is not None
                 if not routine and self._published_tasks.get(t.id) == version:
                     continue
                 data = self.describe(t)
+                if click_sent and t.id == completed and data["state"] == "stopped" and data["origin"] == "user":
+                    data["click_sent"] = True
+                if data["state"] == "done" and t.id in self.asked:
+                    data["needs_input"] = True
                 if routine and data["state"] == "done":
                     # Always sent, even when "done" already went out without it.
                     data["routine"] = candidate.payload()
@@ -1103,7 +1108,7 @@ class Session:
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
-        if routine is None and key is None and provider is None:
+        if routine is None and key is None and provider is None and os.environ.get("SIDEKICK_ROUTED") != "1":
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
             front = self.state.get("frontmost_app")
@@ -1217,6 +1222,7 @@ class Session:
             await self.publish_tasks()
 
     async def plan(self, b, t, routine=None):
+        click_sent = False
         candidate = None
         try:
             await self.publish_tasks()
@@ -1269,6 +1275,14 @@ class Session:
                 self.stopped.add(t.id)
                 log(f"task {t.id} {result.status}: {message}")
                 await self.emit("error", code=result.status, message=message)
+                # Only task bookkeeping may precede a bounded click. Its effect remains unknown.
+                timings = getattr(result, "timings", ())
+                click_sent = (
+                    result.status == "unverified" and len(timings) >= 1
+                    and timings[-1].extra.get("bounded_click_ack") is True
+                    and self.sent_cmd_id is not None and timings[-1].extra.get("cmd_id") == self.sent_cmd_id
+                    and all(step.extra.get("task_owner") == t.id for step in timings[:-1])
+                )
         except TimeoutError:
             message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
             self.stopped.add(t.id)
@@ -1288,7 +1302,7 @@ class Session:
             await self.task_crashed(t, exc)
         self.tasks.done(t.id)
         self.current = None
-        await self.publish_tasks(t.id, candidate)
+        await self.publish_tasks(t.id, candidate, click_sent=click_sent)
         await self.label("Listening")
 
     async def task_crashed(self, t, exc: Exception) -> None:

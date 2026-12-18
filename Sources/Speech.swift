@@ -38,7 +38,7 @@ enum DictationAudio {
 
   // Keep the 450 ms of context used by Handy's offline detector. This only
   // removes near-digital silence at the edges. Never splice out a spoken pause.
-  static func utterance(_ samples: [Float]) -> [Float] {
+  static func utterance(_ samples: [Float], live: Bool = false) -> [Float] {
     let frame = rate / 50  // 20 ms
     let context = rate * 450 / 1000
     return samples.withUnsafeBufferPointer { pcm in
@@ -56,9 +56,60 @@ enum DictationAudio {
       while first + frame <= end && !active(first) { first += frame }
       while end - frame >= first && !active(end - frame) { end -= frame }
       guard end - first >= 3 * frame else { return [] }
+      if live {
+        // A resampled DC step can ring at both edges of otherwise silent
+        // audio. Require three adjacent changing windows somewhere in the turn.
+        var run = 1, cursor = first + frame
+        while cursor + frame <= end && run < 3 {
+          run = active(cursor) ? run + 1 : 0
+          cursor += frame
+        }
+        guard run == 3 else { return [] }
+      }
       let range = max(0, first - context)..<min(pcm.count, end + context)
       return range.count == samples.count ? samples : Array(pcm[range])
     }
+  }
+
+  // One soft leading fragment, followed by a gap and a stronger onset.
+  // Never splice, amplify or replace the audio used for the primary decode.
+  static func detachedLead(_ pcm: [Float]) -> Range<Int>? {
+    let n = rate / 50
+    return pcm.withUnsafeBufferPointer { buffer in
+      guard let p = buffer.baseAddress else { return nil }
+      var first = -1, last = -1, active = 0
+      var onset: Int?
+      var peak = 0.0
+      for i in 0..<min(350, pcm.count / n) {
+        var sum: Float = 0, squares: Float = 0
+        vDSP_sve(p + i*n, 1, &sum, vDSP_Length(n))
+        vDSP_svesq(p + i*n, 1, &squares, vDSP_Length(n))
+        let mean = Double(sum) / Double(n)
+        let rms = sqrt(max(0, Double(squares) / Double(n) - mean * mean))
+        guard rms >= 0.0029 else { continue }
+        if first < 0 { first = i }
+        if last >= 0 && i-last-1 >= 22 {
+          guard i-last-1 <= 112, active >= 3 else { return nil }
+          if onset == nil { onset = i }
+          guard let onset, i - onset < 8 else { return nil }
+          guard rms >= max(0.010, 2 * peak) else { continue }
+          return max(0, first-8)*n..<min(pcm.count, (i+110)*n)
+        }
+        guard rms <= 0.018, i-first < 45 else { return nil }
+        peak = max(peak, rms)
+        last = i
+        active += 1
+      }
+      return nil
+    }
+  }
+
+  // A short control can start at the first frame in a trimmed tail. Give
+  // the offline decoder onset context without changing a normal utterance.
+  static func controlInput(_ tail: [Float]) -> [Float] {
+    let samples = utterance(tail, live: true)
+    guard !samples.isEmpty else { return [] }
+    return [Float](repeating: 0, count: rate * 120 / 1000) + samples
   }
 
   // FluidAudio rejects less than 300 ms. Like Handy, pad very short utterances
@@ -153,6 +204,8 @@ final class Resampler {
     // Without downmix AVAudioConverter can silently discard the second microphone channel.
     if source.channelCount > 1 && destination.channelCount == 1 { c.downmix = true }
   }
+
+  func reset() { converter.reset() }
 
   func convert(_ input: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
     guard input.format == converter.inputFormat else { throw VoiceError.audio }
@@ -332,25 +385,286 @@ final class LivePreview {
   }
 }
 
+// Meter the converted mono stream in fixed windows. Tap sizes vary by device.
+// Exclude DC from the gate, but keep the original samples for both decoders.
+struct MeterWindows {
+  static let length = DictationAudio.rate / 50
+  static let duration = Double(length) / Double(DictationAudio.rate)
+  private var floor = 0.0
+  private var observations = 0, hold = 0, silence = 0
+
+  // The capture already holds a contiguous copy. Visit newly completed windows
+  // once, including any partial window left by the previous tap. Automatic
+  // turns and idle trims remove only whole windows. Manual edits reset both.
+  mutating func process(_ samples: [Float], adding count: Int, gain: Double, into levels: inout [Double]) {
+    let n = Self.length
+    let first = (samples.count - count) / n, end = samples.count / n
+    guard first < end else { return }
+    levels.reserveCapacity(end - first)
+    samples.withUnsafeBufferPointer { pcm in
+      let start = pcm.baseAddress!
+      for i in first..<end {
+        let p = start + i * n
+        var sum: Float = 0, squares: Float = 0
+        vDSP_sve(p, 1, &sum, vDSP_Length(n))
+        vDSP_svesq(p, 1, &squares, vDSP_Length(n))
+        let mean = Double(sum) / Double(n)
+        let rms = sqrt(max(0, Double(squares) / Double(n) - mean * mean))
+        levels.append(level(min(1, sqrt(5 * gain * rms)), p, mean: Float(mean)))
+      }
+    }
+  }
+
+  // A fan can keep the endpoint open indefinitely. Learn only from similar,
+  // low-energy windows without a distinct voice or a sharp keyboard impact.
+  // Only the gate sees silence. Both decoders still receive the original PCM.
+  private mutating func level(_ raw: Double, _ p: UnsafePointer<Float>, mean: Float) -> Double {
+    // Learn across the release threshold. A background hovering around
+    // 0.12 would otherwise repeatedly erase the estimate and block a cut.
+    if raw < 0.10 {
+      silence = min(9, silence + 1)
+      if silence == 9 { observations = 0; floor = 0; hold = 0 }
+      if observations == 4 && raw >= 0.075 { floor += 0.25 * (raw - floor) }
+      return raw
+    }
+    silence = 0
+    let (voiced, broad, peak) = Self.analyze(p, mean: mean)
+    let impact = broad && peak > 0.39
+    let steady = !voiced && peak < 0.55 && raw < 0.45 && (!impact || abs(raw - floor) < 0.2 * floor)
+    if observations < 4 {
+      if steady {
+        if abs(raw - floor) > 0.36 * floor { observations = 0 }
+        observations += 1
+        floor += (raw - floor) / Double(observations)
+      } else if voiced { observations = 0 }
+      return observations == 4 ? 0 : raw
+    }
+    if voiced || (raw >= max(0.38, 1.4 * floor) && (!broad || raw > 0.6) && !impact) {
+      // A single impulse plus its tail must fall short of a 120 ms control.
+      // Extend to 100 ms of unvoiced syllables after a second voice window.
+      hold = hold == 0 ? 3 : 5
+      return raw
+    }
+    if steady || (raw <= 1.5 * floor && peak < 0.41) {
+      floor += (raw - floor) * (raw > floor ? 0.35 : 0.16)
+    }
+    if hold > 0 { hold -= 1; return raw }
+    return 0
+  }
+
+  // Test for a repeating waveform at 100–500 Hz. Relative second-difference
+  // energy distinguishes broadband noise. A single 5 ms peak suggests impact.
+  private static func analyze(_ p: UnsafePointer<Float>, mean: Float) -> (Bool, Bool, Float) {
+    withUnsafeTemporaryAllocation(of: Float.self, capacity: length) { buffer in
+      let centered = buffer.baseAddress!, step = length / 4
+      var energy: Float = 0, peak: Float = 0, rough: Float = 0
+      for start in stride(from: 0, to: length, by: step) {
+        var bucket: Float = 0
+        for i in start..<min(length, start + step) {
+          let x = p[i] - mean
+          centered[i] = x
+          bucket += x * x
+          if i >= 2 {
+            let d = x - 2 * centered[i - 1] + centered[i - 2]
+            rough += d * d
+          }
+        }
+        energy += bucket
+        peak = max(peak, bucket)
+      }
+      guard energy > 0 else { return (false, false, 0) }
+      func correlation(_ lag: Int) -> Float {
+        var dot: Float = 0
+        vDSP_dotpr(centered, 1, centered + lag, 1, &dot, vDSP_Length(length - lag))
+        return dot
+      }
+      let texture = rough / energy
+      let voice = correlation(1) <= 0.984 * energy && (texture < 0.045 || (texture <= 1.5 &&
+        stride(from: length / 10, through: length / 2, by: 2).contains {
+          correlation($0) > 0.65 * energy * Float(length - $0) / Float(length)
+        }))
+      return (voice, texture > 1.25, peak / energy)
+    }
+  }
+}
+
 // Count actual audio duration, not main-queue callback spacing. Meter levels
 // are sqrt(5 * RMS), so the start and release gates are about -43 and -51 dBFS.
 struct LiveEndpoint {
+  typealias LiveOwner = (turn: UUID?, operation: UUID, busy: Bool)
+  enum MissedAction: Equatable { case cancelWork, revokeSpeech }
+
+  static func missedAction(_ owner: LiveOwner, current: LiveOwner?, token: Int, generation: Int,
+                           epoch: Int, currentEpoch: Int) -> MissedAction? {
+    guard let current, owner == current, token == generation, epoch == currentEpoch else { return nil }
+    return owner.busy ? .cancelWork : .revokeSpeech
+  }
+
+  // Short background bursts can decode as a hesitation. Apply this only
+  // to an automatic microphone turn, never an edit or a longer request.
+  static func isHesitation(_ text: String) -> Bool {
+    guard text.utf8.count <= 40 else { return false }
+    let parts = text.lowercased().split { $0.isWhitespace || $0.isPunctuation }
+    if parts == ["oh", "yeah"] { return true }
+    return parts.allSatisfy { ["oh", "ah", "uh", "um", "umm", "hmm", "mm", "mmm"].contains($0) }
+  }
+
+  // A cut after "do not" must not turn the immediate continuation into an
+  // instruction. Bind the veto to capture order, even across queued decodes.
+  struct NegativePrefix {
+    private var pending: (generation: Int, segment: Int, limit: TimeInterval)?
+
+    static func standalone(_ text: String) -> String? {
+      guard text.utf8.count <= 40 else { return nil }
+      var key = text.lowercased().replacingOccurrences(of: "’", with: "'")
+      while let last = key.last, ".!,?… ".contains(last) { key.removeLast() }
+      switch key {
+      case "do not", "don't", "never", "please do not", "please don't": return key
+      default: return nil
+      }
+    }
+
+    // A second decode is evidence of a dropped negative only when every
+    // remaining word matches the whole primary request in order.
+    static func contradicts(_ request: String, replay: String) -> Bool {
+      func words(_ text: String) -> [Substring] {
+        text.lowercased().replacingOccurrences(of: "’", with: "'")
+          .trimmingCharacters(in: CharacterSet(charactersIn: ".!,?… ")).split(whereSeparator: \.isWhitespace)
+      }
+      let primary = words(request), secondary = words(replay)
+      let extra = secondary.count - primary.count
+      guard !primary.isEmpty, (1...3).contains(extra),
+            secondary.dropFirst(extra).elementsEqual(primary) else { return false }
+      return standalone(secondary.prefix(extra).joined(separator: " ")) != nil
+    }
+
+    mutating func notice(_ text: String, token: Int, part: Int, next: Int,
+                         automatic: Bool, onset: TimeInterval?, trailingQuiet: TimeInterval) -> String? {
+      let owner = pending
+      pending = nil
+      guard automatic else { return nil }
+      if let key = Self.standalone(text) {
+        pending = (token, next, max(1, 2.25 - trailingQuiet))
+        return "I heard “\(key)”. Please repeat your complete request."
+      }
+      guard let owner, owner.generation == token, owner.segment == part, let onset, onset < owner.limit,
+            !LiveRouter.route(text).isSafetyControl else { return nil }
+      return "I heard a split request. Please repeat the whole instruction."
+    }
+  }
+
   private var voiced: TimeInterval = 0
-  private var quiet: TimeInterval = 0
-  private var completed = false
+  private(set) var quiet: TimeInterval = 0
+  private(set) var completed = false
+  private var elapsed: TimeInterval = 0
+  private(set) var onset: TimeInterval?
+  private var releaseDelay: TimeInterval = 1.25
+  private var safety: LiveControl?
+  private var navigation: LiveRoute?
+  private var shortBurst = false
+  private var offlinePending = false
+  // A partial preview neither authorizes an edit nor proves what was said.
+  // A final preview can veto a delayed probe, even while the model runs.
+  private enum FinalCue: Equatable { case unknown, control(LiveControl), other }
+  private var finalCue = FinalCue.unknown
+
+  var quietForControl: Bool { quiet >= 1.25 }
+  // A short burst stops counting as voiced before the offline probe starts.
+  var awaitingShortControl: Bool { !completed && offlinePending }
+
+  func permitsOfflineControl(_ control: LiveControl) -> Bool {
+    guard !completed, finalCue == .unknown || finalCue == .control(control) else { return false }
+    switch control {
+    case .stop, .stopListening, .pause, .cancel: return true
+    default: return false
+    }
+  }
+
+  mutating func takeOfflineControlCheck() -> Bool {
+    guard offlinePending, quiet >= 0.60 else { return false }
+    offlinePending = false
+    // Allow a quiet trailing syllable before the silence interval. The
+    // final command still needs 1.25 s of quiet and an independent decode.
+    return !completed && sinceVoice <= 1.05 && finalCue != .other
+  }
+  private var sinceVoice: TimeInterval = 0
+
+  /// Keep only a threshold bit while a short command's final cue catches up.
+  /// Never count this burst toward a later utterance or execute its preview.
+  mutating func cue(_ text: String, final: Bool) {
+    guard !completed else { return }
+    releaseDelay = 1.25
+    safety = nil
+    navigation = nil
+    if final { finalCue = .other }
+    guard final, text.utf8.count <= 160 else { return }
+    switch LiveRouter.route(text) {
+    case .control(let control):
+      switch control {
+      case .stop, .stopListening, .pause, .cancel:
+        finalCue = .control(control)
+        guard voiced >= 0.30 || (sinceVoice <= 0.50 && (voiced > 0 || shortBurst || sinceVoice == 0)) else { return }
+        releaseDelay = 0.24
+        safety = control
+      default: break
+      }
+    case .actions(let commands) where commands.count == 1 && commands.first?.descriptor.risk == .navigation:
+      releaseDelay = 0.68
+      navigation = .actions(commands)
+    default: break
+    }
+  }
+
+  /// An accelerated automatic turn requires the same independently decoded route.
+  /// Explicit completion and ordinary full turns need no preview match.
+  func permitsFinal(_ text: String) -> Bool {
+    guard completed else { return true }
+    if let safety { return LiveRouter.route(text) == .control(safety) }
+    if let navigation { return LiveRouter.route(text) == navigation }
+    return !shortBurst
+  }
+
   var hasVoice: Bool { voiced > 0 }
+  // Even a syllable below the voice threshold can negate a louder request.
+  var recentSound: Bool { elapsed > quiet && quiet < 2.25 }
 
   mutating func ingest(level: Double, duration: TimeInterval) -> Bool {
     guard !completed, duration.isFinite, duration > 0 else { return false }
+    // Count audio, independent of dispatch or recognition delays. A discarded
+    // short burst must not pin the start of a later request.
+    if level >= 0.19 && voiced == 0 { onset = elapsed }
+    elapsed += duration
+    // An intervening sound ends any pending short burst, including its cue.
+    if level >= 0.12 {
+      if voiced == 0 && quiet >= 0.20 { finalCue = .unknown }
+      offlinePending = false
+    }
+    // Sound after a gap revokes an earlier cue, including long voice bursts.
+    if level >= 0.12 && (shortBurst || (quiet > 0 && (safety != nil || navigation != nil))) {
+      shortBurst = false
+      cue("", final: false)
+    }
+    sinceVoice = level >= 0.19 ? 0 : sinceVoice + duration
     if level >= 0.19 {
       voiced += duration
       quiet = 0
     } else if level < 0.12 {
       quiet += duration
-      if voiced < 0.30 && quiet >= 0.20 { voiced = 0 }
-      if voiced >= 0.30 && quiet >= 1.25 { completed = true }
+      if voiced > 0 && voiced < 0.30 && quiet >= 0.20 {
+        shortBurst = voiced >= 0.12
+        offlinePending = shortBurst
+        voiced = 0
+        if !shortBurst { cue("", final: false) }
+      }
+      if quiet >= releaseDelay && (voiced >= 0.30 || (shortBurst && safety != nil)) {
+        completed = true
+      }
     } else {
       quiet = 0
+    }
+    if !completed && sinceVoice > 0.50 {
+      shortBurst = false
+      if safety != nil { cue("", final: false) }
     }
     return completed
   }
@@ -370,6 +684,13 @@ final class Capture {
   }
   private(set) var pipe = Capture.makePipe()
   private let preview: Bool
+  private let live: Bool
+  private var activeLanes: UInt8 = 0
+  private var meter = MeterWindows()
+  // Converted packets may run ahead of main-queue meter callbacks. Only
+  // acknowledged windows belong to an automatic turn or its preview.
+  private var observed: Int?
+  private var staleWindows = 0
   private var converter: Resampler?
   private var tapped = false
   private var stopped = false
@@ -377,12 +698,46 @@ final class Capture {
   private var failed = false
   private let lock = NSLock()
 
-  init(preview: Bool = true) {
+  init(preview: Bool = true, live: Bool = false) {
+    self.live = live
     self.preview = preview
     if !preview { pipe.continuation.finish() }
     // Reserve virtual capacity once. Growing the array on the tap thread can
     // copy many MB midway through a long recording. Leave room for a final tap.
     samples.reserveCapacity(DictationAudio.rate * (Self.maximumSeconds + 1))
+  }
+
+  // Called in meter delivery order. The tap can have already appended a
+  // second command. Publish its preview only after the segment has rotated.
+  @MainActor func consumeLiveWindow() -> Bool {
+    lock.withLock {
+      guard live, !stopped, !failed else { return false }
+      if staleWindows > 0 { staleWindows -= 1; return false }
+      let start = observed ?? 0, length = MeterWindows.length
+      guard samples.count - start >= length else { return false }
+      observed = start + length
+      if preview {
+        guard let chunk = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: UInt32(length)),
+              let channel = chunk.floatChannelData?[0] else {
+          pipe.continuation.finish(throwing: VoiceError.audio)
+          return true
+        }
+        chunk.frameLength = UInt32(length)
+        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress! + start, count: length) }
+        if case .dropped = pipe.continuation.yield(chunk) {
+          pipe.continuation.finish(throwing: VoiceError.audio)
+        }
+      }
+      return true
+    }
+  }
+
+  // A manual cut takes all samples, including any pending callbacks. Do not
+  // apply their old levels or a partial window to the next recording.
+  private func resetMeter() {
+    if live { staleWindows += (samples.count - (observed ?? 0)) / MeterWindows.length }
+    observed = nil
+    meter = MeterWindows()
   }
 
   // A manual correction commits the visible words. Switch both recognizers
@@ -392,36 +747,75 @@ final class Capture {
     let previous = lock.withLock {
       let previous = pipe.continuation
       pipe = next
+      // Explicit edits discard filter history. Ordinary turn splits are continuous.
+      converter?.reset()
+      resetMeter()
       samples.removeAll(keepingCapacity: true)
       return previous
     }
     previous.finish()
   }
 
+  // Only meter-acknowledged audio belongs to this segment. Queued packets
+  // have their own backlog bound and may contain the next command.
+  @MainActor var remainingLiveSeconds: TimeInterval {
+    lock.withLock {
+      let rate = DictationAudio.rate
+      return Double(max(0, Self.maximumSeconds * rate - (observed ?? 0))) / Double(rate)
+    }
+  }
+
   // Split a completed utterance atomically. The tap and converter stay running
   // while the previous turn is being recognized or acted on.
-  @MainActor func nextTurn() throws -> [Float] {
+  @MainActor func nextTurn(throughMeter: Bool = false) throws -> [Float] {
     let next = Self.makePipe()
     if !preview { next.continuation.finish() }
     var buffer: [Float] = []
     buffer.reserveCapacity(DictationAudio.rate * (Self.maximumSeconds + 1))
     let previous = try lock.withLock {
       guard !failed, !stopped else { throw VoiceError.audio }
+      let end: Int
+      if throughMeter {
+        guard let observed, observed > 0, observed <= samples.count,
+              observed <= Self.maximumSeconds * DictationAudio.rate else { throw VoiceError.audio }
+        end = observed
+        self.observed = 0
+      } else {
+        end = samples.count
+        resetMeter()
+      }
       let old = pipe.continuation
       pipe = next
       swap(&samples, &buffer)
+      if end < buffer.count {
+        samples.append(contentsOf: buffer[end...])
+        buffer.removeLast(buffer.count - end)
+      }
       return old
     }
     previous.finish()
     return buffer
   }
 
-  // Avoid decoding minutes of ambient sound before a short command. Keep a
-  // second of pre-roll for quiet consonants, trimming at most once per second.
-  @MainActor func trimWaitingAudio() {
+  @MainActor func shortControlTail() -> [Float] {
     lock.withLock {
-      if samples.count > DictationAudio.rate * 2 {
-        samples.removeFirst(samples.count - DictationAudio.rate)
+      guard !stopped, !failed else { return [] }
+      // Recent sound keeps at least three seconds across a trim. The
+      // 600 ms probe decision can read its full 1.25 s tail directly.
+      return Array(samples.prefix(observed ?? samples.count).suffix(DictationAudio.rate * 5 / 4))
+    }
+  }
+
+  // A false start may have been “don't”. Preserve it across a brief pause
+  // without counting it as new speech or growing the buffer on repeated noise.
+  @MainActor func trimWaitingAudio(recentSound: Bool = false) {
+    lock.withLock {
+      let rate = DictationAudio.rate
+      let heard = observed ?? samples.count
+      let keep = recentSound ? rate * 3 : rate
+      if heard > keep + rate {
+        if observed != nil { observed = keep }
+        samples.removeFirst(heard - keep)
       }
     }
   }
@@ -450,20 +844,21 @@ final class Capture {
         try node.installAudioTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] input, _ in
           guard let self else { return }
           let buffer = AVAudioPCMBuffer(copying: input)
-          level((try? append(buffer)) ?? -1, Double(buffer.frameLength) / buffer.format.sampleRate)
+          do { try append(buffer, metering: level) } catch { level(-1, 0) }
         }
         return
       }
     #endif
     node.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] input, _ in
       guard let self else { return }
-      level((try? append(input)) ?? -1, Double(input.frameLength) / input.format.sampleRate)
+      do { try append(input, metering: level) } catch { level(-1, 0) }
     }
   }
 
   @discardableResult
-  func append(_ input: AVAudioPCMBuffer) throws -> Double {
-    try lock.withLock {
+  func append(_ input: AVAudioPCMBuffer, metering: (Double, TimeInterval) -> Void = { _, _ in }) throws -> Double {
+    var levels = [Double]()
+    let packet: Double = try lock.withLock {
       guard !stopped, !failed, input.frameLength > 0 else { return 0 }
       do {
         // The converter may delay the final frames past stop. Check float input
@@ -473,6 +868,13 @@ final class Capture {
           let stride = input.stride
           for channel in 0..<Int(input.format.channelCount) {
             let data = channels[channel]
+            // Compensate the gate for a silent stereo lane only until both
+            // lanes have produced sound. Do not amplify the actual recording.
+            if live, input.format.channelCount == 2, activeLanes != 3 {
+              var peak: Float = 0
+              vDSP_maxmgv(data, stride, &peak, vDSP_Length(frames))
+              if peak > 0 { activeLanes |= 1 << channel }
+            }
             for i in 0..<frames where !data[i * stride].isFinite {
               throw VoiceError.audio
             }
@@ -488,11 +890,19 @@ final class Capture {
         var rms: Float = 0
         vDSP_rmsqv(channel, 1, &rms, vDSP_Length(buffer.frameLength))
         guard rms.isFinite else { throw VoiceError.audio }
+        // A stalled UI must not grow or copy an unbounded live backlog.
+        if live && samples.count - (observed ?? 0) + Int(buffer.frameLength) > Self.maximumSeconds * DictationAudio.rate {
+          throw VoiceError.audio
+        }
         samples.append(
           contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
-        if preview, case .dropped = pipe.continuation.yield(buffer) {
+        if preview, !live, case .dropped = pipe.continuation.yield(buffer) {
           // Never accept an incomplete preview as a final transcription.
           pipe.continuation.finish(throwing: VoiceError.audio)
+        }
+        if live {
+          let gain = activeLanes == 1 || activeLanes == 2 ? 2.0 : 1.0
+          meter.process(samples, adding: Int(buffer.frameLength), gain: gain, into: &levels)
         }
         return min(1, sqrt(Double(rms) * 5))
       } catch {
@@ -500,6 +910,13 @@ final class Capture {
         throw error
       }
     }
+    // Never call back into the session while holding the capture lock.
+    if live {
+      for level in levels { metering(level, MeterWindows.duration) }
+    } else {
+      metering(packet, Double(input.frameLength) / input.format.sampleRate)
+    }
+    return packet
   }
 
   @MainActor func stop() {

@@ -1973,6 +1973,14 @@ class SafetyGate:
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
+                elif self.live and self.platform == "macos":
+                    # A role, name or identifier cannot prove native ownership.
+                    # Only the existing editor newline exemption survives here.
+                    # A *missing* focus has its own floor above and may instead
+                    # qualify for the client's scoped, fresh AX check.
+                    if not (targets and cmd.verb == "press" and plain and not self.mouse_held(held)
+                            and all(editor_text_area(el, editor) and not element_dialog(el) for el in targets)):
+                        floor = "Return target needs review"
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.

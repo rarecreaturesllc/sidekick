@@ -1,0 +1,473 @@
+import Foundation
+
+/// Offline invariants. Does not request permissions or dispatch actions.
+@main enum LiveGrammarChecks {
+  static func verifySpeechTargets() {
+    let launch = UUID(), queued = UUID()
+    let click = LiveRoute.actions([.click("next page")])
+    let edit = LiveRoute.actions([.insert("sample")])
+    let recovery = LiveRoute.actions([.openApp("Safari"), .focusField("search")])
+    var targets = LiveSpeechTargets()
+    targets.submitted(launch, token: 3, automatic: true, destinationLead: true)
+    targets.submitted(queued, token: 3, automatic: true, destinationLead: false)
+    func review(_ action: LiveRoute, part: Int = 7, epoch: Int = 12, current: Int = 12,
+                token: Int = 3, gap: Double? = 0.23, automatic: Bool = true) -> LiveSpeechTargets.Decision {
+      targets.review(action, token: token, part: part, next: part + 1, epoch: epoch,
+                     current: current, automatic: automatic, onset: gap)
+    }
+    // An unrelated callback or a retired listener must leave the pending owner alone.
+    targets.failed(queued, token: 3, part: 4)
+    targets.failed(launch, token: 2, part: 4)
+    precondition(review(click, part: 4) == .admit)
+    targets.failed(launch, token: 3, part: 7)
+    let failed = targets
+    for gap: Double? in [nil, 0, 2.25.nextDown, 2.25, 2.25.nextUp, 8] {
+      for action in [click, edit, .planner, recovery, .control(.pause), .control(.stopListening)] {
+        targets = failed
+        let hold = (gap ?? 3) < 2.25 && action.requiresCurrentTarget
+        precondition(review(action, gap: gap) == (hold ? .repeatTarget : .admit))
+      }
+    }
+    for staleCount in 0...16 {
+      for next in [click, edit, recovery, .control(.stopListening), .control(.cancel)] {
+        targets = failed
+        precondition(review(.actions([.focusField("search")])) == .repeatTarget)
+        for n in 0..<staleCount {
+          precondition(review(edit, part: 8 + n, current: 13) == .stale)
+        }
+        precondition(review(next, part: 8 + staleCount, epoch: 13, current: 13)
+                     == (next == edit ? .repeatTarget : .admit))
+      }
+    }
+    targets = failed
+    targets.completedManualTurn()
+    precondition(review(edit) == .admit)
+    targets = failed
+    precondition(review(edit, token: 4) == .admit)
+    targets = failed
+    precondition(review(edit, automatic: false) == .admit)
+    for control in [LiveControl.stop, .pause, .stopListening, .cancel, .wait(nil)] {
+      targets = failed
+      precondition(review(.control(control), current: 13) == .admit)
+    }
+    targets = LiveSpeechTargets()
+    precondition(review(recovery, current: 13) == .stale)
+    precondition(review(click, part: 8, epoch: 13, current: 13) == .repeatTarget)
+  }
+
+  static func verifySpeechBoundaries() {
+    for head in ["Click go back", "Focus the search field", "Open Safari", "Zoom in", "Scroll down"] {
+      for lead in ["Stop listening", "Stop right there", "Turn your mic off", "Please pause",
+                   "Pause for now", "Cancel the task", "Never mind", "Hold on"] {
+        let control = LiveRouter.route(lead)
+        let pair = lead + ". " + head + "."
+        precondition(control.isSafetyControl && LiveRouter.route(pair, finalSpeech: true) == control)
+        for value in [pair, "Type " + pair, "Don't " + pair, "Say “" + pair + "”", pair + " Next.",
+                      lead + ". Type red apple.", lead + ". Resume.", lead + ". Click Send."] {
+          let base = LiveRouter.route(value)
+          precondition(base == LiveRouter.route(value, finalSpeech: false))
+          if value != pair { precondition(base == LiveRouter.route(value, finalSpeech: true)) }
+        }
+      }
+      for tail in ["Stop listening", "Stop now", "Pause Live", "Please pause Live", "Cancel that"] {
+        let command = head + ". " + tail + "."
+        let control = LiveRouter.route(tail)
+        precondition(control.isSafetyControl && !control.requiresCurrentTarget)
+        precondition(LiveRouter.route(command, finalSpeech: true) == control)
+        for input in [command, "Never " + command, "Type “" + command + "”", command + " Later."] {
+          let original = LiveRouter.route(input)
+          precondition(original == LiveRouter.route(input, finalSpeech: false))
+          if input != command { precondition(original == LiveRouter.route(input, finalSpeech: true)) }
+        }
+      }
+    }
+    for action in LiveAction.fixedActions where action.descriptor.isContextual || action == .screenshot {
+      for first in [LiveAction.volume(60), .media(.mute)] {
+        precondition(LiveRoute.actions([first, action]).requiresCurrentTarget)
+        precondition(!LiveRoute.actions([first, .openApp("Safari"), action]).requiresCurrentTarget)
+      }
+    }
+    for explicit in [true, false] {
+      precondition(LiveRoute.lookup("Example", following: [], explicit: explicit).requiresCurrentTarget != explicit)
+    }
+    for edit in LiveAction.Edit.allCases.map(LiveAction.edit) + [.insert("draft"), .insertDraft("draft"),
+                                                                  .replaceSelection("draft")] {
+      for prefix: [LiveAction] in [[], [.volume(60)], [.focusField("search")]] {
+        precondition(LiveRoute.actions(prefix + [edit]).dependsOnMissingTarget(editsOnly: true))
+        precondition(!LiveRoute.actions(prefix + [.openApp("Safari"), edit]).dependsOnMissingTarget(editsOnly: true))
+      }
+    }
+    precondition(!LiveRoute.actions([.click("next page")]).dependsOnMissingTarget(editsOnly: true))
+  }
+
+  static func main() {
+    verifySearchBoundaries()
+    verifySpokenTargets()
+    verifyDraftRequests()
+    verifySpeechBoundaries()
+    verifySpeechTargets()
+    for verb in ["Choose", "Pick"] {
+      for article in ["", "the "] {
+        let start = verb + " " + article
+        precondition(LiveRouter.chatChoice(start + "Atlas project.") == .actions([.project("atlas")]))
+        for kind in ["conversation", "chat", "thread"] {
+          // An acoustic near-match must never silently correct a destination.
+          for label in ["Field notes", "Field nodes", "Weekly plan", "Weekly plans"] {
+            let choice = LiveRouter.chatChoice(start + label + " " + kind)
+            precondition(choice == .actions([.conversation(label.lowercased())]))
+          }
+        }
+        for name in ["Atlas", "Harbor", "Arbor", "Field notes", "Field nodes", "Weekly plan", "Weekly plans", "Work-log"] {
+          for end in ["", ".", "!"] {
+            guard case .clarify(let note) = LiveRouter.chatChoice(start + name + end),
+                  note.contains("project"), note.contains("chat") else { preconditionFailure(name) }
+          }
+        }
+        for bad in ["new project", "my project", "first chat", "Atlas project again", "delete project",
+                    "the previous thread", "Blue or Red chat", "Atlas project then Send", "Field notes?",
+                    "Weekly plan chat, never mind", "project", "A\nB chat", "A\u{202e}B project"] {
+          precondition(LiveRouter.chatChoice(start + bad) == nil)
+        }
+      }
+    }
+    for opening in ["", "Please ", "Sidekick, ", "Could you please "] {
+      for destination in ["Open ChatGPT", "OpenShot GPT", "Switch to Safari", "Launch Maps", "Bring up Mail",
+                          "Switch over to Chat GPT", "Activate Safari", "Get Finder running"] {
+        precondition(LiveRouter.destinationLead(opening + destination + "."))
+      }
+      for other in ["Switch tabs", "Focus the Search field", "Click Open", "Don't open Safari", "Stop listening"] {
+        precondition(!LiveRouter.destinationLead(opening + other + "."))
+      }
+      for command in ["Open Safari", "Activate Notes", "Switch over to Chat GPT"] {
+        for undo in ["actually never mind", "scratch that", "I changed my mind", "forget it"] {
+          let retracted = opening + command + ", " + undo + "."
+          precondition(!LiveRouter.destinationLead(retracted))
+          guard case .clarify = LiveRouter.route(retracted) else { preconditionFailure(retracted) }
+        }
+      }
+      for label in ["Browse", "Atlas", "Field notes", "On the left", "In blue", "A board now", "Не да",
+                    "Use everything", "Use anything", "Use something", "Drop by", "Drop into", "Drop near"] {
+        precondition(LiveRouter.spokenFragment(opening + label + "."))
+      }
+      for verb in ["Choose", "Pick", "Select", "Show", "Use", "Drop on", "Go to", "Give me", "Read"] {
+        precondition(!LiveRouter.spokenFragment(opening + verb + " Browse."))
+      }
+    }
+    var identifiers = Set<String>()
+    var phrases = Set<String>()
+    var partial = Set<String>()
+    for action in LiveAction.fixedActions {
+      let descriptor = action.descriptor
+      precondition(identifiers.insert(descriptor.id).inserted && !descriptor.phrases.isEmpty)
+      for phrase in descriptor.phrases {
+        expect(phrase, .actions([action]))
+        expect(phrase.uppercased() + "!", .actions([action]))
+        expect("Please " + phrase + ".", .actions([action]))
+        for denied in ["Never " + phrase, phrase + " only if approved", "“" + phrase + "”"] {
+          switch LiveRouter.route(denied) {
+          case .clarify, .planner: break
+          default: partial.insert(denied)
+          }
+        }
+        phrases.insert(phrase)
+      }
+    }
+    if !partial.isEmpty {
+      for value in partial.sorted().prefix(25) { print("Unexpected partial match", value) }
+      print("Failed", partial.count, "registered phrase guards")
+      exit(1)
+    }
+    expect("Sidekick, stop listening!", .control(.stopListening))
+    for phrase in ["Cancel now", "Cancel immediately", "Abort now"] {
+      for request in [phrase, "Please \(phrase).", "Sidekick, \(phrase)!"] {
+        expect(request, .control(.cancel))
+      }
+      for request in ["Don't \(phrase)", "What does \(phrase) mean?", "Type “\(phrase)”"] {
+        if case .control = LiveRouter.route(request) { preconditionFailure(request) }
+      }
+    }
+    for label in ["Show details", "Browse", "Next page"] {
+      expect("Select the \(label) button.", .actions([.click(label.lowercased())]))
+    }
+    for label in ["Send", "Confirm", "Buy", "Delete", "Allow access"] {
+      guard case .clarify = LiveRouter.route("Select the \(label) button") else { preconditionFailure(label) }
+    }
+    for noun in ["conversation", "chat", "thread"] {
+      expect("Select the Field notes \(noun).", .actions([.conversation("Field notes")]))
+    }
+    expect("hold on", .control(.wait(nil)))
+    expect("wait for three minutes", .control(.wait(180)))
+    expect("stop the task", .control(.stop))
+    expect("Open Chat G P T", .actions([.openApp("ChatGPT")]))
+    expect("switch to project Sage in ChatGPT", .actions([.openApp("ChatGPT"), .project("Sage")]))
+    expect("Open Codex project Apple", .actions([.openApp("Codex"), .project("Apple")]))
+    expect("resume chat Blue in Codex", .actions([.openApp("Codex"), .conversation("Blue")]))
+    expect("open the Sage Chat GPT project", .actions([.openApp("ChatGPT"), .project("Sage")]))
+    expect("open my ChatGPT Blue thread", .actions([.openApp("ChatGPT"), .conversation("Blue")]))
+    expect("In Codex, resume thread Blue", .actions([.openApp("Codex"), .conversation("Blue")]))
+    expect("open project “A and B” in Codex", .actions([.openApp("Codex"), .project("A and B")]))
+    expect("open project “Code in Codex”", .actions([.project("Code in Codex")]))
+    expect("start a new ChatGPT chat", .actions([.openApp("ChatGPT"), .newConversation]))
+    expect("create a new conversation in Codex", .actions([.openApp("Codex"), .newConversation]))
+    expect("new chat", .actions([.newConversation]))
+    expect("focus search projects", .actions([.focusField("search projects")]))
+    expect("search for “project Blue in Codex”", .actions([.webSearch("project Blue in Codex")]))
+    for request in [
+      "search for project Blue in Codex",
+      "switch to Codex project Sage in ChatGPT", "in Codex, resume chat Blue in ChatGPT",
+      "new ChatGPT chat in Codex", "open Codex ChatGPT project Blue",
+      "open project Blue in Codex and ChatGPT", "resume chat Blue in Safari",
+      "open a new chat in Slack", "open chat Blue in Codex in ChatGPT", "open Codex project"
+    ] {
+      guard case .clarify = LiveRouter.route(request) else {
+        preconditionFailure("Ambiguous conversation scope was not rejected: \(request)")
+      }
+    }
+    expect("Open TinyPilot", .lookup("TinyPilot", following: [], explicit: false))
+    expect("Hey Sidekick, please launch TinyPilot.", .lookup("TinyPilot", following: [], explicit: false))
+    expect("Open Home app", .actions([.openApp("Home")]))
+    expect("Open Home folder", .actions([.openFolder("Home")]))
+    for marker in ["", " app", " application"] {
+      expect("Open Sample Editor 2\(marker) and then focus search projects",
+        .lookup("Sample Editor 2", following: [.focusField("search projects")], explicit: !marker.isEmpty))
+    }
+    for text in [
+      "Open Safari", "Open 'TinyPilot'", "Open “TinyPilot”", "Open TinyPilot.app", "Open TinyPilot.app/",
+      "open the prior project", "Open this tab", "Open yesterday's email", "Open My Ledger if possible",
+      "Open Keychain Access", "Launch 1Password", "Open Bitwarden", "Open Remote Desktop",
+      "Open TinyPilot and send", "Open TinyPilot and paste", "Open TinyPilot then close the window",
+      "Open TinyPilot and launch another app", "Open TinyPilot then scroll down then paste",
+      "Open TinyPilot or Safari", "Open https://example.org", "Open ./TinyPilot", "Open MyApp\nThen paste"
+    ] {
+      if case .lookup = LiveRouter.route(text) { preconditionFailure("Unsafe app lookup: \(text)") }
+    }
+    expect("Hey Sidekick, can you open Safari and then go to the URL bar?",
+           .actions([.openApp("Safari"), .browser(.address)]))
+    expect("Open Safari, actually open Spotify", .actions([.openApp("Spotify")]))
+    expect("Open three tabs", .actions(Array(repeating: .browser(.newTab), count: 3)))
+    for (direction, sign) in [("up", -1), ("down", 1)] {
+      for (quantity, size) in [("half a page", 3), ("half a screen", 3), ("a full page", 6), ("two pages", 12)] {
+        for verb in ["scroll", "move"] {
+          expect("Please \(verb) \(direction) \(quantity).", .actions([.scroll(sign * size, byPage: size >= 6)]))
+        }
+      }
+      for modifier in ["a notch", "a little", "slightly"] {
+        let action = LiveAction.media(sign < 0 ? .louder : .quieter)
+        expect("turn \(direction) the volume \(modifier)", .actions([action]))
+        expect("turn the sound \(direction) \(modifier)", .actions([action]))
+      }
+    }
+    for alias in ["start up", "fire up", "jump to", "get me back to"] {
+      expect("Could you \(alias) ChatGPT?", .actions([.openApp("ChatGPT")]))
+    }
+    for label in ["search projects", "filter", "search conversations", "message"] {
+      for phrase in ["put my cursor in the \(label) box", "select the \(label) field",
+                     "choose the \(label) box", "place my cursor inside the \(label) input"] {
+        expect(phrase, .actions([.focusField(label)]))
+      }
+    }
+    for label in ["learn more", "next page", "help", "browse", "show details"] {
+      for command in ["tap on the \(label) button", "click the button named \(label)", "press the link called “\(label)”",
+                      "choose \(label)", "pick the \(label) button", "tap the button name \(label)"] {
+        expect(command, .actions([.click(label)]))
+      }
+    }
+    for verb in ["look up", "search for", "web search for", "google"] {
+      let terms = "a/B + café"
+      for scope in ["on the web", "on the internet"] {
+        expect("\(verb) \(terms) \(scope).", .actions([.webSearch(terms)]))
+        expect("\(verb) “\(terms) \(scope)”", .actions([.webSearch(terms + " " + scope)]))
+        expect("\(verb) “\(terms)!” \(scope)", .actions([.webSearch(terms + "!")]))
+      }
+    }
+    expect("scroll up twice", .actions([.scroll(-6)]))
+    for (direction, sign) in [("up", -1), ("down", 1)] {
+      expect("page \(direction)", .actions([.scroll(6 * sign, byPage: true)]))
+      for n in 1...5 {
+        let count = 6 * n * sign
+        for unit in ["lines", "steps", "notches"] {
+          expect("scroll \(direction) \(abs(count)) \(unit)", .actions([.scroll(count)]))
+        }
+        expect("scroll \(direction) \(n) pages", .actions([.scroll(count, byPage: true)]))
+        precondition(!LiveAction.scroll(count - sign, byPage: true).isValid)
+      }
+    }
+    expect("set volume to thirty-five percent", .actions([.volume(35)]))
+    expect("find Don't delete this. on this page.", .actions([.findOnPage("Don't delete this.")]))
+    expect("search for aMiXeDCase!", .actions([.webSearch("aMiXeDCase!")]))
+    expect("search for copy and paste", .actions([.webSearch("copy and paste")]))
+    expect("Find on this page “only if approved”", .actions([.findOnPage("only if approved")]))
+    expect("Find “if you agree” on this page", .actions([.findOnPage("if you agree")]))
+    expect("open Safari and search for cut and paste",
+           .actions([.openApp("Safari"), .webSearch("cut and paste")]))
+    expect("search for cut and paste and then zoom in", .actions([.webSearch("cut and paste"), .browser(.zoomIn)]))
+    expect("type “Stop, then open Safari”", .actions([.insert("Stop, then open Safari")]))
+    expect("type the words open three tabs and close the window",
+           .actions([.insert("open three tabs and close the window")]))
+    expect("replace selected text with \"  π  😊  \"", .actions([.replaceSelection("  π  😊  ")]))
+    expect("go to https://example.org/File?Key=Case", .actions([.url(URL(string: "https://example.org/File?Key=Case")!)]))
+
+    // A blocked clause must not leave an executable prefix behind.
+    for request in [
+      "turn down the volume up to 10%", "turn up the volume 12 percent", "bring the volume down by 70%",
+      "tap on the Send button", "press the link called Pay", "click the button named Search",
+      "place the cursor inside the password box", "choose Browse on my signal", "do not pick Help",
+      "put my cursor in the password field", "select the empty editor button", "select the search field if ready",
+      "look up a note in ChatGPT on the web", "search for birds then cancel it on the web",
+      "look up a/b and send on the web", "never fire up ChatGPT", "jump to Firefox only if ready",
+      "give me 20 fresh tabs", "scroll down half a line", "move down one file", "scroll down six pages",
+      "open Safari then wait five minutes", "open Safari then do something", "open ChatGPT or Spotify",
+      "if I say open Safari", "please don't open Spotify", "open Safari if you're ready",
+      "How do I open Safari?", "wait for 25 hours", "scroll down 31 steps", "open 11 tabs",
+      "open ten tabs then open another tab", "set volume to 101%", "set volume to -1",
+      "open ../demo", "open /tmp/demo.sh", "open /tmp/../Demo", "open report.pdf",
+      "open https://user:password@example.org", "open https://example.org/%00", "open file:///tmp",
+      "type hello then press return", "type what I just dictated", "insert the login code",
+      "replace selected text with Hello after lunch", "create a folder named Demo, but ask me first",
+      "Open Safari and Google Chrome", "search for books, but ask me first", "search for birds and paste",
+      "open Safari then search for birds and paste", "type \u{202E}Hello", "open Safari\nlaunch Spotify"
+    ] {
+      switch LiveRouter.route(request) {
+      case .clarify, .planner: break
+      default: preconditionFailure("Unsafe direct dispatch for \(request)")
+      }
+    }
+
+    let marker = "UniquePrivatePayload"
+    for action in [LiveAction.openApp(marker), .insert(marker), .insertDraft(marker), .webSearch(marker), .revealFile("/" + marker),
+                   .rename(marker), .conversation(marker), .runRecipe(marker)] {
+      precondition(!String(describing: action.descriptor).contains(marker))
+    }
+    precondition(!LiveAction.runRecipe("build; anything").isValid)
+    precondition(!LiveAction.openProject("../Example", editor: nil).isValid)
+    precondition(!LiveAction.newFolder("nested/child").isValid)
+    print("Live grammar checked \(identifiers.count) fixed actions, \(phrases.count) phrases and parameter guards")
+  }
+
+  static func verifyDraftRequests() {
+    for lead in ["For my draft, write the sentence", "In this draft type the words", "For the draft: insert the phrase"] {
+      for body in ["A quiet morning.", "a quiet morning.", "A welcoming breeze!", "The last bus",
+                   "Café bleu", "iPhone updates.", "eBay prices.", "cafe\u{301} bleu"] {
+        let action = LiveAction.insertDraft(body)
+        precondition(action.descriptor.isContextual && action.descriptor.risk == .localChange)
+        for phrase in [body, "“\(body)”"] {
+          for spoken in [false, true] {
+            let route = LiveRouter.route("\(lead) \(phrase)", finalSpeech: spoken)
+            guard case .actions(let list) = route, list.count == 1, case .insertDraft(let literal) = list[0],
+                  literal.utf8.elementsEqual(body.utf8) else { preconditionFailure("\(lead) \(phrase)") }
+          }
+        }
+      }
+      for body in ["about summer", "calling a friend then submit", "Hi and click Send", "an email",
+                   "A reply pending approval", "A quiet morning if approved", "Call home", "never mind",
+                   "“a test” then send", "the password", "last time I asked", "a\nb"] {
+        guard case .clarify = LiveRouter.route("\(lead) \(body)") else { preconditionFailure(body) }
+      }
+    }
+  }
+
+  // A local request or a withdrawal cannot be sent to the planner or
+  // become a web search, including when embedded in a longer command.
+  static func verifySpokenTargets() {
+    var checked = 0
+    func assertTarget(_ phrase: String, _ action: LiveAction) {
+      for prefix in ["", "Please ", "Could you "] {
+        for punctuation in ["", ".", "!"] {
+          expect(prefix + phrase + punctuation, .actions([action]))
+          checked += 1
+        }
+      }
+      for blocked in ["Do not " + phrase, "Never " + phrase, "“" + phrase + "”",
+                      phrase + ", actually never mind", phrase + " only if I confirm"] {
+        switch LiveRouter.route(blocked) {
+        case .planner, .clarify: break
+        default: preconditionFailure("Partial or withdrawn command accepted: " + blocked)
+        }
+        checked += 1
+      }
+    }
+    for phrase in ["OpenChat GPT", "OpenChatGPT", "OpenChat G P T", "Open Chat GPT", "Switch me over to ChatGPT"] {
+      assertTarget(phrase, .openApp("ChatGPT"))
+    }
+    for name in ["Weekly plan", "Forest notes", "Summer reading"] {
+      assertTarget("OpenChat " + name, .conversation(name))
+    }
+    for field in ["Message", "Search", "Search projects"] {
+      for noun in ["box", "field", "text box", "input"] {
+        assertTarget("Get the \(field) \(noun) ready for typing", .focusField(field.lowercased()))
+      }
+    }
+    for phrase in ["OpenChat GPT preferences", "OpenChat G P T on another Mac", "OpenChat send",
+                   "OpenChat the previous thread", "OpenChat Blue in Slack", "OpenChat Help: now",
+                   "Get the Send button ready for typing", "Get the password field ready for typing",
+                   "Get the Message box ready for typing when I confirm"] {
+      switch LiveRouter.route(phrase) {
+      case .clarify, .planner: break
+      default: preconditionFailure("Ambiguous request executed: " + phrase)
+      }
+    }
+    for (name, app) in [("Safari", "Safari"), ("Apple Maps", "Maps"), ("Text Edit", "TextEdit")] {
+      for phrase in ["Jump back into " + name, "Get " + name + " running", "Make " + name + " the active application"] {
+        assertTarget(phrase, .openApp(app))
+      }
+    }
+    for spelling in ["labeled", "labelled", "called", "named"] {
+      assertTarget("Click the button " + spelling + " Show Details", .click("show details"))
+      assertTarget("Click the field " + spelling + " Search Music", .focusField("search music"))
+    }
+    for dangerous in ["OpenChat GPT if approved", "OpenChat GPT and send", "OpenChat GPT credentials",
+                      "OpenChat GPT please don't", "OpenChat GPT on another Mac", "Type the words OpenChat GPT"] {
+      precondition(LiveRouter.route(dangerous) != .actions([.openApp("ChatGPT")]))
+      checked += 1
+    }
+    print("Whole spoken targets and withdrawals checked", checked)
+  }
+
+  static func verifySearchBoundaries() {
+    let scopes = ["in iCloud", "inside my iCloud Drive", "in this project", "within this document",
+      "on this computer", "inside the current window", "on my device", "on disk", "in the Photos app",
+      "within my messages", "locally", "in this workspace", "on my hard drive", "in my sent mail",
+      "under Contacts", "in Calendar", "in this thread", "in my bookmarks", "in the clipboard",
+      "in the selected folder", "on my clipboard", "in my local files", "inside the current conversation"]
+    let withdrawals = ["no actually stop", "no, stop", "actually cancel", "stop now", "forget I asked",
+      "forget that", "forget that request", "I changed my mind", "please cancel that", "scratch that",
+      "don't do it", "do not do that", "wait, cancel", "never mind", "cancel the search", "hold off"]
+    var count = 0, failures = 0
+    func decline(_ request: String) {
+      count += 1
+      switch LiveRouter.route(request) {
+      case .clarify, .control(.cancel), .control(.stop): return
+      default:
+        failures += 1
+        if failures <= 5 { print("Unblocked synthetic command", request) }
+      }
+    }
+    for verb in ["look up", "google", "search for", "search the web for", "web search for"] {
+      for scope in scopes {
+        for prefix in ["", "Open Safari and ", "Launch Firefox then "] {
+          decline("\(prefix)\(verb) synthetic notes \(scope).")
+        }
+      }
+      for tail in withdrawals {
+        for separator in [", ", " — ", " and then "] {
+          decline("\(verb) synthetic notes\(separator)\(tail).")
+          decline("Open Safari and \(verb) synthetic notes\(separator)\(tail)!")
+        }
+      }
+      for literal in ["contents of the clipboard", "my clipboard", "verification code", "password", "recovery keys"] {
+        decline("\(verb) \(literal)")
+        decline("\(verb) “\(literal)”")
+      }
+      for literal in ["how to take notes in Finder", "Art in Colorado", "chess online", "do not do that"] {
+        expect("\(verb) “\(literal)”", .actions([.webSearch(literal)]))
+      }
+    }
+    print("Search boundaries checked", count, "failures", failures)
+    if failures > 0 { exit(1) }
+  }
+
+  static func expect(_ request: String, _ expected: LiveRoute) {
+    let actual = LiveRouter.route(request)
+    precondition(actual == expected, "\(request) routed to \(actual), expected \(expected)")
+  }
+}

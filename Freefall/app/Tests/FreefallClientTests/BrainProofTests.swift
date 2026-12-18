@@ -159,4 +159,60 @@ import Testing
         let note = BrainLaunch.foreignListenerNote(url: "ws://127.0.0.1:8765/v1/session")
         #expect(note.contains("port 8765") && note.contains("Start the brain automatically"))
     }
+
+    // Model the callback installed by start() without starting a connection or enumerating displays.
+    @MainActor @Test(arguments: ["stop", "emergency", "reentrant", "takeover"])
+    func liveStopBeforeOwnerReply(_ path: String) {
+        let (s, sent) = session(owner: true)
+        defer { s.close() }
+        let proof = String(repeating: "a", count: 64)
+        s.expectedBrainProof = proof
+        let deliver: (Envelope) -> Void = { [weak s] in s?.handle($0) }
+        s.connection.onEvent = deliver
+        var starts = 0, ends = 0, emergencies = 0
+        s.events.connected = { _ in starts += 1 }
+        s.events.disconnected = { _ in ends += 1 }
+        s.events.emergencyStop = { [weak s] in
+            emergencies += 1
+            if path == "reentrant" { s?.userStop() }
+        }
+        switch path {
+        case "stop": s.userStop()
+        case "takeover": s.userInput(.interrupt)
+        default: s.userInput(.killAll)
+        }
+        // A valid reply may have been dequeued before stop detached the listener.
+        let cancelled = path != "takeover"
+        #expect((s.connection.onEvent == nil) == cancelled)
+        for _ in 0..<2 { deliver(created(proof: proof)) }
+        #expect(s.stopped == cancelled && s.brainVerified == !cancelled)
+        #expect((s.stateTimer == nil) == cancelled && (s.sessionID == nil) == cancelled)
+        #expect(starts == (cancelled ? 0 : 1) && ends == (cancelled ? 1 : 0))
+        #expect(emergencies == (path == "emergency" || path == "reentrant" ? 1 : 0))
+        #expect(sent.value.isEmpty && s.capturer == nil)
+    }
+
+    @MainActor @Test(arguments: [false, true], [1, 2, 8])
+    func liveStopAfterOwnerReply(emergency: Bool, count: Int) throws {
+        let (s, sent) = session(owner: true)
+        let proof = String(repeating: "a", count: 64)
+        s.expectedBrainProof = proof
+        defer { s.close() }
+        s.connection.onEvent = { [weak s] in s?.handle($0) }
+        var ends = 0
+        s.events.disconnected = { _ in ends += 1 }
+        s.handle(created(proof: proof))
+        let ids = (1...count).map(String.init)
+        let batch = ids.map { WireCommand(cmdID: $0, line: "wait 1", mode: "dry-run") }
+        s.inFlight = batch[0]
+        s.queue = Array(batch.dropFirst())
+        s.userInput(emergency ? .killAll : .interrupt)
+        #expect(!s.inputUnfinished && s.stopped == emergency && ends == 0)
+        #expect(s.connection.onEvent != nil && s.brainVerified)
+        #expect(sent.value.map(\.type) == [EventType.inputNack])
+        let nack = try #require(sent.value.first).payload(InputNack.self)
+        #expect(nack == InputNack(scope: emergency ? .escape : .userInput, cmdIDs: ids, released: []))
+        s.resumeInput()
+        #expect(s.backend(for: batch[0]) === s.simulation)
+    }
 }

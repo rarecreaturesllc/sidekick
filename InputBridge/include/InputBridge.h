@@ -3,7 +3,7 @@
 
 typedef NS_ENUM(NSInteger, YapDelivery) {
     YapDeliveryUnavailable, YapDeliverySent, YapDeliveryUncertain, YapDeliveryBlocked,
-    YapDeliveryNoCaret, YapDeliveryComposing
+    YapDeliveryNoCaret, YapDeliveryComposing, YapDeliveryConnecting
 };
 
 IMKServer * _Nullable YapStartServer(void);

@@ -149,6 +149,24 @@ import Testing
         #expect(!h.isStale(seq: nil, now: 9.0))
     }
 
+    @Test func targetChangesInvalidateEvenRecentActions() {
+        for ms in [0, 1, 1499, 1500, 1501, 30_000] {
+            let now = Double(ms) / 1000
+            for rect: [Int]? in [nil, [], [10, 10, 20, 20], [200, 200, 20, 20], [10]] {
+                var h = FrameHistory()
+                h.record(seq: 1, ts: 0, changedRect: nil)
+                h.record(seq: 2, ts: now, changedRect: rect)
+                h.record(seq: 3, ts: now, changedRect: [])
+                let hit = rect != [] && rect != [200, 200, 20, 20]
+                #expect(h.isStale(seq: 1, now: now, point: (20, 20)) == hit)
+                #expect(!h.isStale(seq: 2, now: now, point: (20, 20)))
+            }
+        }
+        var h = FrameHistory(capacity: 2)
+        for seq in 1...3 { h.record(seq: UInt32(seq), ts: 0, changedRect: []) }
+        #expect(h.isStale(seq: 1, now: 0.001, point: (20, 20)))
+    }
+
     @Test func heartbeatsNeverMakeACommandStale() {
         var h = FrameHistory(staleMs: 1500)
         h.record(seq: 1, ts: 0.0, changedRect: [0, 0, 872, 576])

@@ -3,6 +3,9 @@ import Foundation
 @main
 struct InstallerChecks {
   static func main() throws {
+    precondition(!Installer.runningPayload(0, expectedHash: String(repeating: "0", count: 40)))
+    precondition(!Installer.runningPayload(getpid(), expectedHash: "broken"))
+    precondition(!Installer.runningPayload(getpid(), expectedHash: String(repeating: "0", count: 40)))
     let fm = FileManager.default
     let root = fm.temporaryDirectory.appendingPathComponent("Test 🔵 " + UUID().uuidString)
     defer { try? fm.removeItem(at: root) }

@@ -239,8 +239,9 @@ class LocalDecider:
                     a.probability = 0.85 if imperative(text) else 0.3
                 elif q.name == "needs_replan":
                     a.probability = 0.1
-                else:
+                elif q.name != "step_done":
                     a.probability = 0.5
+                # No visual check here. An unknown step_done must abstain, never trigger a retry.
             elif q.kind == "choice":
                 opts = q.options or []
                 words = set(re.findall(r"\w+", text.lower()))

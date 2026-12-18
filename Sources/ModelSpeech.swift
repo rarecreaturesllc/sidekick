@@ -39,13 +39,14 @@ actor ModelSpeech {
     active = current
     defer { if active === current { active = nil } }
     do {
-      guard let samples else {
-        let reply = try await current.transcribe([])
+      func transcribe(_ clip: [Float]) async throws -> String {
+        let reply = try await current.transcribe(clip)
         try Task.checkCancellation()
         guard worker === current else { throw CancellationError() }
         peakMB = max(peakMB, reply.peakMB ?? 0)
-        return ""
+        return reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
       }
+      guard let samples else { _ = try await transcribe([]); return "" }
       var parts = [String]()
       var start = 0
       while start < samples.count {
@@ -54,10 +55,7 @@ actor ModelSpeech {
         let clip = DictationAudio.utterance(Array(samples[start..<end]))
         start = end
         guard !clip.isEmpty else { continue }
-        let reply = try await current.transcribe(clip)
-        guard worker === current else { throw CancellationError() }
-        peakMB = max(peakMB, reply.peakMB ?? 0)
-        let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = try await transcribe(clip)
         if !text.isEmpty { parts.append(text) }
       }
       try Task.checkCancellation()
@@ -105,32 +103,12 @@ private final class SpeechWorker: Sendable {
     let peakMB: Double?
   }
 
-  private let child = Process()
-  private let input = Pipe()
-  private let output = Pipe()
+  private let pipe: OfflineModelPipe
+  private var child: Process { pipe.child }
   private let stopped = Mutex(false)
 
   init(directory: URL) throws {
-    guard let resources = Bundle.main.resourceURL else { throw Failure.runtime }
-    child.executableURL = resources.appending(path: "brain/python/bin/python3")
-    child.arguments = ["-IB", resources.appending(path: "mlx-dictation.py").path, directory.path]
-    var env = ProcessInfo.processInfo.environment.filter {
-      ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
-    }
-    env["HF_HUB_OFFLINE"] = "1"
-    env["TRANSFORMERS_OFFLINE"] = "1"
-    env["HF_HUB_DISABLE_TELEMETRY"] = "1"
-    child.environment = env
-    child.standardInput = input
-    child.standardOutput = output
-    child.standardError = FileHandle.nullDevice
-    let writer = input.fileHandleForWriting.fileDescriptor
-    let reader = output.fileHandleForReading.fileDescriptor
-    guard fcntl(writer, F_SETNOSIGPIPE, 1) == 0 else { throw Failure.runtime }
-    for fd in [writer, reader] {
-      let flags = fcntl(fd, F_GETFL)
-      guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw Failure.runtime }
-    }
+    pipe = try OfflineModelPipe(script: "mlx-dictation.py", directory: directory, failure: Failure.runtime)
     do { try child.run() } catch { throw Failure.runtime }
   }
 
@@ -145,62 +123,27 @@ private final class SpeechWorker: Sendable {
   }
 
   func transcribe(_ samples: [Float]) async throws -> Reply {
-    try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-          continuation.resume(with: Result { try exchange(samples) })
-        }
-      }
-    } onCancel: { self.stop() }
+    try await OfflineModelPipe.blocking({ try self.exchange(samples) }, onCancel: { self.stop() })
   }
 
-  // Poll on a blocking queue so that a wedged child can never hold up the
-  // cooperative executor, even when a large request fills the pipe.
   private func exchange(_ samples: [Float]) throws -> Reply {
     let deadline = ContinuousClock.now + .seconds(45)
-    func wait(_ fd: Int32, _ events: Int32) throws {
-      var info = pollfd(fd: fd, events: Int16(events), revents: 0)
-      while ContinuousClock.now < deadline {
-        if stopped.withLock({ $0 }) { throw CancellationError() }
-        let result = poll(&info, 1, 100)
-        if result > 0 {
-          guard info.revents & info.events != 0 else { throw Failure.transcription }
-          return
-        }
-        if result < 0 && errno != EINTR { throw Failure.transcription }
-      }
-      throw Failure.timeout
-    }
-
-    let writer = input.fileHandleForWriting.fileDescriptor
-    let reader = output.fileHandleForReading.fileDescriptor
+    // Base64 is JSON-safe ASCII. Keep the request in bytes throughout.
     let request = samples.withUnsafeBytes { bytes in
-      Data(("{\"pcm\":\"" + Data(bytes).base64EncodedString() + "\"}\n").utf8)
+      let encoded = Data(bytes).base64EncodedData()
+      var request = Data(capacity: encoded.count + 11)
+      request.append(contentsOf: "{\"pcm\":\"".utf8)
+      request.append(encoded)
+      request.append(contentsOf: "\"}\n".utf8)
+      return request
     }
-    try request.withUnsafeBytes { bytes in
-      var offset = 0
-      while offset < bytes.count {
-        try wait(writer, POLLOUT)
-        let count = Darwin.write(writer, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
-        if count > 0 { offset += count }
-        else if errno != EAGAIN && errno != EINTR { throw Failure.transcription }
-      }
+    let line = try pipe.exchange(request, limit: 64 * 1024, failure: Failure.transcription) {
+      if stopped.withLock({ $0 }) { throw CancellationError() }
+      let left = ContinuousClock.now.duration(to: deadline)
+      guard left > .zero else { throw Failure.timeout }
+      return min(100, Int32(left / .milliseconds(1)) + 1)
     }
-    var line = Data()
-    var buffer = [UInt8](repeating: 0, count: 4096)
-    while line.count < 64 * 1024 {
-      try wait(reader, POLLIN)
-      let count = Darwin.read(reader, &buffer, buffer.count)
-      if count < 0 && (errno == EAGAIN || errno == EINTR) { continue }
-      guard count > 0 else { throw Failure.transcription }
-      line.append(contentsOf: buffer.prefix(count))
-      if line.last == 10 {
-        guard let reply = try? JSONDecoder().decode(Reply.self, from: line) else {
-          throw Failure.transcription
-        }
-        return reply
-      }
-    }
-    throw Failure.transcription
+    guard let reply = try? JSONDecoder().decode(Reply.self, from: line) else { throw Failure.transcription }
+    return reply
   }
 }

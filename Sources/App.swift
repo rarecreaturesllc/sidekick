@@ -9,6 +9,16 @@ import SwiftUI
 @main @MainActor
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   static func main() {
+    #if DEBUG
+    if Bundle.main.bundleIdentifier == EditorCheck.id || CommandLine.arguments.contains("--test-editor-window") {
+      EditorCheck.start()
+      return
+    }
+    // Keep the read-only probe ahead of app startup, input registration and hotkeys.
+    if CommandLine.arguments.dropFirst().first == "--probe-editor" {
+      exit(DirectInsertion.probeEditor(Array(CommandLine.arguments.dropFirst(2))))
+    }
+    #endif
     let app = NSApplication.shared
     let delegate = App()
     app.delegate = delegate
@@ -39,14 +49,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var liveObservation: AnyCancellable?
   var feedback: Task<Void, Never>?
   var completed = false
-  var continuous = false
+  var continuous = false {
+    didSet {
+      if oldValue != continuous { live.listening = continuous }
+    }
+  }
   var lastNotice = ""
   var resumeListening: Task<Void, Never>?
   let navigation = Navigation()
   var menuAnimator: MenuAnimator?
   private var meterSubscription: AnyCancellable?
 
-  var panel: NSPanel!
+  var panel: RecorderPanel!
   var window: NSWindow!
   private var setupWindow: NSWindow?
   private var voiceObservation: AnyCancellable?
@@ -63,6 +77,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
           exit(1)
         }
       }
+      return
+    }
+    if CommandLine.arguments.contains("--bench-live") {
+      Task { await LiveController.benchmarkCommands() }
       return
     }
     if CommandLine.arguments.contains("--test-live") { LiveController.runOfflineChecks() }
@@ -91,7 +109,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     if CommandLine.arguments.contains("--check-input") {
       YapCheck { self.testInput() }
-      exit(0)
+      Task {
+        do {
+          try await testDeliveryPolling()
+          exit(0)
+        } catch {
+          print("Delivery polling failed:", error)
+          exit(1)
+        }
+      }
+      return
     }
     (Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system)
       .apply()
@@ -129,6 +156,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(uninstallRequested(_:)), name: UninstallPlan.request, object: nil)
     navigation.setup = { [weak self] in self?.openSetup() }
+    navigation.quit = { [weak self] in self?.quit() }
     session.showSetup = navigation.setup
     session.showInsertion = { [weak self] in self?.insertion() }
     session.hideDashboard = { [weak self] in self?.hideDashboard() }
@@ -147,7 +175,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       guard let self, self.session.phase == .listening else { return }
       self.menuAnimator?.listen(levels.last ?? 0)
     }
-    panel = RecorderPanel(session: session)
+    panel = RecorderPanel(session: session, live: live)
     ReturnKey.shared.changed = { [weak self] in self?.updateTemporaryKeys() }
     session.changed = { [weak self] in self?.update() }
     connectCompanion()
@@ -164,7 +192,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         || UserDefaults.standard.bool(forKey: "openWindow") { show() }
     }
     NSWorkspace.shared.notificationCenter.addObserver(
-      self, selector: #selector(discard), name: NSWorkspace.willSleepNotification, object: nil)
+      self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
   }
 
   func register(_ requested: DictationShortcut? = nil) {
@@ -311,11 +339,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       session.returnPending = !session.liveMode && session.phase == .preparing && ReturnKey.canPrepare
     }
     updateTemporaryKeys()
-    if session.phase == .ready || session.phase == .loading || (session.phase == .error && setupWindow != nil) {
+    refreshRecorder()
+  }
+
+  func refreshRecorder() {
+    guard let panel else { return }
+    if (session.phase == .ready && !panel.standaloneLive) || session.phase == .loading ||
+        (session.phase == .error && setupWindow != nil) {
       panel.orderOut(nil)
       return
     }
-    if panel.isVisible && session.phase == .finishing { placeRecorder() }
+    if panel.isVisible && (session.phase == .finishing || panel.needsLayoutChange(companion.frame.width)) { placeRecorder() }
     if !panel.isVisible {
       placeRecorder()
       panel.orderFrontRegardless()
@@ -407,7 +441,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return menu
   }
 
-  private func hideDashboard() {
+  func hideDashboard() {
     guard window?.isVisible == true else { return }
     window.orderOut(nil)
     if NSApp.isActive { NSApp.deactivate() }
@@ -422,9 +456,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    session.flushForInterruption()
     session.cancel()
     live.stop()
-    history.flush()
     Diagnostics.shared.shutdown()
     if let reportKey { UnregisterEventHotKey(reportKey) }
     if let hotkey { UnregisterEventHotKey(hotkey) }
@@ -468,11 +502,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     window.makeKeyAndOrderFront(nil)
 
   }
-  @objc func discard() { stopActivity() }
-  @objc func quit() {
-    discard()
-    NSApp.terminate(nil)
+  @objc func willSleep() {
+    session.flushForInterruption()
+    stopActivity()
   }
+
+  @objc func quit() { NSApp.terminate(nil) }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     if session.phase != .finishing { show() }
