@@ -102,12 +102,17 @@ extension LiveNative {
   /// single matching regular app, never Sidekick, Finder or a protected app.
   /// An app that asks about unsaved changes stays open for the user to
   /// answer: that is reported as uncertain, never as done.
-  func quitApp(_ name: String, _ run: Run) async throws {
+  /// Running regular apps (not Sidekick) with this catalog name or identifier.
+  nonisolated static func runningApps(_ name: String) -> [NSRunningApplication] {
     let ids = Set(LiveAppCatalog.identifiers[name.lowercased()] ?? [])
-    let running = NSWorkspace.shared.runningApplications.filter {
+    return NSWorkspace.shared.runningApplications.filter {
       !$0.isTerminated && $0.activationPolicy == .regular && $0 != .current &&
         ($0.bundleIdentifier.map(ids.contains) == true || $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame)
     }
+  }
+
+  func quitApp(_ name: String, _ run: Run) async throws {
+    let running = Self.runningApps(name)
     guard let app = running.first else { throw Failure.unsupported("\(name) isn’t open") }
     guard running.count == 1, let id = app.bundleIdentifier else {
       throw Failure.unsupported("More than one open app matches \(name)")

@@ -1049,15 +1049,16 @@ public final class ClientSession {
     /// planned on one may still run once a newer sample shows its target
     /// unchanged (`revalidate`).
     private var sampleGapThrough: UInt32 = 0
-    /// The command a newer sample revalidated: its frame counts as fresh
-    /// while samples stay within `softSampleAge`. Under dispatchLock.
+    /// The command a newer sample revalidated: its sampling gap no longer
+    /// counts, but samples must still stay within `freshFor`. Under dispatchLock.
     private var revalidated: String?
     /// How recent the newest sample must be for a command to act on its frame.
     var freshFor = 2.5
     /// How long a command whose frame was not freshly sampled waits for a
     /// newer sample before it fails as stale_target.
     var sampleWait = 4.0
-    /// The oldest a revalidating sample may be while its command runs.
+    /// The oldest a sample may be to revalidate a waiting command (and, in
+    /// yield mode, to show the screen after the user's input).
     var softSampleAge = 5.0
     /// The capture source frames must come from (tests feed frames with it).
     var captureSource: UUID? { dispatchLock.withLock { captureID } }
@@ -1592,9 +1593,17 @@ public final class ClientSession {
         switch command {
         case .release, .releaseMouse: return (.valid, nil)
         // Opens an app or folder by name: what it does never depends on the
-        // pixels the model saw, so no fresh frame is needed (the brain's gate
-        // still decides whether it may run).
-        case .open: return (.valid, nil)
+        // pixels the model saw, so it needs no fresh sample (the brain's gate
+        // still decides whether it may run). Not while frames are held or
+        // the screen is lost, blanked or locked.
+        case .open:
+            return dispatchLock.withLock {
+                if let held = framesHeld { return (.stale, "frames_held:\(held.why)") }
+                guard config.captureEnabled else { return (.valid, nil) }
+                if let seq, seq <= invalidThrough { return (.stale, invalidCause) }
+                guard let t = screenSample, t > lastGap else { return (.stale, "lost_screen") }
+                return (.valid, nil)
+            }
         default: break
         }
         let point = command.point
@@ -1606,11 +1615,12 @@ public final class ClientSession {
             let now = clock.now()
             if config.captureEnabled {
                 if seq <= invalidThrough { return (.stale, invalidCause) }
-                let soft = id != nil && id == revalidated
-                if let problem = sampleProblem(now: now, within: soft ? softSampleAge : freshFor) {
-                    return (.unsampled, problem)
-                }
-                if !soft && seq <= sampleGapThrough { return (.unsampled, "sample_gap") }
+                // A revalidated command is past its sampling gap, but every
+                // check while it runs still needs a sample within `freshFor`:
+                // a screen unseen for longer may hide a new dialog.
+                let revalidatedCmd = id != nil && id == revalidated
+                if let problem = sampleProblem(now: now, within: freshFor) { return (.unsampled, problem) }
+                if !revalidatedCmd && seq <= sampleGapThrough { return (.unsampled, "sample_gap") }
             }
             return targetChanged(seq, command, now: now) ? (.stale, "region_changed") : (.valid, nil)
         }

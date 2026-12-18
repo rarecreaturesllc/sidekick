@@ -67,6 +67,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var pendingVoice: Task<Void, Never>?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    // "Close <app>" quits natively only an app that is running.
+    LiveRouter.isRunning = { !LiveNative.runningApps($0).isEmpty }
     #if SIDEKICK_LIVE_HARNESS
     if CommandLine.arguments.contains("--live-harness") { LiveHarness.start(); return }
     #endif

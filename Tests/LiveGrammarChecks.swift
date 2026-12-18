@@ -102,10 +102,18 @@ import Foundation
 
   /// Spoken lead-ins ("Alright, close Spotify.") and the native quit action.
   static func verifyLeadInsAndQuit() {
+    func quits(_ phrase: String) -> Bool {
+      guard case .actions(let actions) = LiveRouter.route(phrase) else { return false }
+      return actions.contains { if case .quitApp = $0 { return true }; return false }
+    }
+    let running: Set<String> = ["Spotify", "Preview", "Console", "Zoom", "Music", "Home", "Google Chrome", "Safari",
+                                "Firefox", "Arc", "Microsoft Edge", "Brave Browser", "Finder", "System Settings"]
+    LiveRouter.isRunning = { running.contains($0) }
+    defer { LiveRouter.isRunning = { _ in false } }
     let quitSpotify = LiveRoute.actions([.quitApp("Spotify")])
     for lead in ["", "Alright, ", "All right, ", "So ", "Now ", "Yeah, ", "Yes, ", "Great, ", "Cool, ", "Thanks, ",
                  "Thank you, ", "And then ", "Okay, so ", "Alright, now "] {
-      for body in ["close Spotify", "quit Spotify", "close the Spotify app", "quit out of Spotify", "exit Spotify"] {
+      for body in ["close Spotify", "quit Spotify", "close the Spotify app", "quit the Spotify app", "close Spotify app"] {
         for end in ["", ".", "!"] {
           let route = LiveRouter.route(lead + body + end)
           precondition(route == quitSpotify, "\(lead + body + end) -> \(route)")
@@ -113,13 +121,26 @@ import Foundation
       }
       precondition(LiveRouter.route(lead + "open Safari") == .actions([.openApp("Safari")]), lead)
     }
-    // Windows, tabs, Finder, protected apps and unknown names are not quit natively.
-    for phrase in ["close this window", "close the window", "close this tab", "close it", "close Finder",
-                   "quit System Settings", "close settings", "close the report", "quit Sidekick", "quit Keychain Access"] {
-      if case .actions(let actions) = LiveRouter.route(phrase) {
-        precondition(!actions.contains { if case .quitApp = $0 { return true }; return false }, phrase)
-      }
+    precondition(LiveRouter.route("Close Preview.") == .actions([.quitApp("Preview")]))
+    precondition(LiveRouter.route("quit console") == .actions([.quitApp("Console")]))
+    precondition(LiveRouter.route("quit Zoom") == .actions([.quitApp("Zoom")]))
+    // Only "quit" quits a browser: "close" means a window or tab.
+    for (spoken, name) in [("Safari", "Safari"), ("Chrome", "Google Chrome"), ("Firefox", "Firefox"), ("Arc", "Arc"),
+                           ("Edge", "Microsoft Edge"), ("Brave", "Brave Browser")] {
+      precondition(LiveRouter.route("quit " + spoken) == .actions([.quitApp(name)]), spoken)
+      precondition(!quits("close " + spoken) && !quits("close the \(spoken) app"), spoken)
     }
+    // Windows, panes, folders, meetings, Finder, protected, unknown or closed apps are not quit natively.
+    for phrase in ["close this window", "close the window", "close this tab", "close it", "close Finder", "quit Finder",
+                   "quit System Settings", "close settings", "close the report", "quit Sidekick", "quit Keychain Access",
+                   "close the preview", "close the console", "exit zoom", "exit Spotify", "quit out of Spotify",
+                   "close my music", "close music", "quit Music", "close home", "close Home", "quit the Spotify",
+                   "close the Spotify", "close my Spotify", "quit Notes", "close Slack"] {
+      precondition(!quits(phrase), phrase)
+    }
+    LiveRouter.isRunning = { _ in false }
+    precondition(!quits("quit Spotify") && !quits("close Spotify"))
+    LiveRouter.isRunning = { running.contains($0) }
     precondition(LiveAction.quitApp("Spotify").descriptor.id == "app.quit")
     precondition(LiveAction.quitApp("Spotify").descriptor.risk != .navigation)
     precondition(!LiveAction.quitApp("../Spotify").isValid)

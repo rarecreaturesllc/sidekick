@@ -3,6 +3,9 @@ import Foundation
 /// Pure routing for finalized Live requests only. No AX, app enumeration, model or disk.
 /// Every clause must resolve before the caller can dispatch even the first action.
 enum LiveRouter {
+  /// Whether an app with this catalog name is running. Sidekick sets it;
+  /// without it nothing is quit natively.
+  nonisolated(unsafe) static var isRunning: (String) -> Bool = { _ in false }
   static let sequenceLimit = 10
   static let inputLimit = 4096
   // Use the same credential vocabulary for quoted and unquoted web actions
@@ -817,14 +820,22 @@ private extension LiveRouter {
   static let folderPath = Pattern(#"^(?:open|open up|go to|show|reveal) (?:(?:the |my )?folder (?:at )?)?((?:~/|/).+?)(?: in finder)?$"#)
   static let link = Pattern(#"^(?:open(?: up)?|visit|go to|navigate to|take me to|browse to|go online to) (?:(?:the )?(?:website|site) )?(\S+)$"#)
 
-  /// "Quit Spotify", "close the Spotify app": one catalog app by its whole
-  /// name or alias. Never Finder or a protected app (those mean a window,
-  /// or are never quit), never an unknown name ("close the report" is a
-  /// document: the screen planner decides).
-  static let quit = Pattern(#"^(?:quit|close|exit) (?:out of )?(?:the |my )?(.+?)(?: app| application)?$"#)
+  /// "Quit Spotify", "quit the Spotify app", "close the Spotify app",
+  /// "close Spotify": one running catalog app by its whole name or alias.
+  /// Never Finder or a protected app, never a name that is also a folder
+  /// ("close music" may mean the Music folder), never "the <name>" without
+  /// "app" ("close the preview" is a pane), never "exit" ("exit Zoom" may
+  /// mean a meeting), never an unknown name ("close the report" is a
+  /// document). "Close" on a browser means a window or tab: the screen
+  /// planner decides; only "quit <browser>" quits it.
+  static let quit = Pattern(#"^(quit|close) (?:the (.+?) (?:app|application)|(.+?)(?: (?:app|application))?)$"#)
   static func quitRoute(_ key: String) -> LiveRoute? {
-    guard let match = quit.match(key), let name = applications[match[1]], name != "Finder",
-          !(LiveAppCatalog.identifiers[name.lowercased()] ?? []).contains(where: LiveAppCatalog.protectedApps.contains)
+    guard let match = quit.match(key) else { return nil }
+    let spoken = match[2].isEmpty ? match[3] : match[2]
+    guard !spoken.hasPrefix("the "), !spoken.hasPrefix("my "), let name = applications[spoken],
+          folders[spoken] == nil, folders[name.lowercased()] == nil, name != "Finder",
+          !(LiveAppCatalog.identifiers[name.lowercased()] ?? []).contains(where: LiveAppCatalog.protectedApps.contains),
+          match[1] == "quit" || !browsers.contains(name), isRunning(name)
     else { return nil }
     return .actions([.quitApp(name)])
   }

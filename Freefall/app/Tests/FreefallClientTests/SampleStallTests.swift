@@ -104,6 +104,13 @@ import Testing
         let k1 = await waitFor(f, "k1")
         #expect(k1?.ok == true, "\(String(describing: k1))")
         #expect(f.note("k1").hasPrefix("frame_age "), "\(f.note("k1"))")
+        // Revalidated: its guards pass while samples stay fresh...
+        #expect(f.s.frameCheck(1, .press(keys: ["a"]), f.s.frames[1], id: "k1") == .valid)
+        // ...but no sample for longer than `freshFor` (yet within the 1 s
+        // revalidation leniency) refuses the next guard check.
+        try await Task.sleep(for: .milliseconds(300))
+        let guardCheck = f.s.frameVerdict(1, .press(keys: ["a"]), f.s.frames[1], id: "k1")
+        #expect(guardCheck.check != .valid && guardCheck.why?.hasPrefix("sample_old:") == true, "\(guardCheck)")
 
         // A click far from what changed during the stall runs.
         try await Task.sleep(for: .milliseconds(300))
@@ -154,7 +161,19 @@ import Testing
         #expect(f.s.frameVerdict(1, key, f.s.frames[1]) == (.stale, "frames_held:noBounds"))
         f.s.heldFrames(nil, since: 0)
         #expect(f.s.frameVerdict(1, key, f.s.frames[1]).check == .valid)
+        // Open needs no fresh sample, but not while frames are held or the screen is lost.
+        let open = Command.open(target: "TextEdit")
+        f.s.freshFor = 0.01
+        Thread.sleep(forTimeInterval: 0.05)
+        #expect(f.s.frameVerdict(1, key, f.s.frames[1]).check == .unsampled)
+        #expect(f.s.frameVerdict(1, open, f.s.frames[1]).check == .valid)
+        f.s.heldFrames(.noBounds, since: f.s.clock.now())
+        #expect(f.s.frameVerdict(1, open, f.s.frames[1]) == (.stale, "frames_held:noBounds"))
+        f.s.heldFrames(nil, since: 0)
+        f.s.freshFor = 2.5
         _ = f.s.newCapturer()  // a capture restart invalidates earlier frames
+        #expect(f.s.frameVerdict(1, open, f.s.frames[1]) == (.stale, "capture_restarted"))
+        #expect(f.s.frameVerdict(nil, open, nil) == (.stale, "lost_screen"))  // no sample since
         #expect(f.s.frameVerdict(1, key, f.s.frames[1]) == (.stale, "capture_restarted"))
     }
 

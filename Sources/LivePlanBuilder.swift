@@ -113,6 +113,9 @@ import Foundation
         guard case .actions(let actions) = LiveRouter.route(item.text), actions.count == 1, let action = actions.first,
               action.descriptor.risk != .sensitive else { throw LiveFailure("Use one safe native action per step.") }
         switch action {
+        case .quitApp:
+          // Quitting can lose unsaved work: only a direct request quits, never a plan step.
+          throw LiveFailure("Ask to quit the app directly, not as a step.")
         case .openApp(let name):
           guard let resolved = await native.apps.application(name), scope == nil || scope == resolved.id else {
             throw LiveFailure("Check the exact app for step \(i + 1).")

@@ -278,7 +278,7 @@ import SwiftUI
   private static func replyKey(_ route: LiveRoute) -> Int? {
     guard case .actions(let actions) = route, actions.count == 1 else { return nil }
     switch actions[0] {
-    case .openApp, .volume: return actions[0].hashValue
+    case .openApp, .quitApp, .volume: return actions[0].hashValue
     default: return nil
     }
   }
@@ -445,7 +445,7 @@ import SwiftUI
   }
 
   /// Why an action kept failing, in plain words, from its error code.
-  static func failureReason(verb: String, code: String) -> String {
+  static func failureReason(verb: String, code: String, count: Int = repeatedFailureLimit) -> String {
     let why: String
     switch code {
     case "stale_target": why = "the screen changed or was not captured in time"
@@ -453,7 +453,16 @@ import SwiftUI
     case "": why = "it did not work"
     default: why = "it was refused (\(code))"
     }
-    return "“\(verb)” kept failing because \(why)"
+    return "“\(verb)” \(count > 1 ? "kept failing" : "failed") because \(why)"
+  }
+
+  /// What the user reads when the planner gave up. A timeout keeps the
+  /// brain's own message, which can say the local model is too slow.
+  static func plannerFailureMessage(_ outcome: String, code: String, message: String,
+                                    streak: (verb: String, code: String, count: Int)?) -> String {
+    if code == "timeout", !message.isEmpty { return "\(outcome): \(message)" }
+    guard let streak else { return "\(outcome). Please try again." }
+    return "\(outcome): \(failureReason(verb: streak.verb, code: streak.code, count: streak.count)). Please try again."
   }
 
   static func waitsForUser(_ code: String) -> Bool { code == "user_active" || code == "user_active_partial" }
@@ -1041,8 +1050,9 @@ import SwiftUI
       }
       self.trace("Planner error", error.code, suspected: true)
       if let outcome = Self.plannerFailureOutcome(error.code) {
-        let failed = self.failureStreak.map { Self.failureReason(verb: $0.verb, code: $0.code) }
-        self.end(failed.map { "\(outcome): \($0). Please try again." } ?? "\(outcome). Please try again.", outcome: outcome)
+        self.end(Self.plannerFailureMessage(outcome, code: error.code, message: error.message,
+                                            streak: self.failureStreak.map { ($0.verb, $0.code, $0.count) }),
+                 outcome: outcome)
       } else {
         self.end(error.message)
       }
@@ -1457,6 +1467,16 @@ import SwiftUI
       == "Stopped: “open” kept failing because the screen changed or was not captured in time. Please try again.")
     precondition(plannerFailureOutcome("max_turns") == "Ran out of steps before finishing")
     precondition(plannerFailureOutcome("model_error") == nil)
+    precondition(plannerFailureMessage("Ran out of steps before finishing", code: "max_turns", message: "x",
+                                       streak: ("click", "stale_target", 1))
+      == "Ran out of steps before finishing: “click” failed because the screen changed or was not captured in time. Please try again.")
+    precondition(plannerFailureMessage("Stuck on the same step", code: "stuck", message: "x", streak: ("click", "stale_target", 2))
+      .contains("“click” kept failing"))
+    precondition(plannerFailureMessage("Took too long", code: "timeout",
+                                       message: "Timed out. The model on this computer is too slow: pick a smaller model.",
+                                       streak: nil).hasSuffix("pick a smaller model."))
+    precondition(plannerFailureMessage("Ran out of steps before finishing", code: "max_turns", message: "x", streak: nil)
+      == "Ran out of steps before finishing. Please try again.")
     live.end(repeatedFailureMessage(verb: "open", code: "stale_target"), outcome: "Repeated failure")
     precondition(log.records.first { $0.id == failing }?.outcome == "Repeated failure")
     precondition(live.status.hasPrefix("Stopped: “open” kept failing"))
