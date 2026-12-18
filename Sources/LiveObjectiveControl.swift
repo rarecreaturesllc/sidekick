@@ -91,13 +91,17 @@ extension LiveController {
         return
       }
       guard validDrive(id), Date() < plan.endsAt else { throw LiveFailure("Approval expired before starting.") }
-      await prepareDesktop()
+      guard await prepareDesktop(id: id) else {
+        if validDrive(id) { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
+        throw CancellationError()
+      }
       guard validDrive(id) else { throw CancellationError() }
       if let next = try record.initialAction(at: Date()), next.action.needsForeground {
         let front = NSWorkspace.shared.frontmostApplication
         let candidate = front == .current ? native.mostRecent : front
         guard let app = next.app, candidate?.bundleIdentifier == app,
               let restored = await restoreDesktop(initial: front), restored.bundleIdentifier == app else {
+          if guardrail.userActive && validDrive(id) { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
           throw LiveFailure("Focus the approved app for step \(next.index + 1) before continuing.")
         }
       }
@@ -354,7 +358,10 @@ extension LiveController {
     guard authorized() else { throw CancellationError() }
     let file = folder.appending(path: ticket + ".txt")
     let target = LiveInteraction.Target(bundleID: flow.bundle, project: route.project, ticket: ticket, marker: flow.marker)
-    await prepareDesktop()
+    guard await prepareDesktop(id: id) else {
+      if validDrive(id) { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
+      throw CancellationError()
+    }
     guard validDrive(id) else { throw CancellationError() }
     let began = Date()
     let expires = min(plan.endsAt, began.addingTimeInterval(120))

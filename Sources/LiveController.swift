@@ -1488,8 +1488,18 @@ import SwiftUI
     let held = LiveNative.Run(allowed: { _ in true }, userActive: live.native.userActive)
     do { try held.willDispatch(); preconditionFailure("Dispatched while the user was active") } catch {}
     precondition(LiveController.stoppedForUser(held.result(.denied, LiveGuard.stoppedForUser)))
+    // Switching apps (deactivating Sidekick, restoring the target) waits for
+    // the user's pause too, then happens with no wait in between.
+    final class Switch { var at: Double? }
+    let switched = Switch()
+    Task { @MainActor in _ = await live.afterUserPause(live.operationID) { switched.at = live.guardrail.clock.now() } }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    precondition(switched.at == nil, "Switched apps while the user was active")
+    let pauseBy = Date().addingTimeInterval(3)
+    while switched.at == nil && Date() < pauseBy { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    precondition((switched.at ?? 0) - (busy + 0.03) >= LiveGuard.pauseIdle, "No app switch after the user paused")
     live.driveInProgress = false
-    print("User input while Live acts held the next action and cancelled nothing")
+    print("User input while Live acts held the next action and app switches, and cancelled nothing")
     device.handle(ObservedInput(kind: .keyDown, keyCode: 53, time: 1))
     live.guardrail.localEscapePressed(at: 1.01)
     RunLoop.main.run(until: Date().addingTimeInterval(0.02))

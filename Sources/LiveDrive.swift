@@ -363,17 +363,34 @@ extension LiveController {
   /// Closing an accessory window asynchronously returns focus to the previous
   /// application. Let that handoff finish before requesting another app, so a
   /// late deactivation cannot undo a just-approved switch. No input is sent.
-  func prepareDesktop(transitionLimitMS: Int = 350) async {
+  /// Focus moves only in a pause of the user's (they may be typing in
+  /// Sidekick's own field): false when that wait ran out or `id` ended.
+  @discardableResult
+  func prepareDesktop(transitionLimitMS: Int = 350, id: UUID) async -> Bool {
+    if NSApp.isActive || NSWorkspace.shared.frontmostApplication == .current {
+      guard await afterUserPause(id, { true }) != nil else { return false }
+    }
     let leavingDashboard = NSApp.isActive || NSWorkspace.shared.frontmostApplication == .current
     // Leave the local command result accessible behind the target.
     if localDraft != nil {
       if NSApp.isActive { NSApp.deactivate() }
     } else { onPrepareDesktop?() }
-    guard leavingDashboard else { return }
+    guard leavingDashboard else { return true }
     _ = try? await LiveNative.until(transitionLimitMS) {
       guard let foreground = NSWorkspace.shared.frontmostApplication else { return false }
       return !NSApp.isActive && foreground != .current && foreground.isActive
     }
+    return true
+  }
+
+  /// Wait for the user's pause (`waitForUserPause`), then run `activation`
+  /// with no suspension between the last idle check and the call, so an app
+  /// switch never lands between the user's keystrokes. Nil when the wait ran
+  /// out ("Waiting for you to pause" shows) or `id` ended.
+  func afterUserPause<T>(_ id: UUID, until deadline: ContinuousClock.Instant? = nil,
+                         _ activation: () -> T) async -> T? {
+    guard await waitForUserPause(id, until: deadline), operationID == id, !guardrail.userActive else { return nil }
+    return activation()
   }
 
   static func canRestore(front: pid_t?, previous: pid_t, sidekick: pid_t) -> Bool {
@@ -383,13 +400,13 @@ extension LiveController {
   /// Restore the application seen before switching to the Live text field.
   /// Never guess a target from a previous model response or a title substring.
   func restoreDesktop(initial: NSRunningApplication?) async -> NSRunningApplication? {
+    let id = operationID
     if initial != .current {
       // An accessory window can still cover a target in the active app.
-      await prepareDesktop(transitionLimitMS: 100)
+      guard await prepareDesktop(transitionLimitMS: 100, id: id) else { return nil }
       guard !Task.isCancelled, initial?.isActive == true, NSWorkspace.shared.frontmostApplication == initial else { return nil }
       return initial
     }
-    let id = operationID
     guard let last = native.mostRecent, last != .current, !last.isTerminated,
           !LiveNative.protectedApps.contains(last.bundleIdentifier ?? "") else { return nil }
     let activations = native.activationCount
@@ -399,8 +416,10 @@ extension LiveController {
                         previous: last.processIdentifier, sidekick: getpid())
     }
     guard stillExpected() else { return nil }
-    await prepareDesktop(transitionLimitMS: 100)
-    guard stillExpected(), last.isActive || LiveWindowActivation.request(last) else { return nil }
+    let deadline = ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
+    guard await prepareDesktop(transitionLimitMS: 100, id: id), stillExpected(),
+          await afterUserPause(id, until: deadline, { last.isActive || LiveWindowActivation.request(last) }) == true
+    else { return nil }
     let ok = try? await LiveNative.until(750) {
       guard stillExpected() else { throw CancellationError() }
       return last.isActive && NSWorkspace.shared.frontmostApplication == last
@@ -438,7 +457,12 @@ extension LiveController {
     var priorApp: NSRunningApplication?
     var verified = true
     if !actions[0].needsForeground && actions.dropFirst().contains(where: \.needsForeground) {
-      await prepareDesktop(transitionLimitMS: 100)
+      guard await prepareDesktop(transitionLimitMS: 100, id: id) else {
+        if operationID == id && !Task.isCancelled {
+          completeTurn(id, outcome: "User active", message: LiveGuard.unfinishedWhileActive)
+        }
+        return
+      }
     }
     for (index, action) in actions.enumerated() {
       guard validDrive(id) else { completeTurn(id, outcome: "Suspended", message: "Control permission changed."); return }
@@ -461,7 +485,12 @@ extension LiveController {
         guard let target, target.isActive, target != .current,
               NSWorkspace.shared.frontmostApplication == target, allowed(target.bundleIdentifier),
               !LiveNative.protectedApps.contains(target.bundleIdentifier ?? "") else {
-          completeTurn(id, outcome: "Target unavailable", message: "Keep the intended app and window in front.")
+          // Switching apps waits for the user's pause (restoreDesktop).
+          if guardrail.userActive && operationID == id {
+            completeTurn(id, outcome: "User active", message: LiveGuard.unfinishedWhileActive)
+          } else {
+            completeTurn(id, outcome: "Target unavailable", message: "Keep the intended app and window in front.")
+          }
           return
         }
       }

@@ -53,7 +53,7 @@ extension LiveNative {
   }
 
   func yappySample(_ step: String, allowed: @escaping Permission) async -> LiveNativeResult {
-    let run = Run(allowed: allowed)
+    let run = Run(allowed: allowed, userActive: userActive)
     // Yappy resolves the destination asynchronously, without a field token.
     // Its overlay is shared with real transcripts. Never insert or discard.
     let labels = ["open": "yappy", "insertion": "Insertion", "try sample text": "Try sample text"]
