@@ -1,0 +1,17 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Sidekick</title>
+        <item>
+            <title>0.2.36</title>
+            <pubDate>Fri, 18 Dec 2026 09:28:59 -0700</pubDate>
+            <sparkle:version>38</sparkle:version>
+            <sparkle:shortVersionString>0.2.36</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<p>Sidekick 0.2.36 adds signed update checks and improvements to Live voice and desktop control.</p>
+]]></description>
+            <enclosure url="https://github.com/rarecreaturesllc/sidekick/releases/download/v0.2.36/Sidekick.zip" length="225161244" type="application/octet-stream" sparkle:edSignature="iPgo0wdU+4qIjH+UIHqU8GqiC3G9Hz+s8ZkyvrNi1VjYak+4ZwfcrBtpLGkvMKpSEZsMXXqLzV0UlmDERVXrDQ=="/>
+        </item>
+    </channel>
+</rss>
