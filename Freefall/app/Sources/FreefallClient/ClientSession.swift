@@ -118,7 +118,9 @@ public struct SessionEvents {
     /// Input the host never lets the planner drive: return the app's name
     /// when the command would act in it (in front, or under the point in
     /// Quartz global points). Refused as `protected_app`, posting nothing.
-    public var protectedTarget: ((Command, CGPoint?) -> String?)?
+    /// `points`: the global points a pointer command lands on (both ends of
+    /// a drag); empty for keys and text, which go to the focused app.
+    public var protectedTarget: ((Command, [CGPoint]) -> String?)?
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
     public var liveState: (LiveState) -> Void = { _ in }
@@ -1897,12 +1899,13 @@ public final class ClientSession {
             return
         }
         if let check = events.protectedTarget, Self.drivesInput(command) {
-            var point: CGPoint? = entry?.snapshot.center.map { CGPoint(x: $0.x, y: $0.y) }
-            if point == nil, let p = command.point, let m = mapping {
-                let g = m.toGlobal(Double(p.x), Double(p.y))
-                point = CGPoint(x: g.x, y: g.y)
+            var points: [CGPoint] = entry?.snapshot.center.map { [CGPoint(x: $0.x, y: $0.y)] } ?? []
+            if points.isEmpty, let m = mapping {
+                var shot: [(x: Int, y: Int)] = command.point.map { [$0] } ?? []
+                if case .drag(_, _, let x2, let y2) = command { shot.append((x2, y2)) }
+                points = shot.map { let g = m.toGlobal(Double($0.x), Double($0.y)); return CGPoint(x: g.x, y: g.y) }
             }
-            if let app = check(command, point) {
+            if let app = check(command, points) {
                 var out = ExecOutcome(ok: false, error: "protected_app", via: "none")
                 out.localNote = "\(app) is protected"
                 out.diagnostic = "protected_app"

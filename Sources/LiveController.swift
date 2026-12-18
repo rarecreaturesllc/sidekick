@@ -251,6 +251,8 @@ import SwiftUI
   private var timeout: Task<Void, Never>?
   var approval: NSAlert?
   private var pending: String?
+  /// The request the planner is working on, for a refusal's hint (local only).
+  private var plannerRequest = ""
   private var pendingAfter: Double?
   private static let screenWait: Double = 4
   private var queue: [(text: String, id: UUID, spoken: Bool)] = []
@@ -467,29 +469,55 @@ import SwiftUI
     return "\(outcome): \(failureReason(verb: streak.verb, code: streak.code, count: streak.count)). Please try again."
   }
 
-  static func protectedMessage(_ name: String) -> String {
-    "I can’t click or type in \(name). Sidekick never controls protected apps like System Settings, Passwords or Keychain Access."
+  /// `request`: what the user asked. When it names a settings pane the
+  /// native route opens, say how to get there instead of only refusing.
+  static func protectedMessage(_ name: String, request: String = "") -> String {
+    let refusal = "I can’t click or type in \(name). Sidekick never controls protected apps like System Settings, Passwords or Keychain Access."
+    guard name == "System Settings", let pane = LiveRouter.settingsPane(mentionedIn: request) else { return refusal }
+    return refusal + " Say: open \(pane) settings"
   }
 
-  /// A protected app the planner's input would land in: the frontmost app,
-  /// or the owner of the topmost window under `point` (Quartz global
-  /// points), such as an authentication dialog. Sidekick's own windows are skipped.
-  nonisolated static func protectedApp(at point: CGPoint?) -> String? {
-    if let front = NSWorkspace.shared.frontmostApplication,
-       LiveAppCatalog.protectedApps.contains(front.bundleIdentifier ?? "") {
-      return front.localizedName ?? "this app"
+  /// A protected app the planner's input would land in. Pointer input
+  /// (`points`, Quartz global points; both ends of a drag): the app owning
+  /// the window under each point. Keys and text (no points): the app with
+  /// keyboard focus.
+  nonisolated static func protectedApp(at points: [CGPoint]) -> String? {
+    func name(_ pid: pid_t) -> String? {
+      let app = NSRunningApplication(processIdentifier: pid)
+      return LiveAppCatalog.protectedApps.contains(app?.bundleIdentifier ?? "") ? (app?.localizedName ?? "this app") : nil
     }
-    guard let point, let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                              kCGNullWindowID) as? [[String: Any]] else { return nil }
+    guard !points.isEmpty else {
+      var focused: AnyObject?
+      var pid: pid_t = 0
+      if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString,
+                                       &focused) == .success, let focused,
+         CFGetTypeID(focused) == AXUIElementGetTypeID(),
+         AXUIElementGetPid(focused as! AXUIElement, &pid) == .success, let app = name(pid) { return app }
+      return NSWorkspace.shared.frontmostApplication.flatMap { name($0.processIdentifier) }
+    }
+    guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                   kCGNullWindowID) as? [[String: Any]] else { return nil }
     let me = ProcessInfo.processInfo.processIdentifier
+    for point in points {
+      if let pid = windowOwner(at: point, windows: windows, me: me, isProtected: { name($0) != nil }),
+         let app = name(pid) { return app }
+    }
+    return nil
+  }
+
+  /// The owner of the window a pointer lands in, front to back: the first
+  /// window under `point` that is a normal window (layer 0) or belongs to a
+  /// protected app at any layer. Other apps' overlays (menu bar extras,
+  /// floating click-through layers) and Sidekick's own windows are skipped.
+  nonisolated static func windowOwner(at point: CGPoint, windows: [[String: Any]], me: pid_t,
+                                      isProtected: (pid_t) -> Bool) -> pid_t? {
     for w in windows {
       guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
             (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
             let b = w[kCGWindowBounds as String] as? [String: CGFloat],
             CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(point)
       else { continue }
-      let app = NSRunningApplication(processIdentifier: pid)
-      return LiveAppCatalog.protectedApps.contains(app?.bundleIdentifier ?? "") ? (app?.localizedName ?? "this app") : nil
+      if isProtected(pid) || (w[kCGWindowLayer as String] as? Int ?? 0) == 0 { return pid }
     }
     return nil
   }
@@ -1035,14 +1063,14 @@ import SwiftUI
       self.showAction(hint)
     }
     // A simulation posts nothing, so it needs no refusal.
-    if mode == .drive && !demo { session.events.protectedTarget = { _, point in Self.protectedApp(at: point) } }
+    if mode == .drive && !demo { session.events.protectedTarget = { _, points in Self.protectedApp(at: points) } }
     session.events.commandDone = { [weak self] command, result in
       guard let self, self.generation == id else { return }
       self.recordAction(command, result)
       if result.error == "protected_app" {
         // Never driven: say so at once instead of letting the planner retry.
         let name = result.localNote.map { String($0.dropLast(" is protected".count)) } ?? "that app"
-        self.end(Self.protectedMessage(name), outcome: "Protected app")
+        self.end(Self.protectedMessage(name, request: self.plannerRequest), outcome: "Protected app")
         return
       }
       if let streak = self.failureStreak, streak.count >= Self.repeatedFailureLimit {
@@ -1114,6 +1142,7 @@ import SwiftUI
     pendingAfter = nil
     timeout?.cancel()
     self.pending = nil
+    plannerRequest = pending
     processing = true
     status = "Thinking"
     submit(pending, to: client)
@@ -1472,6 +1501,7 @@ import SwiftUI
     precondition(!routineReturn(bundle: "com.spotify.client", focus: ("AXRow", "", "Confirm")))
     precondition(!routineReturn(bundle: "com.openai.chat", focus: ("AXTextArea", "Message", "")))
     print("Live Return focus and approval checks passed")
+    checkProtectedWindows()
     let name = UUID().uuidString
     let dir = URL.temporaryDirectory.appending(path: name)
     let prefs = UserDefaults(suiteName: name)!
@@ -1897,6 +1927,46 @@ struct LiveSettings: View {
 private struct SoundStatus: View {
   @ObservedObject var sound: LiveSound
   var body: some View { Label(sound.status, systemImage: "speaker.wave.2") }
+}
+
+extension LiveController {
+  /// Pointer refusals follow the window under the point, not the frontmost app.
+  static func checkProtectedWindows() {
+    func window(_ pid: pid_t, _ rect: CGRect, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
+      [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha,
+       kCGWindowBounds as String: ["X": rect.minX, "Y": rect.minY, "Width": rect.width, "Height": rect.height]]
+    }
+    let me: pid_t = 1, settings: pid_t = 2, safari: pid_t = 3, overlay: pid_t = 4
+    let isProtected = { (pid: pid_t) in pid == settings }
+    // Front to back: Sidekick's pill, another app's click-through overlay,
+    // System Settings on the left, Safari on the right.
+    let windows = [window(me, CGRect(x: 0, y: 0, width: 2000, height: 40), layer: 25),
+                   window(overlay, CGRect(x: 0, y: 0, width: 2000, height: 2000), layer: 101),
+                   window(settings, CGRect(x: 0, y: 0, width: 600, height: 800)),
+                   window(safari, CGRect(x: 500, y: 0, width: 1000, height: 800)),
+                   window(settings, CGRect(x: 1600, y: 0, width: 200, height: 100), layer: 8, alpha: 0)]
+    func owner(_ x: CGFloat, _ y: CGFloat) -> pid_t? {
+      windowOwner(at: CGPoint(x: x, y: y), windows: windows, me: me, isProtected: isProtected)
+    }
+    precondition(owner(900, 400) == safari)  // Safari with System Settings open beside it
+    precondition(owner(100, 400) == settings && owner(10, 10) == settings)  // under Sidekick's pill
+    precondition(owner(550, 400) == settings)  // overlapping: the front window wins
+    precondition(owner(1700, 50) == nil)  // invisible protected window, overlay only
+    // A protected app's panel above normal windows refuses at any layer.
+    let sheet = [window(settings, CGRect(x: 800, y: 300, width: 200, height: 200), layer: 8)] + windows
+    precondition(windowOwner(at: CGPoint(x: 900, y: 400), windows: sheet, me: me, isProtected: isProtected) == settings)
+    // An overlay of an unprotected app at a high layer is skipped, not trusted.
+    let float = [window(safari, CGRect(x: 0, y: 0, width: 300, height: 300), layer: 3)] + windows
+    precondition(windowOwner(at: CGPoint(x: 100, y: 100), windows: float, me: me, isProtected: isProtected) == settings)
+    precondition(protectedMessage("System Settings", request: "turn on wifi").hasSuffix("Say: open Wi-Fi settings"))
+    precondition(protectedMessage("System Settings", request: "what is this about").hasSuffix("Keychain Access."))
+    precondition(protectedMessage("System Settings", request: "open about in settings").hasSuffix("Say: open About settings"))
+    precondition(protectedMessage("Passwords", request: "turn on bluetooth").hasSuffix("Keychain Access."))
+    precondition(LiveRouter.settingsPane(mentionedIn: "Change my Privacy & Security options") == "Privacy & Security")
+    precondition(LiveRouter.settingsPane(mentionedIn: "set the date and time") == "Date & Time")
+    precondition(LiveRouter.settingsPane(mentionedIn: "make the text bigger") == nil)
+    print("Live protected window checks passed")
+  }
 }
 
 extension LiveController {

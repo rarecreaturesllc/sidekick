@@ -136,6 +136,17 @@ enum LiveRouter {
     return result
   }()
 
+  /// The settings pane a request names ("turn on wifi in settings" → "Wi-Fi"),
+  /// longest phrase first; nil when it names none.
+  static func settingsPane(mentionedIn text: String) -> String? {
+    let words = " " + text.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : " " }.joined()
+      .split(separator: " ").joined(separator: " ") + " "
+    // "About", "General" and "Focus" are everyday words: only with "settings".
+    let vague: Set<String> = words.contains(" settings ") || words.contains(" preferences ") ? [] : ["about", "general", "focus"]
+    return panes.keys.filter { !vague.contains($0) }.sorted { $0.count > $1.count }
+      .first { words.contains(" \($0) ") }.flatMap { panes[$0] }
+  }
+
   private static let prefix = Pattern(#"^(?:(?:hey |hi |okay |ok )?(?:sidekick|side kick)|hey|okay|ok|alright|all right|so|now|yeah|yes|great|cool|thanks|thank you|and then|actually|please|kindly|um+|uh+|well|let['’]s|let us|(?:would|do) you mind|(?:can|could|will|would) you(?: (?:kindly|please|just))?|i (?:need|want) you to|i['’]d like you to|go ahead and|just)[, :\t]+"#)
   private static let suffix = Pattern(#"(?<![, ])[, ]++(?:please|thanks|thank you|for me|right now)$"#)
   private static let negation = Pattern(

@@ -259,10 +259,10 @@ import Testing
         let f = try fixture()
         defer { f.s.close() }
         f.s.freshFor = 2.5
-        var asked: [CGPoint?] = []
-        f.s.events.protectedTarget = { command, point in
+        let asked = Box<[[CGPoint]]>([])
+        f.s.events.protectedTarget = { command, points in
             if case .open = command { return nil }
-            asked.append(point)
+            asked.value.append(points)
             return "System Settings"
         }
         f.frame(1, changed: [0, 0, 400, 250])
@@ -270,7 +270,14 @@ import Testing
         let c1 = await waitFor(f, "c1")
         #expect(c1?.ok == false && c1?.error == "protected_app")
         #expect(f.done.value["c1"]?.localNote == "System Settings is protected")
-        #expect(asked.count == 1 && asked[0] != nil && f.poster.log.isEmpty)
+        #expect(asked.value.count == 1 && asked.value[0].count == 1 && f.poster.log.isEmpty)
+        // A drag is judged at both ends; keys by the focused app (no points).
+        f.deliver("c2", "drag 10 10 300 200", frame: 1)
+        _ = await waitFor(f, "c2")
+        f.deliver("c3", "press enter", frame: 1)
+        _ = await waitFor(f, "c3")
+        #expect(asked.value.count == 3 && asked.value[1].count == 2 && asked.value[2].isEmpty)
+        #expect(asked.value[1][0] != asked.value[1][1])
         #expect(!ClientSession.drivesInput(.open(target: "Zed")) && ClientSession.drivesInput(.press(keys: ["a"])))
     }
     /// A frame captured before a hold but delivered after it is not dropped:
