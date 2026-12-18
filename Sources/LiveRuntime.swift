@@ -143,10 +143,18 @@ struct LivePerformance: Codable, Sendable {
   static let pauseLimit = 15.0
   static let waitingForPause = "Waiting for you to pause"
   static let unfinishedWhileActive = "Task unfinished. Waiting for you to pause took too long."
+  /// A native action stopped before its first event because the user was
+  /// using the mouse or keyboard: nothing happened, so it may run again in
+  /// the next pause.
+  static let stoppedForUser = "Not done yet: you were using the mouse or keyboard."
+  /// The same after part of the action had happened: never repeated.
+  static let partlyForUser = "You used the mouse or keyboard while Live acted, so it stopped part way. Check the app before trying again."
   let clock = SessionClock()
   private var lastInput = -Double.infinity
   /// Seconds since the user last used the mouse or keyboard (while the tap runs).
   var userIdle: Double { clock.now() - lastInput }
+  /// The user used the mouse or keyboard within `pauseIdle`.
+  var userActive: Bool { userIdle < Self.pauseIdle }
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
   private var pressure: DispatchSourceMemoryPressure?
   private(set) var locked = false

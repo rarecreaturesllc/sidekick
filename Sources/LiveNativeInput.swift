@@ -75,7 +75,7 @@ extension LiveNative {
         throw Failure.denied("The clipboard changed before the shortcut")
       }
       if let app { try run.require(app) } else { try run.require(nil) }
-      run.willDispatch()
+      try run.willDispatch()
       for event in [down, up] {
         if let app { event.postToPid(app.processIdentifier) } else { event.post(tap: .cghidEventTap) }
       }
@@ -147,7 +147,7 @@ extension LiveNative {
         InjectedInput.shared.begin()
         defer { InjectedInput.shared.end() }
         try run.require(target.app)
-        run.willDispatch()
+        try run.willDispatch()
         do {
           try CGEventPoster().post(OSEvent(.scroll, x: p.x, y: p.y, dy: -lines), to: .process(target.app.processIdentifier))
         } catch { throw Failure.uncertain("The app didn’t confirm scrolling") }
@@ -743,7 +743,7 @@ extension LiveNative {
         }
         try run.require(target.app)
         try Self.requireKeyboard()
-        run.willDispatch()
+        try run.willDispatch()
         InjectedInput.shared.begin()
         defer { InjectedInput.shared.end() }
         guard DirectInsertion.postPrintable(key, from: source, to: pid) else {
@@ -813,13 +813,15 @@ extension LiveNative {
         if draftOnly { try Self.checkFocusedDraft(target) }
       }
       try run.require(target.app)
-      run.willDispatch()
+      try run.willDispatch()
       let outcome = await DirectInsertion.deliver(text, to: target.app, boundField: field.element,
         insertionCaret: draftOnly ? nil : range.location) {
-        run.allowed(target.id) && !Task.isCancelled
+        run.allowed(target.id) && !run.userActive() && !Task.isCancelled
       }
       run.didDispatch()
-      guard outcome == .inserted else { throw Failure.uncertain("Check the chat field before retrying") }
+      guard outcome == .inserted else {
+        throw Failure.uncertain(run.userActive() ? LiveGuard.partlyForUser : "Check the chat field before retrying")
+      }
     } else {
       guard try await Self.background({ field.isSettable(kAXSelectedTextAttribute) }) else {
         throw Failure.denied("Focus an editable field")

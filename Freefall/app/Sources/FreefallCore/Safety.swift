@@ -104,6 +104,13 @@ public struct InputArbiter: Sendable {
     public var minTravel = 0.0
     private var moves: [(time: Double, x: Double?, y: Double?)] = []
     public private(set) var lastUserInput: Double?
+    /// When the user last did something that counts as using the computer:
+    /// any key or button press, modifier change, scroll or drag, and pointer
+    /// motion that passes the motion rule above (so assistive drift does
+    /// not count). Key and button releases do not count. Tracked whether or
+    /// not the agent is busy; a yielding session waits for a pause from it.
+    public private(set) var lastActivity: Double?
+    private var activityMoves: [(time: Double, x: Double?, y: Double?)] = []
     /// Modifier state from the last untagged `flagsChanged` event that
     /// carried one; nothing held at start.
     public private(set) var lastFlags: UInt64 = 0
@@ -121,6 +128,17 @@ public struct InputArbiter: Sendable {
         moveWindow = t.moveWindow
         minTravel = t.minTravel
         moves.removeAll()
+        activityMoves.removeAll()
+    }
+
+    /// Whether motion `e` passes the motion rule over `list` (updated).
+    private func moved(_ e: ObservedInput, _ list: inout [(time: Double, x: Double?, y: Double?)]) -> Bool {
+        list = list.filter { e.time - $0.time <= moveWindow } + [(e.time, e.x, e.y)]
+        guard list.count >= moveThreshold else { return false }
+        guard minTravel > 0, let a = list.first, let ax = a.x, let ay = a.y, let bx = e.x, let by = e.y else {
+            return true
+        }
+        return hypot(bx - ax, by - ay) >= minTravel
     }
 
     public mutating func observe(_ e: ObservedInput, agentBusy: Bool) -> Decision {
@@ -129,6 +147,11 @@ public struct InputArbiter: Sendable {
             let unchanged = f == lastFlags
             lastFlags = f
             if unchanged { return .ignore }
+        }
+        switch e.kind {
+        case .keyUp, .mouseUp: break
+        case .mouseMove: if moved(e, &activityMoves) { lastActivity = e.time }
+        default: lastActivity = e.time
         }
         if e.kind == .keyDown, e.keyCode == Keys.escapeKeyCode {
             lastUserInput = e.time
@@ -141,12 +164,7 @@ public struct InputArbiter: Sendable {
         case .keyDown, .mouseDown, .scroll, .mouseDrag, .flagsChanged:
             return .interrupt
         case .mouseMove:
-            moves = moves.filter { e.time - $0.time <= moveWindow } + [(e.time, e.x, e.y)]
-            guard moves.count >= moveThreshold else { return .ignore }
-            guard minTravel > 0, let a = moves.first, let ax = a.x, let ay = a.y, let bx = e.x, let by = e.y else {
-                return .interrupt
-            }
-            return hypot(bx - ax, by - ay) >= minTravel ? .interrupt : .ignore
+            return moved(e, &moves) ? .interrupt : .ignore
         case .keyUp, .mouseUp:
             return .ignore
         }

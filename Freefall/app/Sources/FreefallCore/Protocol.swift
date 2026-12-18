@@ -361,10 +361,15 @@ public struct InputNack: Codable, Equatable, Sendable {
     public var scope: NackScope
     public var cmd_ids: [String]
     public var released: [String]
-    public init(scope: NackScope, cmdIDs: [String], released: [String]) {
+    /// Scope user-input from a yielding session (`yield_to_user`): true when
+    /// the user asked to stop the task (Esc once), so the brain stops it
+    /// instead of carrying on. Absent otherwise.
+    public var stop: Bool?
+    public init(scope: NackScope, cmdIDs: [String], released: [String], stop: Bool? = nil) {
         self.scope = scope
         self.cmd_ids = cmdIDs
         self.released = released
+        self.stop = stop
     }
 }
 

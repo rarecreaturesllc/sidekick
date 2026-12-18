@@ -84,6 +84,10 @@ TARGET_NOT_IN_FRONT = "target app is not in front; nothing was typed"
 # After an approved click while a refocus is due: how long to wait for the
 # app it brings forward to read back as frontmost (_retarget).
 RETARGET_WAIT_S = 0.5
+# Turns planned again because a yielding client gave their first input line
+# back unrun while the user worked (user_active): not counted as turns, but
+# at most this many in a run before it ends unfinished.
+MAX_YIELDED_TURNS = 12
 # Apps a pending click is never typed into, without asking (lower case):
 # password, authorization and Touch ID sheets, Gatekeeper and other system
 # dialogs, notification alerts. CoreServicesUIAgent's real id is
@@ -313,7 +317,7 @@ def same_app(opened: str, front: str) -> bool:
 
 @dataclass
 class RunResult:
-    status: str  # done | asked | unverified | max_turns | timeout | stopped | stuck | error
+    status: str  # done | asked | unverified | max_turns | timeout | stopped | stuck | user_active | error
     summary: str = ""
     turns: int = 0
     commands: int = 0
@@ -483,6 +487,12 @@ class Brain:
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
+        # A yielding client gave the turn's first input line back unrun
+        # (user_active): the turn does not count toward max_turns, and
+        # MAX_YIELDED_TURNS bounds such turns apart (SessionBrain).
+        self._turn_yielded = False
+        self._turn_acks = 0
+        self._yielded_turns = 0
         self._model_failed = False  # the last turn ended because the model call failed
         self._turn_commands = 0  # command lines of the current turn handed to the dispatcher
         self._blip_sleep = asyncio.sleep  # the wait before planning a turn again after a model blip; tests replace it
@@ -2304,6 +2314,7 @@ class Brain:
 
     async def _run(self, task: str) -> RunResult:
         self._unverified_exit: str | None = None
+        self._yielded_turns = 0
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:
@@ -2360,7 +2371,8 @@ class Brain:
                 # judges it; the planner's commands wait for the answer.
                 self._hold = asyncio.Event()
                 early = asyncio.create_task(self._early_done())
-            self._turn_mutated = False
+            self._turn_mutated = self._turn_yielded = False
+            self._turn_acks = 0
             self._inspected = self._showed = self._refused_turn = False
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
@@ -2450,6 +2462,17 @@ class Brain:
             if self._unverified_exit:
                 result.status, result.error = "unverified", self._unverified_exit
                 break
+            if self._turn_yielded:
+                # Nothing of this turn ran: the user was busy. Plan it again
+                # on a fresh screen, not counted as a turn, at most
+                # MAX_YIELDED_TURNS times in a run; never a success after that.
+                self._yielded_turns += 1
+                if self._yielded_turns > MAX_YIELDED_TURNS:
+                    result.status = "user_active"
+                    result.error = "waiting for you to pause took too long"
+                    break
+                turn -= 1
+                continue
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
                 # Nothing changed on screen, so there is nothing to verify.

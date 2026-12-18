@@ -77,7 +77,7 @@ extension LiveNative {
       return (device, property, min(1, max(0, desired)).bitPattern, false)
     }
     try run.require(nil)
-    run.willDispatch()
+    try run.willDispatch()
     try await Self.background { try device.write(data, property) }
     run.didDispatch()
     run.verified = try await Self.until(250) {
@@ -135,7 +135,7 @@ extension LiveNative {
     }
     guard let button = desired else { return }
     try run.require(player, front: false)
-    run.willDispatch()
+    try run.willDispatch()
     let accepted = try await Self.background {
       guard button.pid == pid, names.contains(button.title), button.enabled else { return false }
       try Task.checkCancellation()
@@ -174,7 +174,7 @@ extension LiveNative {
     }
     InjectedInput.shared.begin()
     defer { InjectedInput.shared.end() }
-    run.willDispatch()
+    try run.willDispatch()
     for event in [down, up] {
       event.setIntegerValueField(.eventSourceUserData, value: Freefall.eventTag)
       event.post(tap: .cghidEventTap)

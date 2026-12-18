@@ -66,7 +66,7 @@ extension LiveNative {
       let visible = try await Self.background { opening && root.windows.contains { $0.title == "yappy" } }
       if opening && visible {
         try run.require(app, front: false)
-        run.willDispatch()
+        try run.willDispatch()
         guard LiveWindowActivation.request(app) else { throw CancellationError() }
         run.didDispatch()
       } else {
@@ -75,7 +75,7 @@ extension LiveNative {
               let fresh = try await Self.background({ Self.sampleButton(root, label: label) }),
               CFEqual(button.element, fresh.element) else { throw CancellationError() }
         try run.require(app, front: !opening)
-        run.willDispatch()
+        try run.willDispatch()
         guard fresh.perform(kAXPressAction) else { throw CancellationError() }
         run.didDispatch()
       }

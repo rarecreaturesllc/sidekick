@@ -21,8 +21,11 @@ import Testing
         let poster: RecordingPoster
         let tap: UserInputTap
         let sent: Box<[Envelope]>
-        /// Session-clock time and kind of every posted event.
+        /// Session-clock time and kind of every posted event. The drag back
+        /// to the press point that lets go of a button counts as a release.
         let posted: Box<[(Double, OSEvent.Kind)]>
+        /// Times of the user's input that counted as activity (the tap's onActivity).
+        let activity: Box<[Double]>
         var posts: [Double] { posted.value.map(\.0) }
 
         var nacks: [InputNack] { sent.value.filter { $0.type == EventType.inputNack }.compactMap { try? $0.payload(InputNack.self) } }
@@ -39,35 +42,53 @@ import Testing
             return t
         }
 
+        /// Pointer lines are planned on frame 1 (the fixture's mapping).
         func deliver(_ id: String, _ line: String) {
             s.handle(Envelope(type: EventType.commands, ts: 0,
-                              data: ["cmds": [["cmd_id": .string(id), "line": .string(line), "mode": "drive"]]]))
+                              data: ["cmds": [["cmd_id": .string(id), "line": .string(line), "mode": "drive", "frame_seq": 1]]]))
         }
     }
 
-    func fixture(idle: Double = 0.08, postDelay: Double = 0) -> Fixture {
+    static let mapping = Mapping(shotW: 400, shotH: 250, display: .init(id: 1, x: 0, y: 0, widthPt: 400, heightPt: 250, scale: 1))
+
+    func fixture(idle: Double = 0.08, postDelay: Double = 0, capture: Bool = false) -> Fixture {
         var config = SessionConfig()
         config.mode = .drive
         config.driveConsent = true
-        config.captureEnabled = false
+        config.captureEnabled = capture
         config.inputTap = false
         config.yieldsToUser = true
         let poster = RecordingPoster()
         let s = ClientSession(config: config, poster: poster)
         s.executor.injected = InjectedInput()
         s.yieldIdle = idle
+        if !capture {
+            s.frames[1] = Self.mapping
+            s.latest = Self.mapping
+        }
         let sent = Box<[Envelope]>([])
         s.connection.sentTap = { sent.value.append($0) }
         let posted = Box<[(Double, OSEvent.Kind)]>([])
+        let pressedAt = Box<(Double?, Double?)>((nil, nil))
         poster.onPost = { [clock = s.clock] e in
-            posted.value.append((clock.now(), e.kind))
-            if e.kind == .unicode || e.kind == .keyDown, postDelay > 0 { usleep(useconds_t(postDelay * 1e6)) }
+            // Letting go of a button (a stop, or the user's input) first drags
+            // it back to where it went down: a release, not an action.
+            var kind = e.kind
+            if e.kind == .mouseDown { pressedAt.value = (e.x, e.y) }
+            if e.kind == .mouseDrag, pressedAt.value.0 != nil, e.x == pressedAt.value.0, e.y == pressedAt.value.1 { kind = .mouseUp }
+            if e.kind == .mouseUp { pressedAt.value = (nil, nil) }
+            posted.value.append((clock.now(), kind))
+            if [.unicode, .keyDown, .mouseDrag].contains(e.kind), postDelay > 0 { usleep(useconds_t(postDelay * 1e6)) }
         }
         let tap = UserInputTap(clock: s.clock)
         tap.agentBusy = { [weak s] in s?.acceptsTakeover ?? false }
         tap.onDecision = { [weak s] d, input in s?.observeDecision(d, input: input) }
-        tap.onActivity = { [weak s] input in s?.userActivity(input) }
-        return Fixture(s: s, poster: poster, tap: tap, sent: sent, posted: posted)
+        let activity = Box<[Double]>([])
+        tap.onActivity = { [weak s] input in
+            activity.value.append(input.time)
+            s?.userActivity(input)
+        }
+        return Fixture(s: s, poster: poster, tap: tap, sent: sent, posted: posted, activity: activity)
     }
 
     func settle(_ f: Fixture, timeout: Double = 3) async {
@@ -145,7 +166,7 @@ import Testing
         var shown: [Bool] = []
         f.s.events.yielding = { shown.append($0) }
         label(f.s, "Working")
-        f.user(.mouseMove, x: 1)
+        f.user(.keyDown, key: 0)
         f.deliver("c1", "press a")
         let end = Date().addingTimeInterval(0.4)
         while Date() < end {
@@ -186,6 +207,8 @@ import Testing
         }
     }
 
+    /// Input after a command posted part of its input stops it before its
+    /// next event; it comes back as possibly partly run, never as unrun.
     @Test func inputMidCommandAbandonsItAndTheTaskGoesOn() async throws {
         let f = fixture(idle: 0.05, postDelay: 0.01)
         defer { f.s.close() }
@@ -198,12 +221,54 @@ import Testing
         let total = f.poster.log.count
         #expect(total > 0 && total < 10, "typing did not stop early (\(total) of 30 events)")
         #expect(f.posts.allSatisfy { $0 <= touched + 0.003 })
-        #expect(f.nacks == [InputNack(scope: .userInput, cmdIDs: ["c1"], released: [])])
-        #expect(f.results.isEmpty && !f.s.stopped && f.s.acceptsTakeover)
+        #expect(f.nacks.isEmpty && !f.s.stopped && f.s.acceptsTakeover)
+        #expect(f.results.map(\.cmd_id) == ["c1"] && f.results.first?.error == ClientSession.userActivePartial)
         // The brain re-plans; the next line is not ignored as a late command.
         f.deliver("c2", "press b")
         await settle(f)
-        #expect(f.results.map(\.cmd_id) == ["c2"] && f.results.first?.ok == true)
+        #expect(f.results.map(\.cmd_id) == ["c1", "c2"] && f.results.last?.ok == true)
+    }
+
+    @Test func aDragTheUserInterruptsLetsGoOfTheButton() async throws {
+        let f = fixture(idle: 0.05, postDelay: 0.01)
+        defer { f.s.close() }
+        label(f.s, "Working")
+        f.deliver("c1", "drag 10 10 200 200")
+        let end = Date().addingTimeInterval(2)
+        while !f.posted.value.contains(where: { $0.1 == .mouseDrag }) && Date() < end { try await Task.sleep(for: .milliseconds(2)) }
+        let touched = f.user(.keyDown, key: 0)
+        await settle(f)
+        let kinds = f.poster.log.map(\.0.kind)
+        #expect(kinds.filter { $0 == .mouseDrag }.count < 8 && kinds.last == .mouseUp, "\(kinds)")
+        #expect(f.posted.value.allSatisfy { $0.0 <= touched + 0.003 || $0.1 == .mouseUp || $0.1 == .sleep })
+        #expect(f.s.executor.held.isEmpty && f.nacks.isEmpty)
+        #expect(f.results.map(\.cmd_id) == ["c1"] && f.results.first?.error == ClientSession.userActivePartial)
+    }
+
+    /// The user's input lands just after a command posted its last event but
+    /// before its result: it finished, so it is reported done, never as
+    /// "did not run" (which would make the brain repeat it).
+    @Test func aResultArrivingAsTheUserMovesStands() async throws {
+        for line in ["press a", "type \"hello\"", "click 100 100"] {
+            let f = fixture(idle: 0.05)
+            label(f.s, "Working")
+            let last: OSEvent.Kind = line.hasPrefix("click") ? .mouseUp : .keyUp
+            let lastCount = line.hasPrefix("type") ? 0 : 1
+            var seen = 0
+            f.poster.onPost = { e in
+                guard e.kind == last || (lastCount == 0 && e.kind == .unicode) else { return }
+                seen += 1
+                // The user's click reaches the main queue before the result does.
+                DispatchQueue.main.async { f.user(.mouseDown, x: 3) }
+                usleep(30_000)
+            }
+            f.deliver("c1", line)
+            await settle(f)
+            #expect(seen >= 1, "\(line)")
+            #expect(f.results.map(\.cmd_id) == ["c1"] && f.results.first?.ok == true, "\(line): \(f.results)")
+            #expect(f.nacks.isEmpty && f.s.executor.held.isEmpty, "\(line)")
+            f.s.close()
+        }
     }
 
     @Test func heldKeysAreReleasedWhenTheUserMoves() async throws {
@@ -221,6 +286,8 @@ import Testing
         #expect(nack.scope == .userInput && nack.cmd_ids.isEmpty && !nack.released.isEmpty && !f.s.stopped)
     }
 
+    /// Esc once stops the task (as a takeover did, not the live session);
+    /// Esc twice stops everything.
     @Test func escapeInterruptsAndEscapeTwiceStops() async throws {
         let f = fixture()
         defer { f.s.close() }
@@ -230,7 +297,7 @@ import Testing
         f.s.inFlight = WireCommand(cmdID: "c1", line: "wait 1000", mode: "drive")
         f.user(.keyDown, key: Keys.escapeKeyCode)
         await settle(f)
-        #expect(f.nacks == [InputNack(scope: .escape, cmdIDs: ["c1"], released: [])])
+        #expect(f.nacks == [InputNack(scope: .userInput, cmdIDs: ["c1"], released: [], stop: true)])
         #expect(!f.s.stopped && !f.s.acceptsTakeover && emergencies == 0)
         f.deliver("late", "press a")
         #expect(f.s.queue.isEmpty && f.poster.log.isEmpty)  // a line sent before the stop landed never runs
@@ -244,9 +311,10 @@ import Testing
         #expect(f.nacks.last?.scope == .escape)
     }
 
-    /// Random interleavings of user input and commands: no key, character,
-    /// press or pointer move is ever posted within the pause window after a
-    /// user event (allowing 3 ms for the one already leaving when the input
+    /// Random interleavings of user input and commands (keys, text, clicks,
+    /// drags, scrolls, moves): no key, character, press, drag, scroll or
+    /// pointer move is ever posted within the pause window after the user's
+    /// activity (allowing 3 ms for the one already leaving when the input
     /// arrives). Releases may follow at once: they let go of held input.
     @Test func nothingIsPostedWhileTheUserIsActive() async throws {
         var seed: UInt64 = 0x5eed_1e1d
@@ -259,32 +327,77 @@ import Testing
         for _ in 0..<24 {
             let f = fixture(idle: idle, postDelay: 0.002)
             label(f.s, "Working")
-            var users: [Double] = []
             var n = 0
             for _ in 0..<(6 + next(10)) {
                 try await Task.sleep(for: .milliseconds(next(40)))
                 switch next(4) {
                 case 0:
                     n += 1
+                    let x = 1 + next(390), y = 1 + next(240)
                     let line = ["press a", "type \"\(String(repeating: "xy ", count: 1 + next(40)))\"", "press cmd+shift+left",
-                                "hold shift", "release shift"][next(5)]
+                                "hold shift", "release shift", "click \(x) \(y)", "double \(x) \(y)",
+                                "drag \(x) \(y) \(1 + next(390)) \(1 + next(240))", "scroll \(x) \(y) 0 \(1 + next(5))",
+                                "move \(x) \(y)"][next(10)]
                     f.deliver("c\(n)", line)
-                case 1: users.append(f.user(.keyDown, key: UInt16(next(40))))
-                case 2: users.append(f.user(.mouseDown, x: Double(next(400))))
-                default: users.append(f.user(.mouseMove, x: Double(next(400))))
+                case 1: f.user(.keyDown, key: UInt16(next(40)))
+                case 2: f.user([.mouseDown, .scroll, .mouseDrag][next(3)], x: Double(next(400)))
+                default:
+                    for _ in 0..<(1 + next(4)) { f.user(.mouseMove, x: Double(next(400))) }
                 }
             }
             await settle(f)
             for (p, kind) in f.posted.value where kind != .keyUp && kind != .mouseUp && kind != .sleep {
-                for u in users {
+                for u in f.activity.value {
                     #expect(!(p > u + 0.003 && p < u + idle), "\(kind) posted \(Int((p - u) * 1000)) ms after user input")
                 }
             }
             posted += f.posts.count
-            yields += f.nacks.count
+            yields += f.results.filter { $0.error?.hasPrefix(ClientSession.userActive) == true }.count
             f.s.close()
         }
         #expect(posted > 0)
         print("yield property: \(posted) events posted, \(yields) commands given back")
+    }
+
+    /// Pointer drift within the pointer tolerance (an assistive pointer at
+    /// rest) and key or button releases are not activity: a command does not
+    /// wait for them.
+    @Test func driftAndReleasesDoNotHoldACommand() async throws {
+        let f = fixture(idle: 0.1)
+        defer { f.s.close() }
+        f.tap.tolerance = .assistive
+        label(f.s, "Working")
+        f.user(.keyUp, key: 0)
+        f.user(.mouseUp, x: 5)
+        f.deliver("c1", "press a")
+        let end = Date().addingTimeInterval(0.4)
+        var i = 0
+        while Date() < end {
+            f.user(.mouseMove, x: 200 + Double(i % 5) * 4)  // jitter in place, under 48 points
+            i += 1
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.activity.value.isEmpty)
+        #expect(f.results.map(\.cmd_id) == ["c1"] && f.results.first?.ok == true)
+        // A deliberate move still counts.
+        for k in 0..<4 { f.user(.mouseMove, x: 40 * Double(k)) }
+        #expect(!f.activity.value.isEmpty)
+    }
+
+    /// With capture on, a pause alone is not enough: a command waits for a
+    /// frame captured after the user's input. (Feeding real frames needs an
+    /// open brain connection and a capturer, so this checks the session's
+    /// own decision: no frame has arrived since the input.)
+    @Test func withCaptureACommandWaitsForAFrameNewerThanTheInput() async throws {
+        let f = fixture(idle: 0.03, capture: true)
+        defer { f.s.close() }
+        let press = WireCommand(cmdID: "c1", line: "press a", frameSeq: 1, mode: "drive")
+        #expect(f.s.yieldCheck(press, .press(keys: ["a"])) == .run)  // no input yet
+        f.user(.keyDown, key: 0)
+        if case .wait = f.s.yieldCheck(press, .press(keys: ["a"])) {} else { Issue.record("ran during the input") }
+        try await Task.sleep(for: .milliseconds(60))
+        // Idle now, but no frame newer than the input: keep waiting.
+        #expect(f.s.yieldCheck(press, .press(keys: ["a"])) == .wait(0.05))
+        #expect(f.s.yieldCheck(press, .click(x: 5, y: 5, button: .left, count: 1)) == .wait(0.05))
     }
 }

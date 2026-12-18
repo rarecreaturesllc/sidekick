@@ -31,6 +31,7 @@ extension LiveController {
       guard let self else { return false }
       return self.driveInProgress && self.approval == nil && NSApp.modalWindow == nil
     }
+    wireUserActivity()
     guardrail.onInterruption = { [weak self] why in
       guard let self else { return }
       if self.active || self.consent {
@@ -109,18 +110,34 @@ extension LiveController {
     }
   }
 
+  /// A native action stops before its next event while the user is active.
+  func wireUserActivity() {
+    native.userActive = { [weak self] in self?.guardrail.userActive ?? false }
+  }
+
   /// Never post while the user is using the mouse or keyboard: wait until
-  /// they pause for `LiveGuard.pauseIdle`, at most `LiveGuard.pauseLimit`.
-  /// False when the wait ran out, the operation changed or was cancelled.
-  func waitForUserPause(_ id: UUID) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
+  /// they pause for `LiveGuard.pauseIdle`, until `deadline` (by default
+  /// `LiveGuard.pauseLimit` from now). False when the wait ran out (then
+  /// "Waiting for you to pause" shows), the operation changed or was cancelled.
+  func waitForUserPause(_ id: UUID, until deadline: ContinuousClock.Instant? = nil) async -> Bool {
+    let deadline = deadline ?? ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
     while operationID == id, !Task.isCancelled {
       let idle = guardrail.userIdle
       if idle >= LiveGuard.pauseIdle { return true }
-      guard ContinuousClock.now < deadline else { return false }
+      guard ContinuousClock.now < deadline else {
+        status = LiveGuard.waitingForPause
+        showAction(LiveGuard.waitingForPause)
+        return false
+      }
       do { try await Task.sleep(for: .seconds(max(0.02, LiveGuard.pauseIdle - idle))) } catch { return false }
     }
     return false
+  }
+
+  /// A native result that posted nothing because the user was active: the
+  /// action may run in the next pause.
+  static func stoppedForUser(_ result: LiveNativeResult) -> Bool {
+    result.status == .denied && result.message == LiveGuard.stoppedForUser
   }
 
   func cancelExecution(_ why: String) {
@@ -453,14 +470,6 @@ extension LiveController {
         completeTurn(id, outcome: "Unverified dependency", message: "Check the previous step before changing anything.")
         return
       }
-      var binding: LiveNative.Binding?
-      if action.needsForeground && (editor != nil || action.descriptor.risk == .localChange) {
-        if let editor { binding = editor } else { binding = await native.bindFront() }
-        guard binding != nil && binding?.pid == target?.processIdentifier else {
-          completeTurn(id, outcome: "Target changed", message: "Check the focused window or selection.")
-          return
-        }
-      }
       // Consent applies to one clipboard generation. Never load the contents.
       let approvedPaste = action == .edit(.paste) ? NSPasteboard.general.changeCount : nil
       if action.descriptor.risk == .sensitive {
@@ -473,7 +482,7 @@ extension LiveController {
           return
         }
         if action.needsForeground {
-          binding = await native.bindFront()
+          let binding = await native.bindFront()
           guard binding != nil, binding?.pid == target?.processIdentifier else {
             completeTurn(id, outcome: "No stable target", message: "Focus the exact item or text field first.")
             return
@@ -486,30 +495,47 @@ extension LiveController {
         }
       }
       // The user may be typing or pointing elsewhere. Act only in a pause,
-      // then check again that the approved app is still in front.
-      guard await waitForUserPause(id) else {
-        if operationID == id && !Task.isCancelled {
-          completeTurn(id, outcome: "User active", message: LiveGuard.unfinishedWhileActive)
+      // then check the approved app and bind its focus again. The action
+      // stops before its next event if they start again (LiveNative.Run);
+      // one that posted nothing waits for the next pause.
+      let deadline = ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
+      var result: LiveNativeResult
+      var began: Double
+      repeat {
+        guard await waitForUserPause(id, until: deadline) else {
+          if operationID == id && !Task.isCancelled {
+            completeTurn(id, outcome: "User active", message: LiveGuard.unfinishedWhileActive)
+          }
+          return
         }
-        return
-      }
-      if let target, !(target.isActive && NSWorkspace.shared.frontmostApplication == target) {
-        completeTurn(id, outcome: "Target changed", message: "Keep the intended app and window in front.")
-        return
-      }
-      guard validDrive(id) else { completeTurn(id, outcome: "Suspended", message: "Live paused."); return }
-      driveInProgress = true
-      let began = LivePerformance.now()
-      if index == 0 { performance.measure("toExecutor", LivePerformance.ms(turnStarted)) }
-      let result: LiveNativeResult
-      switch action {
-      case .project, .conversation, .newConversation:
-        result = await navigate(action, target: target, allowed: allowed)
-      default:
-        result = await native.execute(action, binding: binding, pasteGeneration: approvedPaste, allowed: allowed)
-      }
-      guard operationID == id else { return }
-      driveInProgress = false
+        if let target, !(target.isActive && NSWorkspace.shared.frontmostApplication == target) {
+          completeTurn(id, outcome: "Target changed", message: "Keep the intended app and window in front.")
+          return
+        }
+        var binding: LiveNative.Binding?
+        let sensitive = action.descriptor.risk == .sensitive
+        if action.needsForeground && (editor != nil || action.descriptor.risk == .localChange || sensitive) {
+          if let editor, !sensitive { binding = editor } else { binding = await native.bindFront() }
+          guard binding != nil && binding?.pid == target?.processIdentifier else {
+            completeTurn(id, outcome: sensitive ? "No stable target" : "Target changed",
+                         message: sensitive ? "Focus the exact item or text field first." : "Check the focused window or selection.")
+            return
+          }
+        }
+        guard validDrive(id) else { completeTurn(id, outcome: "Suspended", message: "Live paused."); return }
+        if status == LiveGuard.waitingForPause { status = "Working" }
+        driveInProgress = true
+        began = LivePerformance.now()
+        if index == 0 { performance.measure("toExecutor", LivePerformance.ms(turnStarted)) }
+        switch action {
+        case .project, .conversation, .newConversation:
+          result = await navigate(action, target: target, allowed: allowed)
+        default:
+          result = await native.execute(action, binding: binding, pasteGeneration: approvedPaste, allowed: allowed)
+        }
+        guard operationID == id else { return }
+        driveInProgress = false
+      } while Self.stoppedForUser(result)
       performance.completed(action, result: result)
       if index == 0 {
         performance.measure("toDispatch", max(0, (began - turnStarted) * 1000) + result.contextMS)
@@ -561,10 +587,13 @@ extension LiveController {
     default: return result(.unsupported, "Choose a project or conversation.")
     }
     do {
-      try await interaction.navigate(bundleID: bundle, project: project, thread: thread,
-                                     newConversation: create) { allowed(bundle) && !target.isTerminated }
+      try await interaction.navigate(bundleID: bundle, project: project, thread: thread, newConversation: create) {
+        allowed(bundle) && !target.isTerminated && !self.guardrail.userActive
+      }
       return result(.verified, "Verified")
     } catch {
+      // It may have clicked before the user's input stopped it: never repeated.
+      if allowed(bundle) && guardrail.userActive { return result(.uncertain, LiveGuard.partlyForUser) }
       return result(.uncertain, (error as? LiveInteractionFailure)?.localizedDescription ?? "Check the selected project.")
     }
   }

@@ -168,7 +168,7 @@ extension LiveNative {
       return main
     }) else { return false }
     try run.require(browser, front: false)
-    run.willDispatch()
+    try run.willDispatch()
     let accepted = LiveWindowActivation.request(browser)
     run.didDispatch()
     var sawBrowser = false
@@ -206,7 +206,7 @@ extension LiveNative {
         throw Failure.denied("Expected the original running system application")
       }
       try run.require(instance, front: false)
-      run.willDispatch()
+      try run.willDispatch()
       let accepted = LiveWindowActivation.request(instance)
       run.didDispatch()
       guard accepted, try await Self.until(1500, test: {

@@ -202,9 +202,28 @@ extension LiveNative {
     let run = Run(allowed: { _ in false })
     do { try run.require(nil); preconditionFailure("Unauthorised system operation") } catch {}
     precondition(run.result(.unsupported, "").status == .unsupported)
-    run.willDispatch()
+    try? run.willDispatch()
     precondition(run.result(.unsupported, "").status == .uncertain)
     precondition(run.result(.denied, "").status == .uncertain)
+    // The user's input stops an action before its next event. Before the
+    // first one nothing happened; after it, it may have partly happened.
+    var active = false
+    let interrupted = Run(allowed: { _ in true }, userActive: { active })
+    do {
+      try interrupted.willDispatch()
+      interrupted.didDispatch()
+      active = true
+      try interrupted.willDispatch()
+      preconditionFailure("A second event posted while the user was active")
+    } catch let failure as Failure {
+      let partly = interrupted.result(failure.status, failure.message)
+      precondition(partly.status == .uncertain && partly.message == LiveGuard.partlyForUser)
+    } catch { preconditionFailure("\(error)") }
+    let unrun = Run(allowed: { _ in true }, userActive: { true })
+    do { try unrun.willDispatch(); preconditionFailure("Dispatched while the user was active") } catch let failure as Failure {
+      let result = unrun.result(failure.status, failure.message)
+      precondition(result.status == .denied && result.message == LiveGuard.stoppedForUser)
+    } catch { preconditionFailure("\(error)") }
     print("Native Live targeting, geometry, keyboard, settings, scope and no-replay checks passed")
   }
 

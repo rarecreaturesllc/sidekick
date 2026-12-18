@@ -171,17 +171,27 @@ extension LiveController {
         let denied = LiveNativeResult(status: .denied, message: "The approved target is unavailable.",
           bundleID: nil, contextMS: 0, dispatchMS: 0, verifyMS: 0)
         guard let self, current() else { return denied }
-        // Never act while the user is typing or pointing. Not dispatched: no partial result.
-        guard await self.waitForUserPause(id), current() else { return denied }
-        var binding: LiveNative.Binding?
-        if action.needsForeground {
-          binding = await self.native.bindFront()
-          guard let binding, grant(binding.bundleID) else { return denied }
+        // Never act while the user is typing or pointing: wait for a pause,
+        // bind after it, and run again in the next pause an action that
+        // their input stopped before it posted anything.
+        let deadline = ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
+        while true {
+          guard await self.waitForUserPause(id, until: deadline) else {
+            return current() ? LiveNativeResult(status: .denied, message: LiveGuard.unfinishedWhileActive,
+              bundleID: nil, contextMS: 0, dispatchMS: 0, verifyMS: 0) : denied
+          }
+          guard current() else { return denied }
+          var binding: LiveNative.Binding?
+          if action.needsForeground {
+            binding = await self.native.bindFront()
+            guard let binding, grant(binding.bundleID) else { return denied }
+          }
+          self.showAction(action.feedback)
+          let result = await self.native.execute(action, binding: binding, allowed: grant)
+          if Self.stoppedForUser(result), current() { continue }
+          self.performance.completed(action, result: result)
+          return result
         }
-        self.showAction(action.feedback)
-        let result = await self.native.execute(action, binding: binding, allowed: grant)
-        self.performance.completed(action, result: result)
-        return result
       }, observe: { [weak self] step in
         guard let self, current() else { throw CancellationError() }
         self.showAction(step.kind == .observeFile ? "Checking files" : "Checking screen")
@@ -196,9 +206,13 @@ extension LiveController {
         }
         return await self.interaction.preflight(bundleID: bundle, projects: projects, allowAccessibility: current)
       }, dispatch: { [weak self] prompt, target, allowed, commit in
-        guard let self, current(), allowed(), plan.applications == [target.bundleID],
-              await self.waitForUserPause(id), current(), allowed() else { throw CancellationError() }
-        try await self.interaction.dispatch(prompt, to: target, authorized: allowed, beforeSend: commit)
+        guard let self, current(), allowed(), plan.applications == [target.bundleID] else { throw CancellationError() }
+        guard await self.waitForUserPause(id) else {
+          if current() { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
+          throw CancellationError()
+        }
+        guard current(), allowed() else { throw CancellationError() }
+        try await self.dispatchWhileIdle(prompt, to: target, authorized: allowed, beforeSend: commit)
       }, thread: { [weak self] target in
         guard let self, current(), plan.applications == [target.bundleID] else { return nil }
         return await self.verifiedThread(target, permitted: current)
@@ -206,6 +220,22 @@ extension LiveController {
         guard let self, current(), plan.applications == [target.bundleID] else { return .unavailable("Paused") }
         return await self.interaction.observe(target)
       })
+  }
+
+  /// `interaction.dispatch`, stopped before its next event when the user
+  /// uses the mouse or keyboard. Stopped that way it may have typed part of
+  /// the message: reported as such, never repeated.
+  private func dispatchWhileIdle(_ prompt: String, to target: LiveInteraction.Target, useBlank: Bool = false,
+                                 reviewedUnsentReceipt: String? = nil, authorized: @escaping () -> Bool,
+                                 beforeSend: @escaping () throws -> Void) async throws {
+    do {
+      try await interaction.dispatch(prompt, to: target, useBlank: useBlank, reviewedUnsentReceipt: reviewedUnsentReceipt,
+                                     authorized: { [weak self] in authorized() && self?.guardrail.userActive == false },
+                                     beforeSend: beforeSend)
+    } catch {
+      if authorized() && guardrail.userActive { throw LiveFailure(LiveGuard.partlyForUser) }
+      throw error
+    }
   }
 
   /// A client may update its sidebar shortly after showing the first reply.
@@ -335,14 +365,18 @@ extension LiveController {
     reportURL = file
     status = "Checking delivery"
     showAction("Checking delivery")
-    guard await waitForUserPause(id), validDrive(id) else { throw CancellationError() }
+    guard await waitForUserPause(id) else {
+      if validDrive(id) { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
+      throw CancellationError()
+    }
+    guard validDrive(id) else { throw CancellationError() }
     driveInProgress = true
     defer { if operationID == id { driveInProgress = false } }
     var intent = false
     var observationIssue: String?
     do {
-      try await interaction.dispatch(prompt, to: target, useBlank: previous == nil,
-                                     reviewedUnsentReceipt: previous?.receipt, authorized: permitted) {
+      try await dispatchWhileIdle(prompt, to: target, useBlank: previous == nil,
+                                  reviewedUnsentReceipt: previous?.receipt, authorized: permitted) {
         guard !intent, permitted() else { throw LiveInteractionFailure.duplicate }
         if let previous {
           guard try LiveFiles.read(file, limit: 1024) == Data(previous.receipt.utf8)

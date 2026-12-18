@@ -1459,6 +1459,7 @@ import SwiftUI
     live.guardrail.onEmergency = { [weak live] in live?.stop() }
     live.guardrail.canStop = { [weak live] in live?.active == true }
     let device = live.guardrail.configuredTap()
+    live.wireUserActivity()
     live.beginWait(30)
     live.draft = "Queued test while waiting"
     live.send(live.draft, diagnosticID: log.begin("Live"), spoken: false)
@@ -1466,6 +1467,13 @@ import SwiftUI
     // Typing, clicks, scrolls and pointer moves while Live acts cancel neither
     // the task nor the queued request. They only hold the next native action.
     live.driveInProgress = true
+    // Assistive drift in place and key or button releases are not activity.
+    let still = live.guardrail.clock.now()
+    for input in [ObservedInput(kind: .keyUp, keyCode: 0, time: still), ObservedInput(kind: .mouseUp, time: still, x: 9, y: 9)]
+      + (0..<6).map({ ObservedInput(kind: .mouseMove, time: still + 0.01 * Double($0), x: 300 + Double($0 % 3) * 5, y: 0) }) {
+      device.handle(input)
+    }
+    precondition(!live.guardrail.userActive && !live.native.userActive())
     let busy = live.guardrail.clock.now()
     for input in [ObservedInput(kind: .keyDown, keyCode: 0, time: busy), ObservedInput(kind: .mouseDown, time: busy, x: 9, y: 9),
                   ObservedInput(kind: .scroll, time: busy, x: 9, y: 9), ObservedInput(kind: .flagsChanged, time: busy, flags: 1 << 17)]
@@ -1474,7 +1482,12 @@ import SwiftUI
     }
     RunLoop.main.run(until: Date().addingTimeInterval(0.02))
     precondition(live.working && live.queue.count == 1 && !live.guardrail.interruptionPending)
-    precondition(live.guardrail.userIdle < LiveGuard.pauseIdle)
+    precondition(live.guardrail.userIdle < LiveGuard.pauseIdle && live.native.userActive())
+    // A native action stops before its next event: nothing posted means not
+    // done (it runs in the next pause), never a failure of the task.
+    let held = LiveNative.Run(allowed: { _ in true }, userActive: live.native.userActive)
+    do { try held.willDispatch(); preconditionFailure("Dispatched while the user was active") } catch {}
+    precondition(LiveController.stoppedForUser(held.result(.denied, LiveGuard.stoppedForUser)))
     live.driveInProgress = false
     print("User input while Live acts held the next action and cancelled nothing")
     device.handle(ObservedInput(kind: .keyDown, keyCode: 53, time: 1))

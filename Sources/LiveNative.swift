@@ -55,9 +55,13 @@ struct LiveNativeResult: Sendable {
     if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
   }
 
+  /// Whether the user is using the mouse or keyboard (Live sets it): an
+  /// action stops before its next event while this is true.
+  var userActive: @MainActor () -> Bool = { false }
+
   func execute(_ action: LiveAction, binding: Binding? = nil, pasteGeneration: Int? = nil,
                allowed: @escaping Permission) async -> LiveNativeResult {
-    let run = Run(allowed: allowed, binding: binding)
+    let run = Run(allowed: allowed, binding: binding, userActive: userActive)
     do {
       try Task.checkCancellation()
       guard action.isValid else { throw Failure.denied("Invalid command parameters") }
@@ -128,9 +132,13 @@ struct LiveNativeResult: Sendable {
     var requiresMessage = false
     var dispatchNote = "Sent to app"
     let binding: Binding?
-    init(allowed: @escaping Permission, binding: Binding? = nil) {
+    /// Checked before every dispatch (`willDispatch`): the user's own input
+    /// stops the action (see `LiveGuard.stoppedForUser`).
+    let userActive: @MainActor () -> Bool
+    init(allowed: @escaping Permission, binding: Binding? = nil, userActive: @escaping @MainActor () -> Bool = { false }) {
       self.allowed = allowed
       self.binding = binding
+      self.userActive = userActive
     }
     var initialBinding: Binding? { dispatchStart == nil ? binding : nil }
 
@@ -152,10 +160,14 @@ struct LiveNativeResult: Sendable {
 
     func beginLaunch(_ id: String) throws {
       try require(id)
-      willDispatch()
+      try willDispatch()
     }
 
-    func willDispatch() {
+    /// Right before the action's next event: never while the user is using
+    /// the mouse or keyboard (`userActive`). The check is here, not in
+    /// `require`, so input during verification never fails a finished action.
+    func willDispatch() throws {
+      if userActive() { throw Failure.denied(LiveGuard.stoppedForUser) }
       if dispatchStart == nil { dispatchStart = ProcessInfo.processInfo.systemUptime }
       verificationStart = nil
       verified = false
@@ -168,7 +180,8 @@ struct LiveNativeResult: Sendable {
       let dispatch = dispatchStart ?? end
       let verify = verificationStart ?? end
       let partial = dispatchStart != nil && (status == .denied || status == .unsupported)
-      return LiveNativeResult(status: partial ? .uncertain : status, message: message, bundleID: bundle,
+      let text = partial && message == LiveGuard.stoppedForUser ? LiveGuard.partlyForUser : message
+      return LiveNativeResult(status: partial ? .uncertain : status, message: text, bundleID: bundle,
         contextMS: (dispatch - start) * 1000, dispatchMS: (verify - dispatch) * 1000,
         verifyMS: (end - verify) * 1000)
     }

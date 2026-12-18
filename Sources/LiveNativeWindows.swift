@@ -316,7 +316,7 @@ extension LiveNative {
         throw Failure.denied("No previous app in this session")
       }
       try run.require(previous, front: false)
-      run.willDispatch()
+      try run.willDispatch()
       guard previous.activate(options: []) else { throw Failure.uncertain("Couldn’t switch apps") }
       run.didDispatch()
       run.verified = try await Self.until(750) { previous.isActive && NSWorkspace.shared.frontmostApplication == previous }
@@ -331,7 +331,7 @@ extension LiveNative {
     let w = target.window
     switch op {
     case .hide:
-      run.willDispatch()
+      try run.willDispatch()
       guard target.app.hide() else { throw Failure.uncertain("Couldn’t hide this app") }
       run.didDispatch()
       run.verified = try await Self.until(600) { target.app.isHidden }
@@ -408,7 +408,7 @@ extension LiveNative {
   func perform(on target: Target, _ run: Run, field: Bool = false,
     _ operation: @escaping @Sendable () throws -> Bool) async throws {
     try run.require(target.app)
-    run.willDispatch()
+    try run.willDispatch()
     let accepted = try await Self.background {
       try target.check(field: field)
       try Task.checkCancellation()

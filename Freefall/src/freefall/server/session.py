@@ -216,6 +216,8 @@ def failure_message(result) -> str:
         text = f"Stopped after {result.turns} {unit} without finishing"
     elif result.status == "timeout":
         text = "Task exceeded its time limit"
+    elif result.status == "user_active":
+        text = "Task unfinished: waiting for you to pause took too long"
     elif result.status == "stuck":
         # The repeat guard's reason quotes the repeated lines, which can hold
         # text the model typed: never echoed to the overlay, History or log.
@@ -849,7 +851,8 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
-                if d.get("scope") == "user-input" and self.yields:
+                # Esc once from a yielding client (stop: true) stops the task.
+                if d.get("scope") == "user-input" and self.yields and d.get("stop") is not True:
                     self.user_active(d.get("cmd_ids"))
                 else:
                     await self.stop()

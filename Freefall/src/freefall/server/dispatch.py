@@ -41,8 +41,17 @@ CLIPBOARD_NOTICE = "I copied a picture to your clipboard. It replaced what you h
 # A client that yields to the user (session.create yield_to_user) did not run
 # a line because the user was using the mouse or keyboard: nothing was posted,
 # the task goes on from a fresh look at the screen (session.user_active).
+# USER_ACTIVE_PARTIAL: the user's input stopped a line after it had posted
+# part of its input, so it may have partly happened.
 USER_ACTIVE = "user_active"
-USER_ACTIVE_NOTE = "The user was using the mouse or keyboard, so that line did not run; look at the screen again and continue."
+USER_ACTIVE_PARTIAL = "user_active_partial"
+USER_ACTIVE_NOTE = (
+    "The user was using the mouse or keyboard, so that line did not run at all; look at the screen again and continue."
+)
+USER_ACTIVE_PARTIAL_NOTE = (
+    "The user started using the mouse or keyboard while that line ran, so it stopped part way and may have partly "
+    "happened; check the screen before repeating any of it."
+)
 
 # Windows Drive types one character per SendInput call with a 15 ms pause
 # (keys.rs TYPE_GAP_MS, public #939, #1129): 1,000 characters take about 15 s,
@@ -686,10 +695,15 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
-            if error in ("stale_target", USER_ACTIVE):
+            if error in ("stale_target", USER_ACTIVE, USER_ACTIVE_PARTIAL):
                 if error == USER_ACTIVE:
                     # Not a refusal: the next turn looks at the screen again.
+                    # A turn whose first input line never ran does not count
+                    # toward the turn limit (Brain._run bounds those apart).
                     self.feedback.append(USER_ACTIVE_NOTE)
+                    self._turn_yielded = self._turn_acks == 0
+                elif error == USER_ACTIVE_PARTIAL:
+                    self.feedback.append(USER_ACTIVE_PARTIAL_NOTE)
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
@@ -708,6 +722,7 @@ class SessionBrain(Brain):
             if active is not None and active.id == s.current:
                 timing.extra["task_owner"] = active.id
         elif cmd.verb in MUTATING:
+            self._turn_acks += 1
             self._navigation_receipt = None
             if single and s.sent_cmd_id == cmd_id:
                 if bounded:

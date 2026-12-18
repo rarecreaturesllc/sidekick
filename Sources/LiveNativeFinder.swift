@@ -245,7 +245,7 @@ extension LiveNative {
       throw Failure.unsupported("File not found")
     }
     try run.require(Self.finderID)
-    run.willDispatch()
+    try run.willDispatch()
     NSWorkspace.shared.activateFileViewerSelecting([url])
     run.didDispatch()
     guard try await Self.until(750, test: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.finderID })

@@ -189,6 +189,11 @@ public final class ClientSession {
     private var sampled: [UInt32: Double] = [:]
     /// The command handed to the executor: user input now abandons it.
     private(set) var dispatching: String?
+    /// The dispatching command the user's input abandoned: the executor
+    /// stops before its next event, and `finish` reports what it did.
+    /// Under dispatchLock (the executor's guards read it).
+    private var _abandoned: String?
+    func yielded(_ id: String) -> Bool { dispatchLock.withLock { _abandoned == id } }
     /// The command waiting for the user to pause, and since when.
     private var hold: (id: UUID, since: Double)?
     private var yieldShown = false
@@ -197,12 +202,16 @@ public final class ClientSession {
     var yieldIdle = 0.5
     /// Longest a command waits; then it goes back to the brain unrun.
     var yieldLimit = 15.0
+    /// Error of a command that posted nothing because the user was active.
     public static let userActive = "user_active"
+    /// Error of a command the user interrupted after it posted part of its input.
+    public static let userActivePartial = "user_active_partial"
 
-    /// Every user input (the tap's main-thread callback). In yield mode it is
-    /// remembered, and a command already posting is abandoned: the executor
-    /// stops before its next event, then held input is released and the
-    /// brain hears which commands did not run.
+    /// Every user activity (the tap's main-thread callback). In yield mode it
+    /// is remembered, and a command already posting is abandoned: the
+    /// executor stops before its next event and `finish` reports what it did
+    /// (done, nothing posted, or partly posted). Keys or buttons a finished
+    /// command left down are released and the brain told (NACK user-input).
     func userActivity(_ input: ObservedInput) {
         guard config.yieldsToUser else { return }
         let press = input.kind == .keyDown || input.kind == .mouseDown
@@ -211,8 +220,12 @@ public final class ClientSession {
             if press { lastPress = max(lastPress, input.time) }
         }
         // Esc stops the task through its decision instead.
-        guard !Self.isEscape(input), !stopped, pendingYield == nil,
-              dispatching != nil || !executor.held.isEmpty else { return }
+        guard !Self.isEscape(input), !stopped, pendingYield == nil else { return }
+        if let id = dispatching {
+            dispatchLock.withLock { _abandoned = id }
+            return
+        }
+        guard !executor.held.isEmpty else { return }
         generation = UUID()
         let id = UUID()
         pendingYield = id
@@ -1668,11 +1681,17 @@ public final class ClientSession {
         if !command.isGuideSafe { dispatching = cmd.cmd_id }
         let run: (Executor.DriveTarget?) -> Void = { [weak self] target in
             guard let self, self.generation == ticket else { return }
+            // Yield mode: the user's input abandons the command before its next event.
+            let live = { self.generation == ticket && !self.yielded(cmd.cmd_id) }
+            if !live() {
+                DispatchQueue.main.async { self.yieldResult(cmd, ticket: ticket, posted: 0, nil) }
+                return
+            }
             // Installed only on the serial executor for this one command,
             // including any permitted AX-to-pixel fallback.
             if let verifyReturn {
                 backend.approachGuard = {
-                    backend.held.isEmpty && verifyReturn() && self.generation == ticket
+                    backend.held.isEmpty && verifyReturn() && live()
                 }
             } else if case .drag = command, backend.mode == .drive {
                 let pinned = target ?? backend.driveTarget(command, mapping: mapping, entry: nil)
@@ -1681,23 +1700,24 @@ public final class ClientSession {
                     // After mouse-down the pointer must move away from the start.
                     let checkStart = target != nil && backend.pressedAt == nil
                     return (checkStart ? backend.stillAt(pinned) : backend.sameWindows(pinned))
-                        && self.validFrame(cmd.frame_seq, command, mapping) && self.generation == ticket
+                        && self.validFrame(cmd.frame_seq, command, mapping) && live()
                 }
             } else if target != nil || command.point != nil {
                 backend.approachGuard = {
                     (target.map(backend.stillAt) ?? true)
-                        && self.validFrame(cmd.frame_seq, command, mapping) && self.generation == ticket
+                        && self.validFrame(cmd.frame_seq, command, mapping) && live()
                 }
             }
             // A Return approval is one-shot. Recheck only screen provenance for each key.
             if backend.mode == .drive && self.config.captureEnabled {
-                backend.screenGuard = { self.validFrame(cmd.frame_seq, command, mapping) && self.generation == ticket }
+                backend.screenGuard = { self.validFrame(cmd.frame_seq, command, mapping) && live() }
             } else if self.config.yieldsToUser {
-                // User input mid-command changes the ticket: stop before the next key or press.
-                backend.screenGuard = { self.generation == ticket }
+                // User input mid-command abandons it: stop before the next key or press.
+                backend.screenGuard = live
             }
             defer { backend.approachGuard = nil; backend.screenGuard = nil }
             let out: ExecOutcome
+            let before = backend.postedCount
             if !self.validFrame(cmd.frame_seq, command, mapping) {
                 out = ExecOutcome(ok: false, error: "stale_target", via: "none")
             } else if let entry {
@@ -1706,8 +1726,13 @@ public final class ClientSession {
             } else {
                 out = backend.execute(command, mapping: mapping)
             }
+            let posted = backend.postedCount - before
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
+                if self.yielded(cmd.cmd_id) {
+                    self.yieldResult(cmd, ticket: ticket, posted: posted, out)
+                    return
+                }
                 if let entry, out.ok, case .draw(let d) = command, let area = out.area {
                     self.runDraw(cmd, d, mapping: mapping, element: (entry.ref, area), ticket: ticket)
                     return
@@ -1728,7 +1753,7 @@ public final class ClientSession {
             let target = backend.driveTarget(command, mapping: mapping, entry: entry)
             Task { @MainActor in
                 func authorized() -> Bool {
-                    guard self.generation == ticket, !Task.isCancelled, !self.takeoverPending,
+                    guard self.generation == ticket, !self.yielded(cmd.cmd_id), !Task.isCancelled, !self.takeoverPending,
                           self.inFlight?.cmd_id == cmd.cmd_id, self.backend(for: cmd) === backend,
                           self.latest == mapping, self.mayTalk else { return false }
                     if let ref = cmd.element, self.tables.lookup(table: ref.table, n: ref.n) == nil { return false }
@@ -1741,6 +1766,7 @@ public final class ClientSession {
                     self.work.async { run(target) }
                 } catch {
                     guard self.generation == ticket else { return }
+                    if self.yielded(cmd.cmd_id) { self.yieldResult(cmd, ticket: ticket, posted: 0, nil); return }
                     self.finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
                 }
             }
@@ -1756,8 +1782,28 @@ public final class ClientSession {
         return CommandResult(cmdID: cmd.cmd_id, ok: out.ok, at: out.postedAt ?? clock.now(), error: out.error, observed: obs)
     }
 
+    /// Yield mode: the result of a command the user's input abandoned. One
+    /// that finished stands as it is; one that posted nothing did not run
+    /// (`user_active`); one that posted part of its input may have partly
+    /// run (`user_active_partial`), so the brain checks before repeating it.
+    private func yieldResult(_ cmd: WireCommand, ticket: UUID, posted: Int, _ out: ExecOutcome?) {
+        guard generation == ticket else { return }
+        if let out, out.ok {
+            finish(cmd, out)
+        } else {
+            var given = out ?? ExecOutcome(ok: false, via: "none")
+            given.ok = false
+            given.error = posted > 0 ? Self.userActivePartial : Self.userActive
+            finish(cmd, given)
+        }
+    }
+
     func finish(_ cmd: WireCommand, _ out: ExecOutcome) {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
+        let abandoned = dispatchLock.withLock {
+            defer { _abandoned = nil }
+            return _abandoned == cmd.cmd_id
+        }
         inFlight = nil
         dispatching = nil
         hold = nil
@@ -1772,6 +1818,11 @@ public final class ClientSession {
             if let o = overlay { o.model.showError(o.visibleToCapture ? "Blocked by another app" : note) }
         }
         events.commandDone(cmd, out)
+        if abandoned && !executor.held.isEmpty {
+            // It finished with keys or buttons down while the user is active.
+            halt(nack: .userInput)
+            return
+        }
         if !queue.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.pump() }
         }
@@ -1783,9 +1834,8 @@ public final class ClientSession {
         switch d {
         case .ignore: return
         case .interrupt where config.yieldsToUser:
-            // Only Esc gets here in yield mode, and a yielding brain stops on escape.
-            halt(nack: .escape)
-            takeoverPending = true
+            // Only Esc gets here in yield mode: stop the task, as a takeover did.
+            halt(nack: .userInput, stop: true)
         case .interrupt: halt(nack: .userInput)
         case .killAll:
             halt(nack: .escape)
@@ -1814,13 +1864,15 @@ public final class ClientSession {
     }
 
     /// Cancel pending work, release held input, tell the brain.
-    func halt(nack scope: NackScope?) {
+    func halt(nack scope: NackScope?, stop: Bool = false) {
         // Yield mode: the user's input gives commands back; the task goes on.
-        let yielding = scope == .userInput && config.yieldsToUser
+        // Esc once (`stop`) stops the task as a takeover does.
+        let yielding = scope == .userInput && config.yieldsToUser && !stop
         let interruptPlan = !yielding && scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         if !yielding { planning = false }
         pendingYield = nil
         dispatching = nil
+        dispatchLock.withLock { _abandoned = nil }
         endHold()
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
@@ -1841,7 +1893,7 @@ public final class ClientSession {
         guard let scope else { return }
         if interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
             if scope == .userInput && !yielding { takeoverPending = true }
-            send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
+            send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released, stop: stop ? true : nil))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
         }
     }
