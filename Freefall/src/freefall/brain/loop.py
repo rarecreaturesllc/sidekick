@@ -178,6 +178,12 @@ class BrainConfig:
     # whole task while the next planner turn starts; at or above this the task
     # ends verified and that turn's commands never run. None disables it.
     early_done_threshold: float | None = 0.8
+    # After the first changed frame that follows an action, wait until no frame
+    # with a change that matters has arrived for `settle_quiet_s`, at most
+    # `settle_max_s` (0 turns the wait off). A client that sends at most 4
+    # frames a second delivers the next picture about 0.3 s after the first.
+    settle_quiet_s: float = 0.35
+    settle_max_s: float = 1.2
     replan_check: bool | None = None  # default: on in live mode only
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
@@ -2178,6 +2184,8 @@ class Brain:
             changed = await self.ring.wait_change_after(
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
+            if changed is not None:
+                await self._quiet(changed)
             moved = self._moved_since_mutation(self._last_posted_client_t)
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
@@ -2196,6 +2204,37 @@ class Brain:
                     )
             self._last_mutating_cmd = None
         return no_change
+
+    async def _quiet(self, first: Frame) -> None:
+        """The first changed frame after an action can show only its start.
+        0.2.41 live: a click brought another app forward, the frame captured
+        50 ms later still showed the old app in front, and the next turn
+        planned cmd+w on it, which closed a tab in the wrong app. Wait until
+        no frame with a change that matters has arrived for `settle_quiet_s`,
+        at most `settle_max_s` after the first one. A caret, a counter or the
+        pointer (`_small_change`) does not hold the turn back, and neither
+        does a stop."""
+        quiet, limit = self.cfg.settle_quiet_s, self.cfg.settle_max_s
+        if quiet <= 0 or limit <= 0:
+            return
+        loop = asyncio.get_running_loop()
+        end = loop.time() + limit
+        quiet_until = loop.time() + quiet
+        seen, waited = first.seq, loop.time()
+        while not self._stopping():
+            wait = min(quiet_until, end) - loop.time()
+            if wait <= 0:
+                break
+            f = await self.ring.wait_for(lambda f: f.seq > seen and f.changed, wait)
+            if f is None:
+                break
+            seen = f.seq
+            if "changed_rect" not in f.meta and not f.meta.get("meta_received"):
+                # The JPEG comes before its metadata: give the rectangle a moment.
+                await self.ring.wait_for(lambda g: g.seq == f.seq and bool(g.meta.get("meta_received")), 0.05)
+            if not self._small_change(f, first):
+                quiet_until = loop.time() + quiet
+        self._log("settle", waited_ms=round((loop.time() - waited) * 1000), frames=seen - first.seq)
 
     def _moved_since_mutation(self, client_t: float | None) -> bool:
         """The ring counted a changed frame since the last click or Return.
@@ -2411,8 +2450,33 @@ class Brain:
             ):
                 # Overlap: the planner starts on the same frame while step_done
                 # judges it; the planner's commands wait for the answer.
-                self._hold = asyncio.Event()
                 early = asyncio.create_task(self._early_done())
+                if getattr(self.provider, "serial", False):
+                    # One local worker runs the verdict first and the planner
+                    # after it, so an overlapped turn would only plan on a
+                    # frame that is a verdict older (0.2.41 live: 1.9 s, taken
+                    # 50 ms after the click it followed). Wait for the verdict
+                    # and plan on the screen as it is then; no time is lost.
+                    p = await early
+                    early = None
+                    if p is not None and p >= self.cfg.early_done_threshold:
+                        self._log("early_done", turn=turn, p=p)
+                        self._log_turn_timing(turn, None)
+                        result.status, result.verified_p = "done", p
+                        result.summary = f"verified complete by step_done (p={p:.2f}) without another planner turn"
+                        turn -= 1  # no planner turn was started
+                        break
+                    if self.killswitch.stopped:
+                        result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                        turn -= 1
+                        break
+                    if (why := await self._wait_frames()) is not None:
+                        result.status, result.error = "error", f"the app stopped sending the screen: {why}"
+                        self.print(f"stopped: {result.error}")
+                        turn -= 1
+                        break
+                else:
+                    self._hold = asyncio.Event()
             self._turn_mutated = self._turn_yielded = False
             self._turn_acks = 0
             self._inspected = self._showed = self._refused_turn = False

@@ -73,6 +73,10 @@ def _system_audio():
 
 class MLXProvider:
     supports_images = True
+    # One worker (`_worker`): a second request waits for the first. The brain
+    # plans the next turn after an early step_done verdict instead of beside
+    # it, on the screen as it is once the verdict is in (brain/loop.py).
+    serial = True
     # Local Gemma 4 emits normalized points even for a pixel prompt. The
     # planner and single-target grounder must both ask for that same grid.
     coordinate_space = "norm1000"
