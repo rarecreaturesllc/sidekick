@@ -702,6 +702,7 @@ extension LiveAction {
       guard let app = apps.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
         else { return "Opening app" }
       return "Opening " + app
+    case .quitApp: return "Quitting app"
     case .openFolder, .revealFile: return "Opening folder"
     case .settings: return "Opening settings"
     case .browser(.address): return "Focusing URL bar"

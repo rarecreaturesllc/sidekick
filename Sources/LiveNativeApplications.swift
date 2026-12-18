@@ -98,6 +98,35 @@ actor LiveAppResolver {
 }
 
 extension LiveNative {
+  /// Quit one running app by its catalog name, as Command-Q would. Only a
+  /// single matching regular app, never Sidekick, Finder or a protected app.
+  /// An app that asks about unsaved changes stays open for the user to
+  /// answer: that is reported as uncertain, never as done.
+  func quitApp(_ name: String, _ run: Run) async throws {
+    let ids = Set(LiveAppCatalog.identifiers[name.lowercased()] ?? [])
+    let running = NSWorkspace.shared.runningApplications.filter {
+      !$0.isTerminated && $0.activationPolicy == .regular && $0 != .current &&
+        ($0.bundleIdentifier.map(ids.contains) == true || $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame)
+    }
+    guard let app = running.first else { throw Failure.unsupported("\(name) isn’t open") }
+    guard running.count == 1, let id = app.bundleIdentifier else {
+      throw Failure.unsupported("More than one open app matches \(name)")
+    }
+    guard id != Self.finderID, id != Bundle.main.bundleIdentifier, !Self.protectedApps.contains(id) else {
+      throw Failure.denied("Sidekick doesn’t quit \(app.localizedName ?? name)")
+    }
+    try run.require(app, front: false)
+    try run.willDispatch()
+    let accepted = app.terminate()
+    run.didDispatch()
+    guard accepted else { throw Failure.uncertain("macOS didn’t accept the request to quit \(name)") }
+    guard try await Self.until(Self.quitWait, test: { app.isTerminated }) else {
+      throw Failure.uncertain("\(name) is still open. It may be asking about unsaved changes")
+    }
+    run.verified = true
+  }
+  static let quitWait = 5000
+
   func openApp(_ name: String, _ run: Run) async throws {
     guard let app = await apps.application(name) else {
       throw Failure.unsupported("I couldn’t identify that installed app")
@@ -196,6 +225,12 @@ extension LiveNative {
     return true
   }
 
+  /// Milliseconds to wait for an opened app to come to the front: a running
+  /// app activates at once, a cold launch only after it finishes launching.
+  nonisolated static func focusWait(cold: Bool, finishedLaunching: Bool) -> Int {
+    cold || !finishedLaunching ? 8000 : 1500
+  }
+
   func launch(_ app: LiveAppResolver.App, _ run: Run, resource: URL? = nil, pane: String? = nil) async throws {
     try run.require(app.id)
     #if DEBUG
@@ -225,10 +260,14 @@ extension LiveNative {
       return
     }
     if resource == nil, try await activateBrowser(app, run) { return }
+    // A cold launch (Spotify took over 1.5 s) activates only once it has
+    // finished launching: give it longer before calling focus uncertain.
+    let cold = !NSRunningApplication.runningApplications(withBundleIdentifier: app.id).contains { !$0.isTerminated }
     let opened = try await LaunchReceipt().wait(for: app, urls: resource.map { [$0] } ?? [], run: run)
+    let focusWait = Self.focusWait(cold: cold, finishedLaunching: opened.isFinishedLaunching)
     guard opened.bundleIdentifier == app.id, opened.bundleURL?.resolvingSymlinksInPath().path == app.url.path,
-      try await Self.until(1500, test: { opened.isActive && NSWorkspace.shared.frontmostApplication == opened })
-    else { throw Failure.uncertain("The requested app didn’t take focus") }
+      try await Self.until(focusWait, test: { opened.isActive && NSWorkspace.shared.frontmostApplication == opened })
+    else { throw Failure.uncertain(opened.isFinishedLaunching ? "The requested app didn’t take focus" : "The app is still launching") }
     try run.require(app.id)
     guard let resource else { run.verified = true; return }
     // A launch acknowledgment alone proves neither navigation nor the pane.

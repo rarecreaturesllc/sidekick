@@ -15,11 +15,11 @@ def between(source, start, end):
 
 # Keep the stream callbacks, admission, mapping publication and freshness policy.
 # Deliver callbacks manually. Omit the transport, history writes and element reads.
-send = between(session, "    func sendFrame(", "    // MARK: element tables")
-publish = between(send, "            frames[f.seq] =", "        events.frame(f)")
+remember = between(session, "    func remember(", "    // MARK: element tables")
+publish = between(remember, "            frames[f.seq] =", "\n    }\n")
 methods = {
     "OWNER": between(session, "    func newCapturer()", "    func startCapture()"),
-    "ADMIT": between(send, "        if config.captureEnabled", "        lastCaptureFailure = nil"),
+    "ADMIT": between(session, "    func acceptFrame(", "    /// Publish the mapping"),
     "PUBLISH": publish,
     "FRESH": between(session, "    var lastFrameSeq:", "    /// When ScreenCaptureKit last delivered"),
     "METADATA": between(capture, "        let screen = options.mode == .screen", "        guard let pb = sb.imageBuffer else"),
@@ -65,8 +65,9 @@ final class Session {
     func configCapture() -> Mode { .screen }
     func noteScreenFrame() { delivered += 1 }
     // OWNER
+    // ADMIT
     func sendFrame(_ f: CapturedFrame, source: UUID?) {
-        // ADMIT
+        guard acceptFrame(f, source: source) else { return }
         dispatchLock.withLock {
             // PUBLISH
     }

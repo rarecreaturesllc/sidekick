@@ -56,29 +56,45 @@ import FreefallClient
     }
   }
 
+  static let secureInputFailure = LiveFailure("I can't look at the screen while a password field is active.")
+  static let secureFieldFailure = LiveFailure("I can't look at the whole screen while a password field is showing in the front app.")
+
   /// The whole main display, for questions about the screen rather than one
   /// window ("what's in the upper-right corner?"). Sidekick and protected apps
-  /// are left out of the image; a secure field anywhere in front refuses.
+  /// (System Settings, Passwords, login and security prompts) are left out of
+  /// the image by the capture filter, so a protected app in front does not
+  /// refuse. Secure input, or a password field in the front app the image
+  /// would show, refuses.
   static func displaySnapshot(authorizing: @escaping @MainActor () -> Bool) async throws -> Data {
-    let failure = LiveFailure("I can't look at the whole screen while a password or protected app is in front.")
-    guard authorizing(), CGPreflightScreenCaptureAccess(), !IsSecureEventInputEnabled() else { throw failure }
+    let failure = LiveFailure("I couldn't capture the screen.")
+    guard authorizing() else { throw failure }
+    guard CGPreflightScreenCaptureAccess() else { throw LiveFailure("Sidekick doesn't have Screen Recording permission.") }
+    guard !IsSecureEventInputEnabled() else { throw secureInputFailure }
     let front = NSWorkspace.shared.frontmostApplication
-    guard !LiveAppCatalog.protectedApps.contains(front?.bundleIdentifier ?? "") else { throw failure }
-    func clear() async throws -> Bool {
-      try await LiveNative.background {
-        guard !IsSecureEventInputEnabled(),
-              case .mask(let bounds) = SecureFieldMask.shared.verdict(.screen(front: front?.processIdentifier))
-        else { return false }
+    // A protected app's windows never reach the image: nothing of it to scan.
+    let scanned = LiveAppCatalog.protectedApps.contains(front?.bundleIdentifier ?? "") ? nil : front
+    func clear() async throws {
+      let fine: Bool? = try await LiveNative.background {
+        guard !IsSecureEventInputEnabled() else { return nil }
+        guard let scanned else { return true }
+        guard case .mask(let bounds) = SecureFieldMask.shared.verdict(.screen(front: scanned.processIdentifier)) else { return false }
         return bounds.isEmpty
       }
+      guard let fine else { throw secureInputFailure }
+      guard fine else { throw secureFieldFailure }
     }
-    guard try await clear(), authorizing() else { throw failure }
+    try await clear()
+    guard authorizing() else { throw failure }
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     let main = CGMainDisplayID()
     guard let display = content.displays.first(where: { $0.displayID == main }) ?? content.displays.first
     else { throw failure }
     let hidden = content.applications.filter {
       $0.processID == getpid() || LiveAppCatalog.protectedApps.contains($0.bundleIdentifier)
+    }
+    // Proceed past a protected app in front only when the filter really leaves it out.
+    if scanned == nil, let front, !hidden.contains(where: { $0.processID == front.processIdentifier }) {
+      throw LiveFailure("I can't look at the screen while \(front.localizedName ?? "a protected app") is in front.")
     }
     let filter = SCContentFilter(display: display, excludingApplications: hidden, exceptingWindows: [])
     let config = SCStreamConfiguration()
@@ -88,7 +104,8 @@ import FreefallClient
     config.showsCursor = false
     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     // The scan is cached and refreshed in the background: check again after capture.
-    guard try await clear(), authorizing(), NSWorkspace.shared.frontmostApplication == front else { throw failure }
+    try await clear()
+    guard authorizing(), NSWorkspace.shared.frontmostApplication == front else { throw failure }
     return try await LiveNative.background {
       guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.82])
       else { throw failure }

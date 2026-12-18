@@ -413,6 +413,9 @@ import SwiftUI
   private var lastRequest: (hash: Int, at: TimeInterval)?
   private var actionWindow: [Int] = []
   private var loopDetected = false
+  /// The same line failing with the same error, in a row this turn. Process-local hash only.
+  private var failureStreak: (line: Int, verb: String, code: String, count: Int)?
+  static let repeatedFailureLimit = 3
   private var slowTurn: Task<Void, Never>?
 
   func trace(_ stage: String, _ detail: String = "", suspected: Bool = false) {
@@ -428,6 +431,35 @@ import SwiftUI
     trace("Live ended", "\(outcome) · \(ms) ms", suspected: suspected)
     diagnostics.finish(turnID, outcome)
     self.turnID = nil
+  }
+
+  /// The planner ended the task itself for a known reason: say which,
+  /// instead of "Live service interrupted". nil for other errors.
+  static func plannerFailureOutcome(_ code: String) -> String? {
+    switch code {
+    case "max_turns": return "Ran out of steps before finishing"
+    case "stuck": return "Stuck on the same step"
+    case "timeout": return "Took too long"
+    default: return nil
+    }
+  }
+
+  /// Why an action kept failing, in plain words, from its error code.
+  static func failureReason(verb: String, code: String) -> String {
+    let why: String
+    switch code {
+    case "stale_target": why = "the screen changed or was not captured in time"
+    case "mode_unavailable": why = "control of this Mac is off"
+    case "": why = "it did not work"
+    default: why = "it was refused (\(code))"
+    }
+    return "“\(verb)” kept failing because \(why)"
+  }
+
+  static func waitsForUser(_ code: String) -> Bool { code == "user_active" || code == "user_active_partial" }
+
+  static func repeatedFailureMessage(verb: String, code: String) -> String {
+    "Stopped: " + failureReason(verb: verb, code: code) + ". Please try again."
   }
 
   // Match three cycles of one to four actions. Keep only process-local hashes,
@@ -449,6 +481,16 @@ import SwiftUI
       detail += code.isEmpty ? " · failed" : " · \(code)"
     }
     if !result.ok { actionFailed = true }
+    let failureCode = String(result.error?.prefix { $0.isLowercase || $0 == "_" }.prefix(48) ?? "")
+    if result.ok {
+      failureStreak = nil
+    } else if !Self.waitsForUser(failureCode) {
+      // A line held back while the user works is not a failure of the line.
+      let code = failureCode
+      let key = command.line.hashValue
+      let count = failureStreak.map { $0.line == key && $0.code == code ? $0.count + 1 : 1 } ?? 1
+      failureStreak = (key, verb, code, count)
+    }
     trace(result.ok ? (result.via == "dry-run" ? "Action simulated" : "Action executed") : "Action failed", detail, suspected: !result.ok)
     guard !loopDetected, let parsed, !parsed.isGuideSafe, verb != "scroll" else { return }
     actionWindow.append(command.line.hashValue)
@@ -636,6 +678,7 @@ import SwiftUI
     let routeMS = LivePerformance.ms(start)
     actionWindow.removeAll()
     loopDetected = false
+    failureStreak = nil
     let modelName = builtIn ? models.selection.title : service.defaultModel
     let configuration = (demo ? InputMode.dryRun : mode).rawValue
     let scope = demo ? "blank" : targetName.isEmpty ? "display" : "app"
@@ -954,6 +997,12 @@ import SwiftUI
     session.events.commandDone = { [weak self] command, result in
       guard let self, self.generation == id else { return }
       self.recordAction(command, result)
+      if let streak = self.failureStreak, streak.count >= Self.repeatedFailureLimit {
+        // The planner would keep sending it until it ran out of turns.
+        self.trace("Repeated failure", "\(streak.verb) failed \(streak.count) times · \(streak.code)", suspected: true)
+        self.end(Self.repeatedFailureMessage(verb: streak.verb, code: streak.code), outcome: "Repeated failure")
+        return
+      }
       guard self.mode == .drive, !self.demo, self.consent, result.ok, result.via != "dry-run",
         result.via == "ax-press" || result.planned.contains(where: { $0.kind == .mouseDown }),
         let point = result.cursor, let screen = NSScreen.screens.first else { return }
@@ -989,7 +1038,12 @@ import SwiftUI
         return
       }
       self.trace("Planner error", error.code, suspected: true)
-      self.end(error.message)
+      if let outcome = Self.plannerFailureOutcome(error.code) {
+        let failed = self.failureStreak.map { Self.failureReason(verb: $0.verb, code: $0.code) }
+        self.end(failed.map { "\(outcome): \($0). Please try again." } ?? "\(outcome). Please try again.", outcome: outcome)
+      } else {
+        self.end(error.message)
+      }
     }
     session.events.disconnected = { [weak self] why in
       guard let self, self.generation == id else { return }
@@ -1257,8 +1311,11 @@ import SwiftUI
   func stop() { end("Stopped") }
   func pause() { end("Paused") }
 
-  func end(_ message: String) {
+  /// `outcome`: what the turn's diagnostics record says ended it, when the
+  /// message alone does not name it.
+  func end(_ message: String, outcome: String? = nil) {
     let message = guardrail.emergencyPending ? "Stopped" : message
+    let outcome = guardrail.emergencyPending ? nil : outcome
     let explicitStop = message == "Stopped" || message == "Paused"
     let unfinished = working
     discardQueue(explicitStop ? message : "Previous action interrupted")
@@ -1270,6 +1327,7 @@ import SwiftUI
     if turnID != nil {
       let reason: String
       switch message {
+      case _ where outcome != nil: reason = outcome ?? message  // named by the caller
       case "Stopped", "Paused", "Cancelled": reason = message
       case "Live timed out waiting for the first frame.", "Live timed out waiting for a fresh frame.": reason = "Screen capture timed out"
       default: reason = wasConnected ? "Live service interrupted" : "Live interrupted"
@@ -1376,6 +1434,31 @@ import SwiftUI
     }
     precondition(log.records.first?.suspected == true)
     live.finishTrace("Test loop")
+    // The same line failing the same way three times stops the turn with the reason.
+    let failing = log.begin("Live")
+    live.turnID = failing
+    let stale = ExecOutcome(ok: false, error: "stale_target", via: "none")
+    for index in 0..<3 {
+      live.recordAction(WireCommand(cmdID: "f\(index)", line: "open \"Zed\""), stale)
+      precondition(live.failureStreak?.count == index + 1 && live.failureStreak?.code == "stale_target")
+    }
+    // Held back while the user works: neither counts nor resets.
+    live.recordAction(WireCommand(cmdID: "f3", line: "open \"Zed\""), ExecOutcome(ok: false, error: "user_active", via: "none"))
+    precondition(live.failureStreak?.count == 3)
+    live.recordAction(WireCommand(cmdID: "f4", line: "open \"Zed\""), ExecOutcome(ok: false, error: "mode_unavailable", via: "none"))
+    precondition(live.failureStreak?.count == 1)
+    live.recordAction(WireCommand(cmdID: "f4", line: "open \"Notes\""), ExecOutcome(ok: false, error: "mode_unavailable", via: "none"))
+    precondition(live.failureStreak?.count == 1)
+    live.recordAction(WireCommand(cmdID: "f5", line: "open \"Notes\""), ExecOutcome(ok: true, via: "workspace"))
+    precondition(live.failureStreak == nil)
+    precondition(repeatedFailureMessage(verb: "open", code: "stale_target")
+      == "Stopped: “open” kept failing because the screen changed or was not captured in time. Please try again.")
+    precondition(plannerFailureOutcome("max_turns") == "Ran out of steps before finishing")
+    precondition(plannerFailureOutcome("model_error") == nil)
+    live.end(repeatedFailureMessage(verb: "open", code: "stale_target"), outcome: "Repeated failure")
+    precondition(log.records.first { $0.id == failing }?.outcome == "Repeated failure")
+    precondition(live.status.hasPrefix("Stopped: “open” kept failing"))
+    print("Repeated failures stop the turn and name the reason")
     let profile = live.models.mac
     print("Hardware:", profile.summary, "Metal budget", profile.budget, "Recommended:", profile.recommendation?.title ?? "Unavailable")
     func choice(_ memory: Int, _ cores: Int) -> LiveModel? {

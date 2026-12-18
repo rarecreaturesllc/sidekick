@@ -220,7 +220,10 @@ extension LiveNative {
       try run.require(target.app)
       run.verified = true
     } else if let before, op == .newTab || before.tabs.count > 1 {
-      run.verified = try await Self.until(350) {
+      // Safari's tab bar updates its accessibility tree after the close or
+      // open animation: 350 ms missed a closed tab (0.2.38). Bounded, and it
+      // returns as soon as the transition shows.
+      run.verified = try await Self.until(Self.tabTransitionWait) {
         try await Self.background {
           try target.check(sameDocument: false)
           guard let after = Self.tabs(target.window) else { return false }
@@ -230,6 +233,8 @@ extension LiveNative {
       }
     }
   }
+
+  static let tabTransitionWait = 1500
 
   enum Search { case web, page, finder }
 

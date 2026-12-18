@@ -248,7 +248,10 @@ public final class ClientSession {
     func yieldCheck(_ cmd: WireCommand, _ command: Command) -> YieldCheck {
         let now = clock.now()
         return dispatchLock.withLock {
-            let fresh = !config.captureEnabled || !lastActivity.isFinite || recentSample(after: lastActivity, now: now)
+            // After the user's input, not necessarily within `freshFor`: the
+            // frame checks still decide whether the command's frame is current.
+            let fresh = !config.captureEnabled || !lastActivity.isFinite ||
+                recentSample(after: lastActivity, now: now, within: softSampleAge)
             // An unknown frame counts as older than any input. Without capture
             // there is no frame to compare with, and only the pause applies.
             let unknown = config.captureEnabled ? -Double.infinity : Double.infinity
@@ -268,6 +271,8 @@ public final class ClientSession {
         }
         let idle = now - lastActivity
         if idle < idleFor { return .wait(idleFor - idle) }
+        // Opening an app by name does not act on what the frame shows.
+        if case .open = command { return .run }
         if !freshFrame { return .wait(0.05) }
         switch command {
         case .type, .press, .hold: return lastPress.isFinite && lastPress >= planned ? .refuse : .run
@@ -893,27 +898,40 @@ public final class ClientSession {
     func sendFrame(_ f: CapturedFrame, source: UUID? = nil) {
         guard pendingInput?.decision != .killAll else { return }
         guard connection.isOpen, mayTalk else { return }
-        if config.captureEnabled {
-            let accepted = dispatchLock.withLock {
-                guard let source, captureID == source, f.seq > lastFrameSeq else { return false }
-                guard currentDisplay(f.display) else { return false }
-                guard let t = f.captured, t >= 0, t <= f.ts else { invalidateScreen(); return false }
-                guard t > lastGap, t >= (screenSample ?? 0) else { return false }
-                if let prior = screenSample, t - prior > 2.5 { invalidThrough = lastFrameSeq }
-                lastFrameSeq = f.seq
-                return true
-            }
-            guard accepted else { return }
-            noteScreenFrame()
-        }
+        guard acceptFrame(f, source: source) else { return }
         lastCaptureFailure = nil
         // A frame goes out: whatever held frames before (even a capture that
         // was restarted while holding) is over.
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
-        // Publish the mapping and its change history together to the serial
-        // executor. Stop can wait on that queue, so it cannot sync to main.
+        remember(f)
+        events.frame(f)
+        refreshElements(seq: f.seq, mapping: f.mapping)
+    }
+
+    /// Whether a captured frame may go out (its source, order, display and
+    /// capture time), noting a pause in sampling before it.
+    func acceptFrame(_ f: CapturedFrame, source: UUID?) -> Bool {
+        guard config.captureEnabled else { return true }
+        let accepted = dispatchLock.withLock {
+            guard let source, captureID == source, f.seq > lastFrameSeq else { return false }
+            guard currentDisplay(f.display) else { return false }
+            guard let t = f.captured, t >= 0, t <= f.ts else { invalidateScreen(); return false }
+            guard t > lastGap, t >= (screenSample ?? 0) else { return false }
+            // Nothing was sampled for a while: frames before the pause need a
+            // newer sample of an unchanged target before they can be acted on.
+            if let prior = screenSample, t - prior > freshFor { sampleGapThrough = lastFrameSeq }
+            lastFrameSeq = f.seq
+            return true
+        }
+        if accepted { noteScreenFrame() }
+        return accepted
+    }
+
+    /// Publish the mapping and its change history together to the serial
+    /// executor. Stop can wait on that queue, so it cannot sync to main.
+    func remember(_ f: CapturedFrame) {
         dispatchLock.withLock {
             history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
             sampled[f.seq] = f.captured ?? f.ts
@@ -923,8 +941,6 @@ public final class ClientSession {
             latest = f.mapping
             screenSample = f.captured.flatMap { $0 >= 0 && $0 <= f.ts ? $0 : nil }
         }
-        events.frame(f)
-        refreshElements(seq: f.seq, mapping: f.mapping)
     }
 
     // MARK: element tables (ax.elements)
@@ -1027,6 +1043,24 @@ public final class ClientSession {
     private var lastGap = -Double.infinity
     private var captureID: UUID?
     private var invalidThrough: UInt32 = 0
+    /// Frames up to this seq were followed by a pause in sampling (no new
+    /// picture for over `freshFor`), e.g. while a local model filled the GPU.
+    /// Unlike `invalidThrough` (a lost, blanked or moved screen) a command
+    /// planned on one may still run once a newer sample shows its target
+    /// unchanged (`revalidate`).
+    private var sampleGapThrough: UInt32 = 0
+    /// The command a newer sample revalidated: its frame counts as fresh
+    /// while samples stay within `softSampleAge`. Under dispatchLock.
+    private var revalidated: String?
+    /// How recent the newest sample must be for a command to act on its frame.
+    var freshFor = 2.5
+    /// How long a command whose frame was not freshly sampled waits for a
+    /// newer sample before it fails as stale_target.
+    var sampleWait = 4.0
+    /// The oldest a revalidating sample may be while its command runs.
+    var softSampleAge = 5.0
+    /// The capture source frames must come from (tests feed frames with it).
+    var captureSource: UUID? { dispatchLock.withLock { captureID } }
 
     // Called under dispatchLock. Later identical pixels cannot renew older commands.
     private func invalidateScreen() {
@@ -1046,11 +1080,11 @@ public final class ClientSession {
         return true
     }
 
-    private func recentSample(after: Double?, now: Double) -> Bool {
+    private func recentSample(after: Double?, now: Double, within: Double? = nil) -> Bool {
         if config.captureEnabled {
             guard let latest, currentDisplay(latest.display) else { return false }
         }
-        guard framesHeld == nil, let t = screenSample, t > lastGap, t <= now, now - t <= 2.5 else { return false }
+        guard framesHeld == nil, let t = screenSample, t > lastGap, t <= now, now - t <= (within ?? freshFor) else { return false }
         return after.map { t > $0 } ?? true
     }
 
@@ -1519,24 +1553,100 @@ public final class ClientSession {
 
     /// Coordinate commands on both queues must still have their own mapping.
     /// AX commands re-read the referenced node. Guide lines post no input.
-    private func validFrame(_ seq: UInt32?, _ command: Command, _ mapping: Mapping?) -> Bool {
-        if command.isGuideSafe { return true }
+    private func validFrame(_ seq: UInt32?, _ command: Command, _ mapping: Mapping?, id: String? = nil) -> Bool {
+        frameCheck(seq, command, mapping, id: id) == .valid
+    }
+
+    /// `unsampled`: the frame is still the screen's, but no fresh sample
+    /// shows it now (sampling paused or is slow). The command waits for one
+    /// (`awaitSample`) instead of failing.
+    enum FrameCheck: Equatable { case valid, stale, unsampled }
+
+    func frameCheck(_ seq: UInt32?, _ command: Command, _ mapping: Mapping?, id: String? = nil) -> FrameCheck {
+        if command.isGuideSafe { return .valid }
         switch command {
-        case .release, .releaseMouse: return true
+        case .release, .releaseMouse: return .valid
+        // Opens an app or folder by name: what it does never depends on the
+        // pixels the model saw, so no fresh frame is needed (the brain's gate
+        // still decides whether it may run).
+        case .open: return .valid
         default: break
         }
         let point = command.point
-        guard point != nil || (config.captureEnabled && config.mode == .drive) else { return true }
+        guard point != nil || (config.captureEnabled && config.mode == .drive) else { return .valid }
         return dispatchLock.withLock {
-            guard let seq, let mapping, frames[seq] == mapping, latest == mapping, framesHeld == nil else { return false }
+            guard let seq, let mapping, frames[seq] == mapping, latest == mapping, framesHeld == nil else { return .stale }
             let now = clock.now()
-            if config.captureEnabled && (seq <= invalidThrough || !recentSample(after: nil, now: now)) { return false }
-            guard let point else { return true }
-            if history.isStale(seq: seq, now: now, point: point) { return false }
-            if case .drag(_, _, let x, let y) = command {
-                return !history.isStale(seq: seq, now: now, point: (x, y))
+            if config.captureEnabled {
+                if seq <= invalidThrough { return .stale }
+                let fresh = id != nil && id == revalidated
+                    ? recentSample(after: nil, now: now, within: softSampleAge)
+                    : seq > sampleGapThrough && recentSample(after: nil, now: now)
+                if !fresh { return .unsampled }
             }
-            return true
+            return targetChanged(seq, command, now: now) ? .stale : .valid
+        }
+    }
+
+    /// The command's target changed since frame `seq`: near the point (and
+    /// a drag's end) for a pointer line. Under dispatchLock.
+    private func targetChanged(_ seq: UInt32, _ command: Command, now: Double) -> Bool {
+        guard let point = command.point else { return false }
+        if history.isStale(seq: seq, now: now, point: point) { return true }
+        if case .drag(_, _, let x, let y) = command { return history.isStale(seq: seq, now: now, point: (x, y)) }
+        return false
+    }
+
+    /// A command planned on `seq` while sampling paused: may a sample taken
+    /// at `sample` (after the command arrived, at `since`) stand in for a
+    /// fresh one? Only when nothing changed under it since `seq`: near the
+    /// point for a pointer line, anywhere on screen otherwise (keys act
+    /// wherever the focus is). `unsampled`: no such sample yet.
+    static func revalidation(seq: UInt32, point: (x: Int, y: Int)?, end: (x: Int, y: Int)?, history: FrameHistory,
+                             sample: Double?, since: Double, now: Double, maxAge: Double) -> FrameCheck {
+        guard let sample, sample > since, sample <= now, now - sample <= maxAge else { return .unsampled }
+        guard let index = history.entries.lastIndex(where: { $0.seq == seq }) else { return .stale }
+        guard let point else {
+            return history.entries[(index + 1)...].allSatisfy { $0.changedRect == [] } ? .valid : .stale
+        }
+        // As old as a paused frame is, only changes near the target count.
+        if history.isStale(seq: seq, now: now, point: point) { return .stale }
+        if let end, history.isStale(seq: seq, now: now, point: end) { return .stale }
+        return .valid
+    }
+
+    /// The command's frame was not freshly sampled: ScreenCaptureKit can
+    /// deliver late or seldom while a local model fills the GPU. Wait up to
+    /// `sampleWait` for a sample taken after the command arrived, then run
+    /// it only if that sample shows its target unchanged since the planned
+    /// frame (`revalidation`). A lost or moved screen, held frames or a
+    /// changed target still fail as stale_target: never act on a screen
+    /// that changed under the command.
+    private func awaitSample(_ cmd: WireCommand, _ command: Command, since: Double, deadline: Double, retry: @escaping () -> Void) {
+        let ticket = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, self.generation == ticket, self.inFlight?.cmd_id == cmd.cmd_id else { return }
+            let now = self.clock.now()
+            let verdict: FrameCheck = self.dispatchLock.withLock {
+                guard let seq = cmd.frame_seq, let mapping = self.frames[seq], self.latest == mapping, self.framesHeld == nil,
+                      seq > self.invalidThrough else { return .stale }
+                // The newest sample must also be on the current display, after any lost screen.
+                guard self.recentSample(after: since, now: now, within: self.softSampleAge) else { return .unsampled }
+                var end: (x: Int, y: Int)?
+                if case .drag(_, _, let x, let y) = command { end = (x, y) }
+                let v = Self.revalidation(seq: seq, point: command.point, end: end, history: self.history,
+                                          sample: self.screenSample, since: since, now: now, maxAge: self.softSampleAge)
+                if v == .valid { self.revalidated = cmd.cmd_id }
+                return v
+            }
+            switch verdict {
+            case .valid:
+                retry()
+            case .unsampled where now < deadline:
+                self.awaitSample(cmd, command, since: since, deadline: deadline, retry: retry)
+            default:
+                self.finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+            }
         }
     }
 
@@ -1598,7 +1708,8 @@ public final class ClientSession {
             return
         }
         // inspect reads the original frame without input (public #938).
-        if !validFrame(cmd.frame_seq, command, mapping) {
+        // A frame that only lacks a fresh sample waits for one in dispatchInput.
+        if frameCheck(cmd.frame_seq, command, mapping) == .stale {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
@@ -1650,6 +1761,16 @@ public final class ClientSession {
     private func dispatchInput(_ cmd: WireCommand, _ command: Command, backend: Executor,
                                mapping: Mapping?, ticket: UUID, entry: ElementEntry<AXNode>? = nil,
                                verifyReturn: (() -> Bool)? = nil) {
+        // Once per command: a revalidated one that lost its sample again fails below.
+        if frameCheck(cmd.frame_seq, command, mapping, id: cmd.cmd_id) == .unsampled,
+           dispatchLock.withLock({ revalidated != cmd.cmd_id }) {
+            let now = clock.now()
+            awaitSample(cmd, command, since: now, deadline: now + sampleWait) { [weak self] in
+                self?.dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket,
+                                    entry: entry, verifyReturn: verifyReturn)
+            }
+            return
+        }
         if config.yieldsToUser {
             switch yieldCheck(cmd, command) {
             case .run:
@@ -1700,17 +1821,17 @@ public final class ClientSession {
                     // After mouse-down the pointer must move away from the start.
                     let checkStart = target != nil && backend.pressedAt == nil
                     return (checkStart ? backend.stillAt(pinned) : backend.sameWindows(pinned))
-                        && self.validFrame(cmd.frame_seq, command, mapping) && live()
+                        && self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) && live()
                 }
             } else if target != nil || command.point != nil {
                 backend.approachGuard = {
                     (target.map(backend.stillAt) ?? true)
-                        && self.validFrame(cmd.frame_seq, command, mapping) && live()
+                        && self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) && live()
                 }
             }
             // A Return approval is one-shot. Recheck only screen provenance for each key.
             if backend.mode == .drive && self.config.captureEnabled {
-                backend.screenGuard = { self.validFrame(cmd.frame_seq, command, mapping) && live() }
+                backend.screenGuard = { self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) && live() }
             } else if self.config.yieldsToUser {
                 // User input mid-command abandons it: stop before the next key or press.
                 backend.screenGuard = live
@@ -1718,7 +1839,7 @@ public final class ClientSession {
             defer { backend.approachGuard = nil; backend.screenGuard = nil }
             let out: ExecOutcome
             let before = backend.postedCount
-            if !self.validFrame(cmd.frame_seq, command, mapping) {
+            if !self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) {
                 out = ExecOutcome(ok: false, error: "stale_target", via: "none")
             } else if let entry {
                 out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
@@ -1757,7 +1878,7 @@ public final class ClientSession {
                           self.inFlight?.cmd_id == cmd.cmd_id, self.backend(for: cmd) === backend,
                           self.latest == mapping, self.mayTalk else { return false }
                     if let ref = cmd.element, self.tables.lookup(table: ref.table, n: ref.n) == nil { return false }
-                    return self.validFrame(cmd.frame_seq, command, mapping)
+                    return self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id)
                 }
                 do {
                     guard let target, authorized() else { throw CancellationError() }

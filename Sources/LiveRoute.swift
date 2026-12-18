@@ -123,6 +123,9 @@ enum LiveAction: Hashable, Sendable {
     case sortName, sortDate, sortSize, sortKind
   }
   case openApp(String)
+  /// Quit one running app by its catalog name (never Sidekick, Finder or a
+  /// protected app). The app may ask about unsaved changes: that is left to the user.
+  case quitApp(String)
   case openFolder(String)
   case settings(String)
   case window(Window)
@@ -226,6 +229,8 @@ extension LiveAction {
     switch self {
     case .openApp: return make("app.open", false, .navigation, .workspace, .appName, .appIdentity,
       ["open <application>", "switch to <application>"])
+    case .quitApp: return make("app.quit", false, .localChange, .workspace, .appName, .appIdentity,
+      ["quit <application>", "close <application>"])
     case .openFolder: return make("folder.open", false, .navigation, .workspace, .folder, .fileIdentity, ["open <folder>"])
     case .settings: return make("settings.open", false, .navigation, .workspace, .pane, .dispatchOnly, ["open <pane> settings"])
     case .window(let op):

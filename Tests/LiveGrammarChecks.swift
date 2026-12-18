@@ -100,7 +100,34 @@ import Foundation
     precondition(!LiveRoute.actions([.click("next page")]).dependsOnMissingTarget(editsOnly: true))
   }
 
+  /// Spoken lead-ins ("Alright, close Spotify.") and the native quit action.
+  static func verifyLeadInsAndQuit() {
+    let quitSpotify = LiveRoute.actions([.quitApp("Spotify")])
+    for lead in ["", "Alright, ", "All right, ", "So ", "Now ", "Yeah, ", "Yes, ", "Great, ", "Cool, ", "Thanks, ",
+                 "Thank you, ", "And then ", "Okay, so ", "Alright, now "] {
+      for body in ["close Spotify", "quit Spotify", "close the Spotify app", "quit out of Spotify", "exit Spotify"] {
+        for end in ["", ".", "!"] {
+          let route = LiveRouter.route(lead + body + end)
+          precondition(route == quitSpotify, "\(lead + body + end) -> \(route)")
+        }
+      }
+      precondition(LiveRouter.route(lead + "open Safari") == .actions([.openApp("Safari")]), lead)
+    }
+    // Windows, tabs, Finder, protected apps and unknown names are not quit natively.
+    for phrase in ["close this window", "close the window", "close this tab", "close it", "close Finder",
+                   "quit System Settings", "close settings", "close the report", "quit Sidekick", "quit Keychain Access"] {
+      if case .actions(let actions) = LiveRouter.route(phrase) {
+        precondition(!actions.contains { if case .quitApp = $0 { return true }; return false }, phrase)
+      }
+    }
+    precondition(LiveAction.quitApp("Spotify").descriptor.id == "app.quit")
+    precondition(LiveAction.quitApp("Spotify").descriptor.risk != .navigation)
+    precondition(!LiveAction.quitApp("../Spotify").isValid)
+    print("Lead-ins and quit routing passed")
+  }
+
   static func main() {
+    verifyLeadInsAndQuit()
     verifySearchBoundaries()
     verifySpokenTargets()
     verifyDraftRequests()

@@ -1,0 +1,166 @@
+import Foundation
+import Testing
+@testable import FreefallClient
+@testable import FreefallCore
+
+/// Sidekick 0.2.38: while the local model generated, screen samples arrived
+/// late or seldom, and every Live action failed as stale_target for ten
+/// turns. A command whose frame only lacks a fresh sample now waits for one
+/// and runs if nothing changed under it; a changed target still fails.
+/// Offline: Drive with a RecordingPoster, frames fed straight into the
+/// session (no capture, no brain), times on the session clock.
+@MainActor @Suite(.serialized) struct SampleStallTests {
+    final class Box<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: T
+        init(_ v: T) { stored = v }
+        var value: T {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
+    }
+
+    static let display = DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 400, heightPt: 250, scale: 1)
+
+    struct Fixture {
+        let s: ClientSession
+        let source: UUID
+        let sent: Box<[Envelope]>
+        let poster: RecordingPoster
+
+        var results: [CommandResult] {
+            sent.value.filter { $0.type == EventType.commandResults }
+                .compactMap { try? $0.payload(CommandResults.self).results }.flatMap { $0 }
+        }
+        func result(_ id: String) -> CommandResult? { results.first { $0.cmd_id == id } }
+
+        /// One sample captured now. `changed`: [] unchanged, nil for the first.
+        func frame(_ seq: UInt32, changed: [Int]) {
+            let t = s.clock.now()
+            let f = CapturedFrame(jpeg: Data(), seq: seq, ts: t, width: 400, height: 250, display: SampleStallTests.display,
+                                  changedRect: changed, cropped: false, windows: nil, captured: t)
+            #expect(s.acceptFrame(f, source: source))
+            s.remember(f)
+        }
+
+        func deliver(_ id: String, _ line: String, frame: UInt32) {
+            s.handle(Envelope(type: EventType.commands, ts: 0,
+                              data: ["cmds": [["cmd_id": .string(id), "line": .string(line), "mode": "drive",
+                                               "frame_seq": .number(Double(frame))]]]))
+        }
+    }
+
+    func fixture() throws -> Fixture {
+        var config = SessionConfig()
+        config.mode = .drive
+        config.driveConsent = true
+        config.captureEnabled = true
+        config.captureMode = .app  // no real display to match
+        config.inputTap = false
+        let poster = RecordingPoster()
+        let s = ClientSession(config: config, poster: poster)
+        s.executor.injected = InjectedInput()
+        // Scaled down: fresh for 150 ms, wait up to 1 s for a new sample.
+        s.freshFor = 0.15
+        s.sampleWait = 1
+        s.softSampleAge = 1
+        _ = s.newCapturer()
+        let source = try #require(s.captureSource)
+        let sent = Box<[Envelope]>([])
+        s.connection.sentTap = { sent.value.append($0) }
+        return Fixture(s: s, source: source, sent: sent, poster: poster)
+    }
+
+    func waitFor(_ f: Fixture, _ id: String, timeout: Double = 3) async -> CommandResult? {
+        let end = Date().addingTimeInterval(timeout)
+        while f.result(id) == nil && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+        return f.result(id)
+    }
+
+    /// Sampling stalls (as during inference) on an unchanged screen; a key
+    /// line and a click on an unchanged region both run once a new sample
+    /// arrives; a click on a changed region and a key line after any change
+    /// still fail as stale_target, and so does a line no sample arrives for.
+    @Test func aStallOnAnUnchangedScreenNoLongerFailsCommands() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.frame(1, changed: [0, 0, 400, 250])
+
+        // Stall: no sample for twice `freshFor`, then a key line planned on frame 1.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(f.s.frameCheck(1, .press(keys: ["a"]), f.s.frames[1]) == .unsampled)
+        // Open by name never needs a fresh frame.
+        #expect(f.s.frameCheck(1, .open(target: "TextEdit"), f.s.frames[1]) == .valid)
+        f.deliver("k1", "press a", frame: 1)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(f.result("k1") == nil)  // waiting for a sample, not failed
+        f.frame(2, changed: [])  // unchanged; after the pause, so frame 1 is behind a sampling gap
+        let k1 = await waitFor(f, "k1")
+        #expect(k1?.ok == true, "\(String(describing: k1))")
+
+        // A click far from what changed during the stall runs.
+        try await Task.sleep(for: .milliseconds(300))
+        f.deliver("c1", "click 50 50", frame: 2)
+        try await Task.sleep(for: .milliseconds(60))
+        f.frame(3, changed: [300, 200, 60, 40])
+        let c1 = await waitFor(f, "c1")
+        #expect(c1?.ok == true, "\(String(describing: c1))")
+
+        // A click where the screen changed fails.
+        try await Task.sleep(for: .milliseconds(300))
+        f.deliver("c2", "click 50 50", frame: 3)
+        try await Task.sleep(for: .milliseconds(60))
+        f.frame(4, changed: [40, 40, 30, 30])
+        let c2 = await waitFor(f, "c2")
+        #expect(c2?.ok == false && c2?.error == "stale_target", "\(String(describing: c2))")
+
+        // A key line after any change on screen fails (it acts wherever the focus is).
+        try await Task.sleep(for: .milliseconds(300))
+        f.deliver("k2", "press b", frame: 4)
+        try await Task.sleep(for: .milliseconds(60))
+        f.frame(5, changed: [300, 200, 60, 40])
+        let k2 = await waitFor(f, "k2")
+        #expect(k2?.ok == false && k2?.error == "stale_target", "\(String(describing: k2))")
+
+        // No sample at all within `sampleWait`: stale_target, as before.
+        try await Task.sleep(for: .milliseconds(300))
+        f.deliver("k3", "press c", frame: 5)
+        let k3 = await waitFor(f, "k3")
+        #expect(k3?.ok == false && k3?.error == "stale_target", "\(String(describing: k3))")
+    }
+
+    /// A fresh frame still runs at once, without waiting.
+    @Test func aFreshFrameRunsWithoutWaiting() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.freshFor = 2.5
+        f.frame(1, changed: [0, 0, 400, 250])
+        #expect(f.s.frameCheck(1, .press(keys: ["a"]), f.s.frames[1]) == .valid)
+        f.deliver("k1", "press a", frame: 1)
+        let k1 = await waitFor(f, "k1", timeout: 0.5)
+        #expect(k1?.ok == true)
+    }
+
+    /// The pure decision, on explicit times.
+    @Test func revalidationComparesTheTargetWithThePlannedFrame() {
+        var h = FrameHistory()
+        h.record(seq: 1, ts: 0, changedRect: [0, 0, 400, 250])
+        h.record(seq: 2, ts: 6, changedRect: [])
+        h.record(seq: 3, ts: 7, changedRect: [300, 200, 60, 40])
+        func check(_ seq: UInt32, _ point: (x: Int, y: Int)?, sample: Double? = 7, since: Double = 5) -> ClientSession.FrameCheck {
+            ClientSession.revalidation(seq: seq, point: point, end: nil, history: h, sample: sample, since: since, now: 7.2, maxAge: 5)
+        }
+        #expect(check(1, (50, 50)) == .valid)  // only far away changed
+        #expect(check(1, (310, 210)) == .stale)  // the target changed
+        #expect(check(2, nil) == .stale)  // keys: any change counts
+        #expect(check(1, nil, sample: 4) == .unsampled)  // the sample predates the command
+        #expect(check(1, (50, 50), sample: nil) == .unsampled)
+        #expect(check(9, (50, 50)) == .stale)  // planned frame unknown
+        h.record(seq: 4, ts: 8, changedRect: nil)  // a full repaint
+        #expect(ClientSession.revalidation(seq: 2, point: (50, 50), end: nil, history: h, sample: 8, since: 5, now: 8, maxAge: 5) == .stale)
+        h = FrameHistory()
+        h.record(seq: 1, ts: 0, changedRect: [0, 0, 400, 250])
+        h.record(seq: 2, ts: 6, changedRect: [])
+        #expect(ClientSession.revalidation(seq: 1, point: nil, end: nil, history: h, sample: 6, since: 5, now: 6, maxAge: 5) == .valid)
+    }
+}

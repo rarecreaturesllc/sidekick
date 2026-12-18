@@ -4,6 +4,9 @@ import FreefallCore
 extension LiveNative {
   /// CPU-only checks. No opening apps, reading fields, posting keys or changing devices.
   static func runOfflineChecks() {
+    // A cold launch gets longer to take focus than an app already running.
+    precondition(focusWait(cold: true, finishedLaunching: true) > 5000 && focusWait(cold: false, finishedLaunching: false) > 5000)
+    precondition(focusWait(cold: false, finishedLaunching: true) == 1500)
     checkWriteBoundaries()
     checkEditorOwnership()
     for current in [0, 1, 23, Int.max] {

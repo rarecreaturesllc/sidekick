@@ -133,7 +133,7 @@ enum LiveRouter {
     return result
   }()
 
-  private static let prefix = Pattern(#"^(?:(?:hey |hi |okay |ok )?(?:sidekick|side kick)|hey|okay|ok|actually|please|kindly|um+|uh+|well|let['’]s|let us|(?:would|do) you mind|(?:can|could|will|would) you(?: (?:kindly|please|just))?|i (?:need|want) you to|i['’]d like you to|go ahead and|just)[, :\t]+"#)
+  private static let prefix = Pattern(#"^(?:(?:hey |hi |okay |ok )?(?:sidekick|side kick)|hey|okay|ok|alright|all right|so|now|yeah|yes|great|cool|thanks|thank you|and then|actually|please|kindly|um+|uh+|well|let['’]s|let us|(?:would|do) you mind|(?:can|could|will|would) you(?: (?:kindly|please|just))?|i (?:need|want) you to|i['’]d like you to|go ahead and|just)[, :\t]+"#)
   private static let suffix = Pattern(#"(?<![, ])[, ]++(?:please|thanks|thank you|for me|right now)$"#)
   private static let negation = Pattern(
     #"\b(?:don['’]?t|do not|not|never|no|without|avoid|"# +
@@ -398,6 +398,7 @@ enum LiveRouter {
     // when the first clause alone would be executable or go to the planner.
     if withdrawal.matches(key) || interrupted.matches(key) { return negative }
     if let route = fixed[key] { return route }
+    if let route = quitRoute(key) { return route }
     if draftRequest.matches(request) {
       guard let body = draftLiteral.match(request)?[1] else { return malformed }
       return checked(.insertDraft(unquote(body) ?? body))
@@ -816,6 +817,18 @@ private extension LiveRouter {
   static let folderPath = Pattern(#"^(?:open|open up|go to|show|reveal) (?:(?:the |my )?folder (?:at )?)?((?:~/|/).+?)(?: in finder)?$"#)
   static let link = Pattern(#"^(?:open(?: up)?|visit|go to|navigate to|take me to|browse to|go online to) (?:(?:the )?(?:website|site) )?(\S+)$"#)
 
+  /// "Quit Spotify", "close the Spotify app": one catalog app by its whole
+  /// name or alias. Never Finder or a protected app (those mean a window,
+  /// or are never quit), never an unknown name ("close the report" is a
+  /// document: the screen planner decides).
+  static let quit = Pattern(#"^(?:quit|close|exit) (?:out of )?(?:the |my )?(.+?)(?: app| application)?$"#)
+  static func quitRoute(_ key: String) -> LiveRoute? {
+    guard let match = quit.match(key), let name = applications[match[1]], name != "Finder",
+          !(LiveAppCatalog.identifiers[name.lowercased()] ?? []).contains(where: LiveAppCatalog.protectedApps.contains)
+    else { return nil }
+    return .actions([.quitApp(name)])
+  }
+
   static func destination(_ key: String) -> LiveAction? {
     if key.hasPrefix("make "), let name = activate.match(key)?[1], let app = applications[name] { return .openApp(app) }
     let candidate = open.match(key) ?? bring.match(key) ?? getOpen.match(key)
@@ -1090,7 +1103,7 @@ private extension LiveRouter {
 extension LiveAction {
   var isValid: Bool {
     switch self {
-    case .openApp(let value): return LiveRouter.validApp(value)
+    case .openApp(let value), .quitApp(let value): return LiveRouter.validApp(value)
     case .openFolder(let value):
       return LiveRouter.folders[value.lowercased()] != nil ||
         (LiveRouter.validPath(value) && !LiveRouter.fileSuffixes.contains((value as NSString).pathExtension.lowercased()))

@@ -71,6 +71,7 @@ struct LiveNativeResult: Sendable {
       }
       switch action {
       case .openApp(let name): try await openApp(name, run)
+      case .quitApp(let name): try await quitApp(name, run)
       case .openFolder(let path): try await openFolder(path, run)
       case .settings(let pane): try await openSettings(pane, run)
       case .url(let url): try await openLink(url, run)
