@@ -665,6 +665,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 loseScreen(at: now)
                 return
             }
+            // A complete picture delivered late (the GPU was busy) is old, not
+            // a lost screen: drop it without invalidating. Under load this
+            // recurred on each late callback and kept moving the session's
+            // gap past every new sample. Commands wait for a newer sample
+            // instead, and the next frame's change rect, diffed against the
+            // last frame that went out, still shows whatever changed meanwhile.
+            if let tick, CFGetTypeID(tick) != CFBooleanGetTypeID(), let t = captured, t >= 0, t <= now,
+               now - t > 2.5, status == .complete || info?[.status] == nil, sb.imageBuffer != nil { return }
             guard let tick, CFGetTypeID(tick) != CFBooleanGetTypeID(),
                   let t = captured, t >= 0, t <= now, now - t <= (status == .idle ? options.heartbeat : 2.5),
                   status == .complete || status == .idle || info?[.status] == nil, let pb = sb.imageBuffer else {

@@ -577,12 +577,12 @@ public final class ClientSession {
             guard let self else { return }
             self.dispatchLock.withLock {
                 guard self.captureID == source else { return }
-                self.invalidateScreen()
+                self.invalidateScreen("lost_screen")
                 if c?.stopped != false { self.captureID = nil }
             }
         }
         c.seq = dispatchLock.withLock {
-            if captureID != nil { invalidateScreen() }
+            if captureID != nil { invalidateScreen("capture_restarted") }
             captureID = source
             return lastFrameSeq
         }
@@ -917,7 +917,7 @@ public final class ClientSession {
         let accepted = dispatchLock.withLock {
             guard let source, captureID == source, f.seq > lastFrameSeq else { return false }
             guard currentDisplay(f.display) else { return false }
-            guard let t = f.captured, t >= 0, t <= f.ts else { invalidateScreen(); return false }
+            guard let t = f.captured, t >= 0, t <= f.ts else { invalidateScreen("bad_capture_time"); return false }
             guard t > lastGap, t >= (screenSample ?? 0) else { return false }
             // Nothing was sampled for a while: frames before the pause need a
             // newer sample of an unchanged target before they can be acted on.
@@ -1063,10 +1063,13 @@ public final class ClientSession {
     var captureSource: UUID? { dispatchLock.withLock { captureID } }
 
     // Called under dispatchLock. Later identical pixels cannot renew older commands.
-    private func invalidateScreen() {
+    private func invalidateScreen(_ cause: String) {
         lastGap = clock.now()
         invalidThrough = lastFrameSeq
+        invalidCause = cause
     }
+    /// Why `invalidThrough` last moved, for diagnostics.
+    private var invalidCause = "gap_invalidated"
 
     // A monitor can move or disappear between delivery, a warm request and
     // execution. Remember any observed change even if the old layout returns.
@@ -1074,19 +1077,32 @@ public final class ClientSession {
     private func currentDisplay(_ display: DisplayGeometry) -> Bool {
         guard config.captureMode == .screen else { return true }
         guard Displays.activeGeometry(for: display.id) == display else {
-            invalidateScreen()
+            invalidateScreen("display_changed")
             return false
         }
         return true
     }
 
     private func recentSample(after: Double?, now: Double, within: Double? = nil) -> Bool {
-        if config.captureEnabled {
-            guard let latest, currentDisplay(latest.display) else { return false }
-        }
-        guard framesHeld == nil, let t = screenSample, t > lastGap, t <= now, now - t <= (within ?? freshFor) else { return false }
+        guard sampleProblem(now: now, within: within ?? freshFor) == nil, let t = screenSample else { return false }
         return after.map { t > $0 } ?? true
     }
+
+    /// Why the newest sample cannot vouch for the screen now, or nil.
+    /// Under dispatchLock.
+    private func sampleProblem(now: Double, within: Double) -> String? {
+        if config.captureEnabled {
+            guard let latest else { return "no_frame" }
+            guard currentDisplay(latest.display) else { return "display_changed" }
+        }
+        if let held = framesHeld { return "frames_held:\(held.why)" }
+        guard let t = screenSample else { return "no_sample" }
+        if t <= lastGap { return "lost_screen" }
+        if t > now { return "sample_future" }
+        if now - t > within { return String(format: "sample_old:%.1fs", now - t) }
+        return nil
+    }
+
 
     public func hasRecentScreen(after: Double?) -> Bool {
         dispatchLock.withLock { recentSample(after: after, now: clock.now()) }
@@ -1563,29 +1579,68 @@ public final class ClientSession {
     enum FrameCheck: Equatable { case valid, stale, unsampled }
 
     func frameCheck(_ seq: UInt32?, _ command: Command, _ mapping: Mapping?, id: String? = nil) -> FrameCheck {
-        if command.isGuideSafe { return .valid }
+        frameVerdict(seq, command, mapping, id: id).check
+    }
+
+    /// The check and, unless valid, which condition decided it (a code for
+    /// local diagnostics: no_frame, mapping_changed, frames_held:<why>,
+    /// lost_screen, display_changed, capture_restarted, sample_old:<age>,
+    /// sample_gap, region_changed...).
+    func frameVerdict(_ seq: UInt32?, _ command: Command, _ mapping: Mapping?,
+                      id: String? = nil) -> (check: FrameCheck, why: String?) {
+        if command.isGuideSafe { return (.valid, nil) }
         switch command {
-        case .release, .releaseMouse: return .valid
+        case .release, .releaseMouse: return (.valid, nil)
         // Opens an app or folder by name: what it does never depends on the
         // pixels the model saw, so no fresh frame is needed (the brain's gate
         // still decides whether it may run).
-        case .open: return .valid
+        case .open: return (.valid, nil)
         default: break
         }
         let point = command.point
-        guard point != nil || (config.captureEnabled && config.mode == .drive) else { return .valid }
+        guard point != nil || (config.captureEnabled && config.mode == .drive) else { return (.valid, nil) }
         return dispatchLock.withLock {
-            guard let seq, let mapping, frames[seq] == mapping, latest == mapping, framesHeld == nil else { return .stale }
+            guard let seq, let mapping, let planned = frames[seq] else { return (.stale, "no_frame") }
+            guard planned == mapping, latest == mapping else { return (.stale, "mapping_changed") }
+            if let held = framesHeld { return (.stale, "frames_held:\(held.why)") }
             let now = clock.now()
             if config.captureEnabled {
-                if seq <= invalidThrough { return .stale }
-                let fresh = id != nil && id == revalidated
-                    ? recentSample(after: nil, now: now, within: softSampleAge)
-                    : seq > sampleGapThrough && recentSample(after: nil, now: now)
-                if !fresh { return .unsampled }
+                if seq <= invalidThrough { return (.stale, invalidCause) }
+                let soft = id != nil && id == revalidated
+                if let problem = sampleProblem(now: now, within: soft ? softSampleAge : freshFor) {
+                    return (.unsampled, problem)
+                }
+                if !soft && seq <= sampleGapThrough { return (.unsampled, "sample_gap") }
             }
-            return targetChanged(seq, command, now: now) ? .stale : .valid
+            return targetChanged(seq, command, now: now) ? (.stale, "region_changed") : (.valid, nil)
         }
+    }
+
+    static func seconds(_ value: Double) -> String {
+        value.isFinite ? String(format: "%.1fs", value) : "none"
+    }
+
+    /// The planned frame's and the newest sample's age, for diagnostics.
+    func frameAges(_ seq: UInt32?) -> String {
+        let now = clock.now()
+        return dispatchLock.withLock {
+            let planned = seq.flatMap { sampled[$0] }.map { now - $0 } ?? .infinity
+            let newest = screenSample.map { now - $0 } ?? .infinity
+            return "frame_age " + Self.seconds(planned) + " · sample_age " + Self.seconds(newest)
+        }
+    }
+
+    /// A stale_target outcome naming its reason and the frame ages (local only).
+    func staleOutcome(_ cmd: WireCommand, _ why: String?) -> ExecOutcome {
+        var out = ExecOutcome(ok: false, error: "stale_target", via: "none")
+        out.diagnostic = (why ?? "stale") + " · " + frameAges(cmd.frame_seq)
+        return out
+    }
+
+    /// The current reason a command's frame fails, or `fallback` when it passes.
+    func staleReason(_ cmd: WireCommand, _ command: Command, _ mapping: Mapping?, fallback: String) -> String {
+        let v = frameVerdict(cmd.frame_seq, command, mapping, id: cmd.cmd_id)
+        return v.check == .valid ? fallback : (v.why ?? fallback)
     }
 
     /// The command's target changed since frame `seq`: near the point (and
@@ -1627,25 +1682,30 @@ public final class ClientSession {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             guard let self, self.generation == ticket, self.inFlight?.cmd_id == cmd.cmd_id else { return }
             let now = self.clock.now()
-            let verdict: FrameCheck = self.dispatchLock.withLock {
-                guard let seq = cmd.frame_seq, let mapping = self.frames[seq], self.latest == mapping, self.framesHeld == nil,
-                      seq > self.invalidThrough else { return .stale }
+            let (verdict, why): (FrameCheck, String) = self.dispatchLock.withLock {
+                guard let seq = cmd.frame_seq, let mapping = self.frames[seq] else { return (.stale, "no_frame") }
+                guard self.latest == mapping else { return (.stale, "mapping_changed") }
+                if let held = self.framesHeld { return (.stale, "frames_held:\(held.why)") }
+                if seq <= self.invalidThrough { return (.stale, self.invalidCause) }
                 // The newest sample must also be on the current display, after any lost screen.
-                guard self.recentSample(after: since, now: now, within: self.softSampleAge) else { return .unsampled }
+                if let problem = self.sampleProblem(now: now, within: self.softSampleAge) { return (.unsampled, problem) }
+                guard let t = self.screenSample, t > since else { return (.unsampled, "no_new_sample") }
                 var end: (x: Int, y: Int)?
                 if case .drag(_, _, let x, let y) = command { end = (x, y) }
                 let v = Self.revalidation(seq: seq, point: command.point, end: end, history: self.history,
                                           sample: self.screenSample, since: since, now: now, maxAge: self.softSampleAge)
                 if v == .valid { self.revalidated = cmd.cmd_id }
-                return v
+                return (v, v == .stale ? "region_changed" : "no_new_sample")
             }
             switch verdict {
             case .valid:
                 retry()
             case .unsampled where now < deadline:
                 self.awaitSample(cmd, command, since: since, deadline: deadline, retry: retry)
-            default:
-                self.finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+            case .unsampled:
+                self.finish(cmd, self.staleOutcome(cmd, "unsampled_timeout:" + why))
+            case .stale:
+                self.finish(cmd, self.staleOutcome(cmd, why))
             }
         }
     }
@@ -1687,7 +1747,7 @@ public final class ClientSession {
         if !returnID.isEmpty && (cmd.cmd_id <= returnID || (overlap && Self.pressesReturn(command))) {
             guard cmd.cmd_id == returnID, backend.mode == .drive, Self.pressesReturn(command),
                   let pending, framesHeld == nil, !takeoverPending else {
-                finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                finish(cmd, staleOutcome(cmd, "return_review"))
                 return
             }
             verifyReturn = { pending(command) }
@@ -1709,8 +1769,9 @@ public final class ClientSession {
         }
         // inspect reads the original frame without input (public #938).
         // A frame that only lacks a fresh sample waits for one in dispatchInput.
-        if frameCheck(cmd.frame_seq, command, mapping) == .stale {
-            finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+        let verdict = frameVerdict(cmd.frame_seq, command, mapping)
+        if verdict.check == .stale {
+            finish(cmd, staleOutcome(cmd, verdict.why))
             return
         }
         // Never block the serial input queue (and therefore Stop) on a wait.
@@ -1748,7 +1809,7 @@ public final class ClientSession {
     func runElement(_ cmd: WireCommand, _ command: Command, backend: Executor, ticket: UUID) {
         guard let ref = cmd.element, ref.n == command.element, let entry = tables.lookup(table: ref.table, n: ref.n) else {
             // An unknown or dropped table: the brain replans on a newer one.
-            finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+            finish(cmd, staleOutcome(cmd, "element_table"))
             return
         }
         let mapping = latest
@@ -1837,16 +1898,23 @@ public final class ClientSession {
                 backend.screenGuard = live
             }
             defer { backend.approachGuard = nil; backend.screenGuard = nil }
-            let out: ExecOutcome
+            var out: ExecOutcome
             let before = backend.postedCount
-            if !self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) {
-                out = ExecOutcome(ok: false, error: "stale_target", via: "none")
+            let verdict = self.frameVerdict(cmd.frame_seq, command, mapping, id: cmd.cmd_id)
+            let ages = self.frameAges(cmd.frame_seq)
+            if verdict.check != .valid {
+                out = self.staleOutcome(cmd, verdict.why)
             } else if let entry {
                 out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
                                              axOnly: cmd.ax_only == true)
             } else {
                 out = backend.execute(command, mapping: mapping)
             }
+            // A guard can refuse mid-command (the screen changed under it).
+            if out.error == "stale_target", out.diagnostic == nil {
+                out.diagnostic = self.staleReason(cmd, command, mapping, fallback: "guard_refused") + " · " + ages
+            }
+            if out.diagnostic == nil { out.diagnostic = ages }
             let posted = backend.postedCount - before
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
@@ -1888,7 +1956,7 @@ public final class ClientSession {
                 } catch {
                     guard self.generation == ticket else { return }
                     if self.yielded(cmd.cmd_id) { self.yieldResult(cmd, ticket: ticket, posted: 0, nil); return }
-                    self.finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                    self.finish(cmd, self.staleOutcome(cmd, self.staleReason(cmd, command, mapping, fallback: "approach_cancelled")))
                 }
             }
         }

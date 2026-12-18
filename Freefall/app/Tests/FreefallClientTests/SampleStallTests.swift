@@ -27,6 +27,10 @@ import Testing
         let source: UUID
         let sent: Box<[Envelope]>
         let poster: RecordingPoster
+        let done: Box<[String: ExecOutcome]>
+
+        /// The local diagnostic of a finished command (never sent).
+        func note(_ id: String) -> String { done.value[id]?.diagnostic ?? "" }
 
         var results: [CommandResult] {
             sent.value.filter { $0.type == EventType.commandResults }
@@ -68,7 +72,9 @@ import Testing
         let source = try #require(s.captureSource)
         let sent = Box<[Envelope]>([])
         s.connection.sentTap = { sent.value.append($0) }
-        return Fixture(s: s, source: source, sent: sent, poster: poster)
+        let done = Box<[String: ExecOutcome]>([:])
+        s.events.commandDone = { c, out in done.value[c.cmd_id] = out }
+        return Fixture(s: s, source: source, sent: sent, poster: poster, done: done)
     }
 
     func waitFor(_ f: Fixture, _ id: String, timeout: Double = 3) async -> CommandResult? {
@@ -97,6 +103,7 @@ import Testing
         f.frame(2, changed: [])  // unchanged; after the pause, so frame 1 is behind a sampling gap
         let k1 = await waitFor(f, "k1")
         #expect(k1?.ok == true, "\(String(describing: k1))")
+        #expect(f.note("k1").hasPrefix("frame_age "), "\(f.note("k1"))")
 
         // A click far from what changed during the stall runs.
         try await Task.sleep(for: .milliseconds(300))
@@ -113,6 +120,7 @@ import Testing
         f.frame(4, changed: [40, 40, 30, 30])
         let c2 = await waitFor(f, "c2")
         #expect(c2?.ok == false && c2?.error == "stale_target", "\(String(describing: c2))")
+        #expect(f.note("c2").hasPrefix("region_changed · frame_age "), "\(f.note("c2"))")
 
         // A key line after any change on screen fails (it acts wherever the focus is).
         try await Task.sleep(for: .milliseconds(300))
@@ -121,12 +129,33 @@ import Testing
         f.frame(5, changed: [300, 200, 60, 40])
         let k2 = await waitFor(f, "k2")
         #expect(k2?.ok == false && k2?.error == "stale_target", "\(String(describing: k2))")
+        #expect(f.note("k2").hasPrefix("region_changed"), "\(f.note("k2"))")
 
         // No sample at all within `sampleWait`: stale_target, as before.
         try await Task.sleep(for: .milliseconds(300))
         f.deliver("k3", "press c", frame: 5)
         let k3 = await waitFor(f, "k3")
         #expect(k3?.ok == false && k3?.error == "stale_target", "\(String(describing: k3))")
+        #expect(f.note("k3").hasPrefix("unsampled_timeout:sample_old:"), "\(f.note("k3"))")
+        // The reasons stay local: nothing sent carries them.
+        let wire = f.sent.value.compactMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) }
+        #expect(!wire.contains { $0.contains("frame_age") || $0.contains("region_changed") })
+    }
+
+    /// Each hard condition names itself.
+    @Test func staleReasonsNameTheFailingCondition() throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.freshFor = 2.5
+        f.frame(1, changed: [0, 0, 400, 250])
+        let key = Command.press(keys: ["a"])
+        #expect(f.s.frameVerdict(9, key, f.s.frames[1]).why == "no_frame")
+        f.s.heldFrames(.noBounds, since: f.s.clock.now())
+        #expect(f.s.frameVerdict(1, key, f.s.frames[1]) == (.stale, "frames_held:noBounds"))
+        f.s.heldFrames(nil, since: 0)
+        #expect(f.s.frameVerdict(1, key, f.s.frames[1]).check == .valid)
+        _ = f.s.newCapturer()  // a capture restart invalidates earlier frames
+        #expect(f.s.frameVerdict(1, key, f.s.frames[1]) == (.stale, "capture_restarted"))
     }
 
     /// A fresh frame still runs at once, without waiting.

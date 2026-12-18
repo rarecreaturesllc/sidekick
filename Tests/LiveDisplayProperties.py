@@ -60,7 +60,7 @@ final class ScreenCapturer {
 }
 final class Session {
     let config = (captureEnabled: true, captureMode: Mode.screen), dispatchLock = NSLock()
-    var clock = Clock(), framesHeld: Bool?, latest: CapturedFrame?, delivered = 0
+    var clock = Clock(), framesHeld: (why: Int, since: Double)?, latest: CapturedFrame?, delivered = 0
     var frames = [UInt32: CapturedFrame]()
     func configCapture() -> Mode { .screen }
     func noteScreenFrame() { delivered += 1 }
@@ -162,6 +162,20 @@ for status in [SCFrameStatus.blank, .suspended, .started, .stopped] {
             stream.receive([.displayTime: NSNumber(value: 1000)], good)
             precondition(stream.reads == (tick < 900 ? 1 : 0))
         }
+    }
+}
+// A complete picture delivered over 2.5 s late is dropped, never a lost screen.
+for (tick, read) in [(740, 0), (749, 0), (751, 1), (900, 1)] {
+    for status: Int? in [nil, SCFrameStatus.complete.rawValue] {
+        let stream = Stream()
+        stream.newestScreenSample = 1
+        stream.lastDeliveredCapture = 1
+        var gaps = 0
+        stream.onGap = { gaps += 1 }
+        var meta: [Key:Any] = [.displayTime: NSNumber(value: tick)]
+        if let status { meta[.status] = status }
+        stream.receive(meta, good)
+        precondition(stream.reads == read && gaps == 0 && stream.screenGap == -.infinity)
     }
 }
 for code in [NSNumber(value: true), NSNumber(value: false), NSNumber(value: 99)] {

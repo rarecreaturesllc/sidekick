@@ -22,6 +22,10 @@ public struct ExecOutcome: Sendable {
     /// For the user only (client log, pill), never sent to the brain: may
     /// name other apps, e.g. "Blocked by Slack".
     public var localNote: String?
+    /// Why a command failed as stale_target and how old its frame and the
+    /// newest sample were, for local diagnostics only: never sent, never shown.
+    /// Codes and seconds only, no screen content.
+    public var diagnostic: String?
     /// `point #N`: the element's frame now (global points), for the overlay.
     /// Local only, never sent.
     public var area: CGRect?

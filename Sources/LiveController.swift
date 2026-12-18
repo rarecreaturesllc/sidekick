@@ -480,6 +480,8 @@ import SwiftUI
       let code = result.error?.prefix { $0.isLowercase || $0 == "_" }.prefix(48) ?? ""
       detail += code.isEmpty ? " · failed" : " · \(code)"
     }
+    // Which frame check failed and the frame ages: local codes and seconds only.
+    if let note = result.diagnostic?.prefix(160), !note.isEmpty { detail += " · \(note)" }
     if !result.ok { actionFailed = true }
     let failureCode = String(result.error?.prefix { $0.isLowercase || $0 == "_" }.prefix(48) ?? "")
     if result.ok {
