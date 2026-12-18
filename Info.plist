@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.35</string>
+	<string>0.2.36</string>
 	<key>CFBundleVersion</key>
-	<string>37</string>
+	<string>38</string>
 	<key>InputMethodConnectionName</key>
 	<string>com.rarecreaturesllc.inputmethod.sidekick_Connection</string>
 	<key>InputMethodServerControllerClass</key>
@@ -39,9 +39,13 @@
 	<key>SUAutomaticallyUpdate</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>
-	<false/>
+	<true/>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/rarecreaturesllc/sidekick/main/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>vcos6ALXbxm8lL9CmyJSAyAMdt27SfXh3bL6GiJ4O2w=</string>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
 	<key>TISIconIsTemplate</key>
