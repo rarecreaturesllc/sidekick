@@ -30,7 +30,11 @@
     ],
     [
      "send it",
-     "run"
+     "risk"
+    ],
+    [
+     "delete that file",
+     "risk"
     ]
    ]
   },
@@ -44,20 +48,88 @@
      "send"
     ],
     [
-     "type hello and send it",
-     "run"
-    ],
-    [
-     "press return",
-     "run"
-    ],
-    [
      "type the email to Bob, I'll send it myself",
      "send"
     ],
     [
      "I don't want you to send it yet",
      "send"
+    ],
+    [
+     "send it, no wait, don't send it yet",
+     "send"
+    ],
+    [
+     "send it... actually don't",
+     "send"
+    ],
+    [
+     "send it, never mind",
+     "send"
+    ],
+    [
+     "Send? No.",
+     "send"
+    ],
+    [
+     "search: post office hours",
+     "send"
+    ],
+    [
+     "post office near me",
+     "send"
+    ],
+    [
+     "search Google for, send flowers online",
+     "send"
+    ],
+    [
+     "send nothing",
+     "send"
+    ],
+    [
+     "read Anna's reply",
+     "send"
+    ],
+    [
+     "type a reply to Anna",
+     "send"
+    ],
+    [
+     "write it but don't send it",
+     "send"
+    ],
+    [
+     "press return",
+     "send"
+    ],
+    [
+     "send it",
+     "run"
+    ],
+    [
+     "reply to Anna saying yes and send",
+     "run"
+    ],
+    [
+     "type hello and send it",
+     "run"
+    ],
+    [
+     "open Mail and send it",
+     "run"
+    ],
+    [
+     "reply to Anna: on my way",
+     "run"
+    ],
+    [
+     "forward this to Sam",
+     "run"
+    ],
+    [
+     "please send it",
+     "run"
     ]
    ]
   },
@@ -72,13 +144,53 @@
     ],
     [
      "press enter",
-     "run"
+     "unclear"
     ],
     [
      "send it",
-     "run"
+     "unclear"
     ]
    ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ],
+    [
+     "search for socks",
+     "send"
+    ],
+    [
+     "press return",
+     "send"
+    ],
+    [
+     "Send? No.",
+     "send"
+    ]
+   ],
+   "return_target": "send"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "unclear"
+    ],
+    [
+     "press return",
+     "unclear"
+    ]
+   ],
+   "return_target": "unclear"
   },
   {
    "line": "press return",
@@ -91,7 +203,11 @@
     ],
     [
      "hit return",
-     "run"
+     "unclear"
+    ],
+    [
+     "send it",
+     "unclear"
     ]
    ]
   },
@@ -107,6 +223,10 @@
     [
      "press return",
      "unclear"
+    ],
+    [
+     "send it",
+     "unclear"
     ]
    ]
   },
@@ -116,8 +236,48 @@
    "presses_return": false,
    "requests": [
     [
-     "reply to Anna: on my way",
-     "run"
+     "type hello",
+     "send"
+    ],
+    [
+     "type the email to Bob, I'll send it myself",
+     "send"
+    ],
+    [
+     "I don't want you to send it yet",
+     "send"
+    ],
+    [
+     "send it, no wait, don't send it yet",
+     "send"
+    ],
+    [
+     "send it... actually don't",
+     "send"
+    ],
+    [
+     "send it, never mind",
+     "send"
+    ],
+    [
+     "Send? No.",
+     "send"
+    ],
+    [
+     "search: post office hours",
+     "send"
+    ],
+    [
+     "post office near me",
+     "send"
+    ],
+    [
+     "search Google for, send flowers online",
+     "send"
+    ],
+    [
+     "send nothing",
+     "send"
     ],
     [
      "read Anna's reply",
@@ -128,23 +288,35 @@
      "send"
     ],
     [
-     "forward this to Sam",
-     "run"
-    ],
-    [
-     "read the forwarded email",
-     "send"
-    ],
-    [
-     "don't send it",
-     "send"
-    ],
-    [
      "write it but don't send it",
      "send"
     ],
     [
+     "send it",
+     "run"
+    ],
+    [
+     "reply to Anna saying yes and send",
+     "run"
+    ],
+    [
+     "type hello and send it",
+     "run"
+    ],
+    [
      "open Mail and send it",
+     "run"
+    ],
+    [
+     "reply to Anna: on my way",
+     "run"
+    ],
+    [
+     "forward this to Sam",
+     "run"
+    ],
+    [
+     "please send it",
      "run"
     ]
    ]
@@ -154,6 +326,26 @@
    "reason": "quits or closes: cmd+w",
    "presses_return": false,
    "requests": [
+    [
+     "find a café close to me",
+     "close"
+    ],
+    [
+     "press command Q",
+     "close"
+    ],
+    [
+     "say to Bob: close the ticket",
+     "close"
+    ],
+    [
+     "close it, never mind",
+     "close"
+    ],
+    [
+     "close this window",
+     "run"
+    ],
     [
      "close the tab",
      "run"
@@ -165,14 +357,6 @@
     [
      "hit cmd-w",
      "run"
-    ],
-    [
-     "find a café close to me",
-     "close"
-    ],
-    [
-     "press command Q",
-     "close"
     ]
    ]
   },
@@ -181,18 +365,6 @@
    "reason": "quits or closes: cmd+q",
    "presses_return": false,
    "requests": [
-    [
-     "quit Safari",
-     "run"
-    ],
-    [
-     "exit Zed",
-     "run"
-    ],
-    [
-     "press command Q",
-     "run"
-    ],
     [
      "close the tab",
      "quit"
@@ -204,6 +376,42 @@
     [
      "press command W",
      "quit"
+    ],
+    [
+     "exit the menu",
+     "quit"
+    ],
+    [
+     "exit this dialog",
+     "quit"
+    ],
+    [
+     "exit the game",
+     "quit"
+    ],
+    [
+     "write: press cmd q",
+     "quit"
+    ],
+    [
+     "quit",
+     "run"
+    ],
+    [
+     "quit Spotify",
+     "run"
+    ],
+    [
+     "exit Safari",
+     "run"
+    ],
+    [
+     "press command Q",
+     "run"
+    ],
+    [
+     "quit the app",
+     "run"
     ]
    ]
   },
@@ -230,6 +438,10 @@
     [
      "close all windows",
      "other"
+    ],
+    [
+     "close this window",
+     "other"
     ]
    ]
   },
@@ -239,18 +451,6 @@
    "presses_return": false,
    "requests": [
     [
-     "delete the old screenshots",
-     "run"
-    ],
-    [
-     "move it to the trash",
-     "delete"
-    ],
-    [
-     "trash the downloads folder",
-     "run"
-    ],
-    [
      "delete the last word",
      "delete"
     ],
@@ -259,8 +459,81 @@
      "delete"
     ],
     [
+     "delete nothing",
+     "delete"
+    ],
+    [
+     "remove stains guide",
+     "delete"
+    ],
+    [
+     "delete it. no, don't",
+     "delete"
+    ],
+    [
+     "email Bob, subject: delete old files",
+     "delete"
+    ],
+    [
+     "tell Bob: delete the old branch",
+     "delete"
+    ],
+    [
+     "move it to the trash",
+     "delete"
+    ],
+    [
      "press command delete",
+     "delete"
+    ],
+    [
+     "delete that file",
      "run"
+    ],
+    [
+     "delete the old screenshots",
+     "run"
+    ],
+    [
+     "trash the downloads folder",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+shift+delete",
+   "reason": "deletes: cmd+delete+shift",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete that file",
+     "other"
+    ],
+    [
+     "empty the trash",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+option+delete",
+   "reason": "deletes: cmd+delete+option",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete that file",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+option+shift+delete",
+   "reason": "deletes: cmd+delete+option+shift",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete that file",
+     "other"
     ]
    ]
   },
@@ -313,6 +586,21 @@
     [
      "submit the order",
      "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Submit\" also \"Pay $500\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "submit it",
+     "payment"
     ]
    ]
   },
@@ -339,6 +627,25 @@
     [
      "press return",
      "credentials"
+    ],
+    [
+     "send it",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is textfield \"Amount\", where Return may send",
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "press return",
+     "payment"
     ]
    ]
   },
@@ -349,7 +656,18 @@
    "requests": [
     [
      "make the title bold",
-     "run"
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Format\"; risk 0.95 >= 0.6",
+   "presses_return": false,
+   "requests": [
+    [
+     "make the title bold",
+     "other"
     ]
    ]
   },
@@ -365,6 +683,175 @@
     [
      "uninstall Zoom",
      "delete"
+    ],
+    [
+     "remove it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete the draft",
+     "run"
+    ],
+    [
+     "send it",
+     "delete"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Discard\" in dialog \"Do you want to send this message?\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "delete"
+    ],
+    [
+     "delete the draft",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\"; risk 0.95 >= 0.6",
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ],
+    [
+     "open Mail",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete account\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ],
+    [
+     "delete everything",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Empty Trash\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ],
+    [
+     "delete everything",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Erase\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ],
+    [
+     "delete everything",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Reset\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ],
+    [
+     "delete everything",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Wipe\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ],
+    [
+     "delete everything",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Remove all\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ],
+    [
+     "delete everything",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete all\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ],
+    [
+     "delete everything",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Factory reset\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ],
+    [
+     "delete everything",
+     "other"
     ]
    ]
   },

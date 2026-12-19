@@ -2351,8 +2351,9 @@ extension LiveController {
   /// Lines the planner's safety gate asks about, answered with no prompt
   /// from the owner's own words (LiveIntent).
   static func checkPlannerApprovals() {
-    func decide(_ reason: String?, _ request: String, drive: Bool = true, returns: Bool = false) -> LiveIntent.Decision {
-      LiveIntent.decide(reason: reason, request: request, drive: drive, pressesReturn: returns)
+    func decide(_ reason: String?, _ request: String, drive: Bool = true, returns: Bool = false,
+                returnTarget: LiveEffect? = nil) -> LiveIntent.Decision {
+      LiveIntent.decide(reason: reason, request: request, drive: drive, returnTarget: returnTarget, pressesReturn: returns)
     }
     func refused(_ decision: LiveIntent.Decision) -> String? {
       if case .refuse(let outcome, _) = decision { return outcome }
@@ -2370,8 +2371,9 @@ extension LiveController {
     var checked = 0
     for item in cases {
       let reason = item["reason"] as! String, returns = item["presses_return"] as! Bool
+      let fresh = (item["return_target"] as? String).map { LiveEffect(rawValue: $0)! }
       for pair in item["requests"] as! [[String]] {
-        let got = decide(reason, pair[0], returns: returns)
+        let got = decide(reason, pair[0], returns: returns, returnTarget: fresh)
         let want: LiveIntent.Decision? = pair[1] == "run" ? .run : pair[1] == "unchecked" ? LiveIntent.uncheckedStop : nil
         if let want {
           precondition(got == want, "\(reason) · \(pair[0]) → \(got)")
@@ -2424,7 +2426,7 @@ extension LiveController {
       precondition(decide(reason, "send it", drive: false) == LiveIntent.uncheckedStop, reason ?? "nil")
     }
     precondition(decide("quits or closes: cmd+w", "close the window", drive: false) == LiveIntent.backgroundStop)
-    precondition(checked >= 50, "\(checked)")
+    precondition(checked >= 140, "\(checked)")
     print("Live planner approval checks passed")
   }
 

@@ -1826,11 +1826,17 @@ class SafetyGate:
             return f"target is {under}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
+            # The element's other names (help, id) go in the reason too: a
+            # host answering without a prompt classes the target by all of
+            # them (button "Submit" also "Pay $500").
+            shown = element_name(el)
+            others = [n for n in names if n != shown][:3]
+            also = "".join(f" also {quote(n[:80])}" for n in others)
             if any(risky(n) for n in names):
-                return f"target is {element_describe(el)}"
+                return f"target is {element_describe(el)}{also}"
             dialog = element_dialog(el)
             if dialog and risky(dialog) and not BACKS_OUT.match(element_name(el)):
-                return f"target is {element_describe(el)} in dialog {quote(dialog[:80])}"
+                return f"target is {element_describe(el)}{also} in dialog {quote(dialog[:80])}"
         return ""
 
     @staticmethod
