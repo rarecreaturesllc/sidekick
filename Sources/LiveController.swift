@@ -268,8 +268,9 @@ import SwiftUI
   private var generation = UUID()
   private var timeout: Task<Void, Never>?
   var approval: NSAlert?
-  /// The safety gate's reason for the line it is asking about (by cmd_id).
-  private var asked: (id: String, reason: String?)?
+  /// The safety gate's causes for the line it is asking about (by cmd_id):
+  /// structured `parts` LiveIntent classes; `reason` is for traces.
+  private var asked: (id: String, parts: [LiveIntent.Part]?)?
   /// The owner's own words for the request the planner works on: a line
   /// with an effect he must ask for runs only if they name it (LiveIntent).
   private var ownerWords = ""
@@ -1203,7 +1204,7 @@ import SwiftUI
     session.events.safety = { [weak self] event, finished in
       guard let self, self.generation == id, finished else { return }
       // Sent just before the gate asks about the same line.
-      if event.outcome == "confirm" { self.asked = (event.cmd_id, event.reason) }
+      if event.outcome == "confirm" { self.asked = (event.cmd_id, event.parts.map(Self.intentParts)) }
       if event.withdrawn == true { self.trace("Action withdrawn", "Planner did not send the action", suspected: true) }
     }
     session.events.commandStarting = { [weak self] command in
@@ -1426,6 +1427,9 @@ import SwiftUI
     let field: AXNode?
     let role: String
     let routine: Bool
+    /// The field's own title, description, placeholder, help and id: a
+    /// card or password field is refused whatever he asked.
+    var names: [String] = []
 
     static func read(app: NSRunningApplication, bundle: String, classify: Bool) -> ReturnTarget? {
       let deadline = ProcessInfo.processInfo.systemUptime + 0.25
@@ -1471,9 +1475,16 @@ import SwiftUI
         LiveNative.Target(app: app, id: bundle, root: root, window: window, focus: field, document: 0)
           .ownsFocus(field, requireWindow: true) else { return nil }
       let reported = AXSearch.reportedRole(role: role, subrole: subrole)
+      // An unreadable name is a veto, like the other metadata here.
+      var names: [String] = []
+      for key in [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue", kAXHelpAttribute,
+                  kAXIdentifierAttribute] {
+        guard let name = metadata(field, key) else { return nil }
+        if !name.isEmpty { names.append(String(name.prefix(500))) }
+      }
       let routine = classify && field.pid == pid && ElementContext.layer(role: role, subrole: subrole) == nil
         && recognized(field, role: reported, window: window, bundle: bundle, pid: pid, deadline: deadline)
-      return ReturnTarget(window: window, field: field, role: reported, routine: routine)
+      return ReturnTarget(window: window, field: field, role: reported, routine: routine, names: names)
     }
 
     private static func recognized(_ field: AXNode, role: String, window: AXNode, bundle: String,
@@ -1532,13 +1543,25 @@ import SwiftUI
     }
   }
 
+  static func intentParts(_ parts: [SafetyPart]) -> [LiveIntent.Part] {
+    parts.map {
+      LiveIntent.Part(kind: $0.kind, rule: $0.rule, keys: $0.keys, score: $0.score, role: $0.role, names: $0.names,
+                      dialog: $0.dialog, in_dialog: $0.in_dialog)
+    }
+  }
+
   /// The gate's question about `request`, answered from the owner's words.
-  /// `returnTarget`: a Return's class from a fresh read of its target.
-  private func decide(_ request: ConfirmRequest, routine: Bool = false,
-                      returnTarget: LiveEffect? = nil) -> LiveIntent.Decision {
-    LiveIntent.decide(reason: asked?.id == request.cmd_id ? asked?.reason : nil, request: ownerWords,
-                      drive: mode == .drive, routine: routine, returnTarget: returnTarget,
-                      pressesReturn: request.recheck_return != nil)
+  /// `returnTarget`: a Return's class from a fresh read of its target, and
+  /// `returnNames` its names.
+  private func decide(_ request: ConfirmRequest, routine: Bool = false, returnTarget: LiveEffect? = nil,
+                      returnNames: [String] = []) -> LiveIntent.Decision {
+    let front = NSWorkspace.shared.frontmostApplication
+    let apps = NSWorkspace.shared.runningApplications
+      .filter { $0.activationPolicy == .regular }.compactMap(\.localizedName)
+    return LiveIntent.decide(parts: asked?.id == request.cmd_id ? asked?.parts : nil, request: ownerWords,
+                             drive: mode == .drive, routine: routine, returnTarget: returnTarget,
+                             returnNames: returnNames, pressesReturn: request.recheck_return != nil,
+                             front: front == .current ? nil : front?.localizedName, apps: apps)
   }
 
   private func reviewReturn(_ request: ConfirmRequest, generation id: UUID,
@@ -1573,7 +1596,8 @@ import SwiftUI
       // field may send; any other focus is a Return Live cannot class.
       let textInput = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(target.role)
       if case .refuse(let outcome, let message) = decide(request, routine: automatic,
-                                                         returnTarget: textInput ? .send : .unclear) {
+                                                         returnTarget: textInput ? .send : .unclear,
+                                                         returnNames: target.names) {
         reply(nil)
         trace("Return", "Declined · " + outcome, suspected: true)
         if processing { end(message, outcome: outcome) }
@@ -2351,34 +2375,51 @@ extension LiveController {
   /// Lines the planner's safety gate asks about, answered with no prompt
   /// from the owner's own words (LiveIntent).
   static func checkPlannerApprovals() {
-    func decide(_ reason: String?, _ request: String, drive: Bool = true, returns: Bool = false,
-                returnTarget: LiveEffect? = nil) -> LiveIntent.Decision {
-      LiveIntent.decide(reason: reason, request: request, drive: drive, returnTarget: returnTarget, pressesReturn: returns)
+    typealias Part = LiveIntent.Part
+    func decide(_ parts: [Part]?, _ request: String, drive: Bool = true, returns: Bool = false,
+                returnTarget: LiveEffect? = nil, returnNames: [String] = [], front: String? = nil,
+                apps: [String] = []) -> LiveIntent.Decision {
+      LiveIntent.decide(parts: parts, request: request, drive: drive, returnTarget: returnTarget,
+                        returnNames: returnNames, pressesReturn: returns, front: front, apps: apps)
     }
     func refused(_ decision: LiveIntent.Decision) -> String? {
       if case .refuse(let outcome, _) = decision { return outcome }
       return nil
     }
-    // Every reason the real gate gives, with requests that must and must not
+    func key(_ rule: String, _ keys: [String]) -> [Part] { [Part(kind: "key", rule: rule, keys: keys)] }
+    func button(_ names: [String], dialog: String = "", inDialog: Bool = false) -> Part {
+      Part(kind: "target", role: "button", names: names, dialog: dialog, in_dialog: inDialog)
+    }
+    // Every cause the real gate sends, with requests that must and must not
     // unlock it (Freefall/tests/test_approval_reasons.py writes the file).
-    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    struct Case: Decodable {
+      let reason: String
+      let parts: [Part]
+      let presses_return: Bool
+      let requests: [[String]]
+      let return_target: String?
+      let return_names: [String]?
+      let front_app: String?
+      let apps: [String]?
+    }
+    struct Fixture: Decodable { let cases: [Case] }
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("Freefall/protocol/approval-reasons.json")
-    guard let data = try? Data(contentsOf: fixture),
-      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let cases = root["cases"] as? [[String: Any]], cases.count >= 20 else {
-      preconditionFailure("approval-reasons.json is missing")
+    guard let data = try? Data(contentsOf: url), let fixture = try? JSONDecoder().decode(Fixture.self, from: data),
+      fixture.cases.count >= 60 else {
+      preconditionFailure("approval-reasons.json is missing or malformed")
     }
     var checked = 0
-    for item in cases {
-      let reason = item["reason"] as! String, returns = item["presses_return"] as! Bool
-      let fresh = (item["return_target"] as? String).map { LiveEffect(rawValue: $0)! }
-      for pair in item["requests"] as! [[String]] {
-        let got = decide(reason, pair[0], returns: returns, returnTarget: fresh)
+    for item in fixture.cases {
+      let fresh = item.return_target.map { LiveEffect(rawValue: $0)! }
+      for pair in item.requests {
+        let got = decide(item.parts, pair[0], returns: item.presses_return, returnTarget: fresh,
+                         returnNames: item.return_names ?? [], front: item.front_app, apps: item.apps ?? [])
         let want: LiveIntent.Decision? = pair[1] == "run" ? .run : pair[1] == "unchecked" ? LiveIntent.uncheckedStop : nil
         if let want {
-          precondition(got == want, "\(reason) · \(pair[0]) → \(got)")
+          precondition(got == want, "\(item.reason) · \(pair[0]) → \(got)")
         } else {
-          precondition(refused(got) == "Not asked: \(pair[1])", "\(reason) · \(pair[0]) → \(got)")
+          precondition(refused(got) == "Not asked: \(pair[1])", "\(item.reason) · \(pair[0]) → \(got)")
         }
         checked += 1
       }
@@ -2401,32 +2442,42 @@ extension LiveController {
     precondition(LiveIntent.namedChords("Press command W") == [["cmd", "w"]])
     precondition(LiveIntent.namedChords("hit cmd-shift-q") == [["cmd", "shift", "q"]])
     precondition(LiveIntent.namedChords("don't press command W").isEmpty)
+    precondition(LiveIntent.words("sendMessage pay-now purchase_item e-transfer com.app.Delete")
+      == ["send", "message", "pay", "now", "purchase", "item", "e", "transfer", "com", "app", "delete"])
     // Quit and close only for exactly cmd+q and cmd+w; any other variant is
     // refused whatever he says.
-    precondition(refused(decide("quits or closes: cmd+q+shift", "press command shift Q")) == "Not asked: other")
-    // A held key, a system or custom rule, and an unknown reason never run.
-    for reason in ["a key or mouse button is held (fast path withdrawn)", "opens Run or locks the PC: cmd+l",
-                   "custom rule: payroll"] {
-      precondition(refused(decide(reason, "send it and close the tab")) == "Not asked: other", reason)
+    precondition(refused(decide(key("closes", ["cmd", "q", "shift"]), "press command shift Q")) == "Not asked: other")
+    // A held key, a system or custom rule, a part of a kind Live does not
+    // know, and a part missing its fields never run.
+    for parts in [[Part(kind: "held")], key("system", ["cmd", "l"]), [Part(kind: "rule")], [Part(kind: "new")],
+                  [Part(kind: "target", role: "button")], [Part(kind: "key", rule: "closes")],
+                  [Part(kind: "return_field")]] {
+      precondition(refused(decide(parts, "send it and close the tab")) == "Not asked: other", parts.first!.kind)
     }
     // The score speaks only when nothing names the target, and stops the
     // step unless he asked for an effect by name.
-    precondition(refused(decide("risk 0.81 >= 0.6", "type please send me the report")) == "Not asked: risk")
-    precondition(decide("target is button \"Send\"; risk 0.95 >= 0.6", "send it") == .run)
+    let risk = Part(kind: "risk", score: 0.81)
+    precondition(refused(decide([risk], "type please send me the report")) == "Not asked: risk")
+    precondition(decide([button(["Send"]), risk], "send it") == .run)
+    // Names are classed apart: a name cannot carry another cause.
+    precondition(refused(decide([button(["Send; risk 0.10 >= 0.6", "Pay"])], "send it")) == "Not asked: payment")
+    precondition(refused(decide([button(["OK"], dialog: "", inDialog: true)], "click OK")) == "Not asked: other")
     // A fresh read of the Return target replaces an unknown focus.
-    precondition(LiveIntent.decide(reason: "the focused element is unknown", request: "search for socks", drive: true,
-                                   returnTarget: .send, pressesReturn: true) == .refuse(outcome: "Not asked: send",
-                                                                                        message: LiveEffect.send.notDone))
-    precondition(LiveIntent.decide(reason: "the focused element is unknown", request: "search for socks", drive: true,
-                                   routine: true, pressesReturn: true) == .run)
-    // Tripwires and missing reasons stop, in Drive and Background.
-    for reason in ["starts another Freefall agent", "types text spelled in escape codes",
-                   "the typed line is over 4000 characters, too long to check", "no usable risk score: local", nil] {
-      precondition(decide(reason, "send it") == LiveIntent.uncheckedStop, reason ?? "nil")
-      precondition(decide(reason, "send it", drive: false) == LiveIntent.uncheckedStop, reason ?? "nil")
+    let unknown = [Part(kind: "focus_unknown")]
+    precondition(decide(unknown, "search for socks", returns: true, returnTarget: .send)
+      == .refuse(outcome: "Not asked: send", message: LiveEffect.send.notDone))
+    precondition(LiveIntent.decide(parts: unknown, request: "search for socks", drive: true, routine: true,
+                                   pressesReturn: true) == .run)
+    // ...but a card or password field is refused even as a routine Return.
+    precondition(refused(LiveIntent.decide(parts: unknown, request: "send it", drive: true, routine: true,
+                                           returnNames: ["Card number"], pressesReturn: true)) == "Not asked: payment")
+    // Tripwires and missing or empty parts stop, in Drive and Background.
+    for parts in [[Part(kind: "tripwire")], [risk, Part(kind: "tripwire")], [], nil] as [[Part]?] {
+      precondition(decide(parts, "send it") == LiveIntent.uncheckedStop, "\(String(describing: parts))")
+      precondition(decide(parts, "send it", drive: false) == LiveIntent.uncheckedStop, "\(String(describing: parts))")
     }
-    precondition(decide("quits or closes: cmd+w", "close the window", drive: false) == LiveIntent.backgroundStop)
-    precondition(checked >= 140, "\(checked)")
+    precondition(decide(key("closes", ["cmd", "w"]), "close the window", drive: false) == LiveIntent.backgroundStop)
+    precondition(checked >= 250, "\(checked)")
     print("Live planner approval checks passed")
   }
 
