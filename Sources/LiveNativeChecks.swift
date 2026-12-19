@@ -9,6 +9,7 @@ extension LiveNative {
     precondition(focusWait(cold: false, finishedLaunching: true) == 1500)
     checkWriteBoundaries()
     checkEditorOwnership()
+    checkWindowFolder()
     for current in [0, 1, 23, Int.max] {
       for approval: Int? in [nil, 0, 1, 23, Int.max] {
         for op in LiveAction.Edit.allCases {
@@ -438,6 +439,29 @@ extension LiveNative {
         }
       }
     }
+  }
+
+  /// A Finder window's folder comes from a path it exposes, or from the
+  /// selected item's own URL when the window's title names its folder.
+  private static func checkWindowFolder() {
+    let name: (URL) -> String = { $0.path == "/Users/a/Documents" ? "Documents" : $0.lastPathComponent }
+    let docs = URL(fileURLWithPath: "/Users/a/Documents", isDirectory: true)
+    let file = URL(fileURLWithPath: "/Users/a/Documents/plan.txt")
+    // A path the window exposes wins, whatever is selected or titled.
+    precondition(windowFolder(path: docs, title: "", selected: nil, displayName: name) == docs)
+    // No path: the selection names the folder only when the title agrees.
+    precondition(windowFolder(path: nil, title: "Documents", selected: file, displayName: name)?.path == docs.path)
+    precondition(windowFolder(path: nil, title: "Downloads", selected: file, displayName: name) == nil)
+    precondition(windowFolder(path: nil, title: "", selected: file, displayName: name) == nil)
+    // Never from the title alone, and not from a non-file URL.
+    precondition(windowFolder(path: nil, title: "Documents", selected: nil, displayName: name) == nil)
+    precondition(windowFolder(path: nil, title: "Documents", selected: URL(string: "https://example.com/Documents/x"),
+                              displayName: name) == nil)
+    // A localized display name counts, as Finder titles the window with it.
+    let local: (URL) -> String = { $0.path == "/Users/a/Documents" ? "Dokumente" : $0.lastPathComponent }
+    precondition(windowFolder(path: nil, title: "Dokumente", selected: file, displayName: local)?.path == docs.path)
+    // A search or Recents window shows items from many folders: its title names none of them.
+    precondition(windowFolder(path: nil, title: "Recents", selected: file, displayName: name) == nil)
   }
 
   private static func checkMessageButtons() {

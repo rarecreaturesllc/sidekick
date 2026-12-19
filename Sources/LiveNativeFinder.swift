@@ -48,7 +48,7 @@ extension LiveNative {
     var confirmed: Bool { matching == 1 && selected == 1 && requestedSelected }
   }
 
-  private nonisolated static func revealDirectory(_ window: AXNode) -> URL? {
+  nonisolated static func revealDirectory(_ window: AXNode) -> URL? {
     func path(_ node: AXNode) -> URL? {
       for key in [kAXDocumentAttribute, kAXURLAttribute, kAXFilenameAttribute] {
         guard let raw = node.attr(key) else { continue }
@@ -128,9 +128,27 @@ extension LiveNative {
     return path.standardizedFileURL
   }
 
-  nonisolated static func folderOfWindow(_ window: AXNode) -> URL? {
-    guard let url = fileURL(window.attr(kAXDocumentAttribute)) else { return nil }
+  /// The folder a Finder window shows. macOS 27 Finder windows can leave
+  /// AXDocument empty, so read every path the window or its title-bar proxy
+  /// exposes; with none, the single selected item's own file URL names its
+  /// folder, taken only when the window's title names that folder too.
+  nonisolated static func folderOfWindow(_ window: AXNode, selected: URL? = nil) -> URL? {
+    guard let url = windowFolder(path: revealDirectory(window), title: window.title, selected: selected,
+                                 displayName: { FileManager.default.displayName(atPath: $0.path) }) else { return nil }
     return folder(url.path)
+  }
+
+  /// The evidence for a window's folder, in order: a path the window
+  /// exposes, else the selected item's parent when the title names it.
+  /// Never a path built from the title alone.
+  nonisolated static func windowFolder(path: URL?, title: String, selected: URL?,
+                                       displayName: (URL) -> String) -> URL? {
+    if let path { return path }
+    guard let selected, selected.isFileURL, !title.isEmpty else { return nil }
+    let parent = selected.deletingLastPathComponent()
+    guard parent.path != selected.path, title == displayName(parent) || title == parent.lastPathComponent
+    else { return nil }
+    return parent
   }
 
   /// Finder exposes either an exact file URL or an absolute AXFilename,
@@ -279,8 +297,10 @@ extension LiveNative {
     switch op {
     case .enclosingFolder: try await shortcut("up", .maskCommand, target, run, field: true)
     case .newFolder:
-      guard try await Self.background({ Self.folderOfWindow(target.window) != nil }) else {
-        throw Failure.denied("Open a folder in Finder")
+      guard try await Self.background({
+        Self.folderOfWindow(target.window, selected: Self.selectedFile(target)) != nil
+      }) else {
+        throw Failure.denied("Open a folder in Finder, or select an item in it")
       }
       try await shortcut("n", [.maskCommand, .maskShift], target, run, field: true)
     case .info, .preview, .rename, .openSelected:
@@ -317,10 +337,14 @@ extension LiveNative {
   /// item, move it across folders, follow a symlink or change its extension.
   func changeFile(_ name: String, rename: Bool, _ run: Run) async throws {
     let target = try await front(run)
-    guard target.id == Self.finderID, let focus = target.focus, let directory = try await Self.background({
-      !focus.isText ? Self.folderOfWindow(target.window) : nil
-    }) else { throw Failure.denied("Focus a Finder folder first") }
-    let original = rename ? try await Self.background({ Self.selectedFile(target) }) : nil
+    guard target.id == Self.finderID, let focus = target.focus, !focus.isText else {
+      throw Failure.denied("Focus a Finder folder first")
+    }
+    let selected = try await Self.background({ Self.selectedFile(target) })
+    guard let directory = try await Self.background({ Self.folderOfWindow(target.window, selected: selected) }) else {
+      throw Failure.denied(rename ? "Focus a Finder folder first" : "Open a folder in Finder, or select an item in it")
+    }
+    let original = rename ? selected : nil
     guard !rename || original != nil else { throw Failure.denied("Select exactly one file") }
     let dest = directory.appendingPathComponent(name)
     let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -338,7 +362,7 @@ extension LiveNative {
         }) else { throw Failure.denied("Keep the same extension and folder") }
     }
     try await perform(on: target, run, field: true) {
-      guard Self.folderOfWindow(target.window)?.path == directory.path,
+      guard Self.folderOfWindow(target.window, selected: Self.selectedFile(target))?.path == directory.path,
         !rename || Self.selectedFile(target) == original else { return false }
       let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
       guard fd >= 0 else { return false }
