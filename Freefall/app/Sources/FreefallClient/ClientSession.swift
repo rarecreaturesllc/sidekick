@@ -1862,6 +1862,8 @@ public final class ClientSession {
         let closes = command.closesOrDeletes(held: held)
         // Quit and close only as exactly cmd+q and cmd+w, whatever was approved.
         if command.closeVariant(held: held) { return (Self.closeVariant, "close_variant") }
+        // Delete only as exactly cmd+delete (or plain delete keys).
+        if command.deleteVariant(held: held) { return (Self.deleteVariant, "delete_variant") }
         let seq = cmd.frame_seq
         let (bound, opened, moved, approved, window, named, frameWindow, activated) = dispatchLock.withLock {
             // An app came forward around the frame's capture: the app recorded
@@ -1912,6 +1914,8 @@ public final class ClientSession {
 
     /// The error for a quit or close chord other than exactly cmd+q or cmd+w.
     public static let closeVariant = "close_variant"
+    /// The error for a delete chord with cmd other than exactly cmd+delete.
+    public static let deleteVariant = "delete_variant"
 
     /// Steps after which a close, quit or delete key planned on the same
     /// frame may act on something else.
@@ -2273,7 +2277,7 @@ public final class ClientSession {
             } else if !keysBound(), let why = notes.key {
                 // Nothing posted.
                 // A refusal by rule is not a stale screen: never replayed.
-                out = [Self.wrongApp, Self.closeVariant].contains(why) ? ExecOutcome(ok: false, error: why, via: "none")
+                out = [Self.wrongApp, Self.closeVariant, Self.deleteVariant].contains(why) ? ExecOutcome(ok: false, error: why, via: "none")
                     : self.staleOutcome(cmd, why)
             } else if let entry {
                 out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
@@ -2285,7 +2289,7 @@ public final class ClientSession {
             if !out.ok, let why = notes.key {
                 // The app in front changed under the keys: before the first one
                 // nothing ran (stale, replayable); after, the error stands.
-                let rule = [Self.wrongApp, Self.closeVariant].contains(why)
+                let rule = [Self.wrongApp, Self.closeVariant, Self.deleteVariant].contains(why)
                 if posted == 0 && !rule { out = self.staleOutcome(cmd, why) }
                 else if rule && posted == 0 { out = ExecOutcome(ok: false, error: why, via: "none") }
                 else if why.hasPrefix(Self.frontChanged) { out.observed["detail"] = Self.frontChanged }

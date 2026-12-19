@@ -323,6 +323,26 @@ extension SampleStallTests {
         #expect(await waitFor(f, "c6")?.ok == true, "\(f.note("c6"))")
     }
 
+    /// Delete posts with cmd only as exactly cmd+delete: every other cmd
+    /// delete chord is refused before any binding.
+    @Test func onlyExactCmdDeletePosts() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.frontApp = { Self.finder }
+        f.frame(1, changed: [0, 0, 400, 250])
+        for (id, line) in [("c1", "press cmd+shift+delete"), ("c2", "press cmd+option+delete"),
+                           ("c3", "press cmd+option+shift+delete"), ("c4", "press cmd+forwarddelete")] {
+            f.deliver(id, line, frame: 1)
+            let r = await waitFor(f, id)
+            #expect(r?.error == ClientSession.deleteVariant, "\(line) \(String(describing: r?.error)) \(f.note(id))")
+        }
+        #expect(f.poster.log.isEmpty)
+        #expect(!Command.press(keys: ["cmd", "delete"]).deleteVariant() && !Command.press(keys: ["delete"]).deleteVariant())
+        #expect(Command.press(keys: ["delete"]).deleteVariant(held: ["cmd", "option"]))
+        f.deliver("c5", "press cmd+delete", frame: 1)
+        #expect(await waitFor(f, "c5")?.ok == true, "\(f.note("c5"))")
+    }
+
     /// No approval needed: the window focused when the frame went out is the
     /// one a close or delete key may act on.
     @Test func aCloseKeyActsOnlyInTheWindowFocusedForItsFrame() async throws {

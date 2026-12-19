@@ -152,6 +152,14 @@ public enum Command: Equatable, Sendable {
         return keys.contains("cmd") && !keys.isDisjoint(with: ["w", "q"]) && keys != ["cmd", "w"] && keys != ["cmd", "q"]
     }
 
+    /// A delete chord with cmd other than exactly cmd+delete: cmd+shift+delete
+    /// empties the Trash, cmd+option+delete deletes at once. Live never posts
+    /// these; plain delete and forward delete are unchanged.
+    public func deleteVariant(held: [String] = []) -> Bool {
+        let keys = keysDown(held: held)
+        return keys.contains("cmd") && !keys.isDisjoint(with: ["delete", "forwarddelete"]) && keys != ["cmd", "delete"]
+    }
+
     /// Runs or sends a line: Return, control+m or control+j (a carriage
     /// return and a line feed in a terminal), cmd+shift+d (Mail's Send), or
     /// text (also `type #N`) with a line break or, under a held control, an m or j.
