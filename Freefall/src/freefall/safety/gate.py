@@ -2020,6 +2020,10 @@ class SafetyGate:
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):
             # Escalate only: a Return runs the whole line typed before it.
             v = Verdict(line.action, line.reason, v.risk, v.decision_ms, v.backend)
+        elif line is not None and line.action == v.action == "confirm" and line.reason not in v.reason:
+            # Both ask. Name the line's reason too: a host that answers without
+            # a prompt refuses the typed-line tripwires by their reason.
+            v = Verdict("confirm", f"{v.reason}; {line.reason}", v.risk, v.decision_ms, v.backend)
         if v.action == "allow" and v.fast and (self.held_keys() or self.mouse_held()):
             # The fast path was granted with nothing held. A key or button
             # the line into a chord the decider never saw: fail closed.

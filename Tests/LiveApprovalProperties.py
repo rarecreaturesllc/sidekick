@@ -54,4 +54,15 @@ check("heardIn: request.front" in controller, "the queue passes the arrival app"
 native = section(drive, "    case .actions(let actions) where mode == .drive:", "      let initial = choiceOwner")
 check("The app in front changed while that waited." in native, "the queued-request check is in the native route")
 check("?? requestFront.flatMap(Self.requestApp(pid:))" in controller, "planner requestApp falls back to the arrival app")
+# The planner path: no box, no modal, no ask().
+check(all("Allow this Live action?" not in text for text in every.values()), "the box is gone from Sources/")
+check(all('addButton(withTitle: "Allow once")' not in text for text in every.values()), "no Allow once button")
+alerts = sum(text.count("NSAlert()") for name, text in every.items() if name.startswith("Live"))
+check(alerts == 3, f"three kept alerts (consent, end task, review), found {alerts}")
+for start, end in [("    session.events.approval = {", "    session.events.reviewReturn"),
+                   ("  private func reviewReturn(", "  func stop()")]:
+    part = section(controller, start, end)
+    for pattern in [r"NSAlert", r"runModal", r"NSApp\.activate", r"(?<![A-Za-z])ask\("]:
+        check(re.search(pattern, part) is None, start.strip() + " has no " + pattern)
+check("LiveIntent.decide(" in controller, "planner questions are answered by LiveIntent")
 print("PASS Live approval properties")

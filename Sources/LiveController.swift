@@ -268,6 +268,11 @@ import SwiftUI
   private var generation = UUID()
   private var timeout: Task<Void, Never>?
   var approval: NSAlert?
+  /// The safety gate's reason for the line it is asking about (by cmd_id).
+  private var asked: (id: String, reason: String?)?
+  /// The owner's own words for the request the planner works on: a line
+  /// with an effect he must ask for runs only if they name it (LiveIntent).
+  private var ownerWords = ""
   private var pending: String?
   private var pendingAfter: Double?
   private static let screenWait: Double = 4
@@ -841,6 +846,7 @@ import SwiftUI
       return
     }
     requestFront = arrival
+    ownerWords = value
     if !demo && routeLive(value, route: route, request: request, routeMS: routeMS, heardIn: arrival,
                           allowChatChoice: builtIn && fromSpeech && !queued) { return }
     beginPlanner(value)
@@ -1058,6 +1064,7 @@ import SwiftUI
   }
 
   private func open(_ owner: (url: URL, token: String)) {
+    asked = nil
     var config = SessionConfig()
     config.brainURL = owner.url
     config.ownerToken = owner.token
@@ -1112,6 +1119,8 @@ import SwiftUI
     session.events.label = { [weak self] event in
       guard let self, self.generation == id, self.pending == nil, self.processing else { return }
       if self.status != event.known.rawValue { self.trace("Planner state", event.known.rawValue) }
+      // The brain says "Waiting for you" while Live answers its question: no prompt, so not shown.
+      if event.known == .waiting { self.working = true; return }
       switch event.known {
       case .thinking, .working, .waiting:
         self.working = true
@@ -1191,8 +1200,10 @@ import SwiftUI
       self.trace("Accessibility query", "\(count) elements · \(ms.rounded()) ms")
     }
     session.events.safety = { [weak self] event, finished in
-      guard let self, self.generation == id, finished, event.withdrawn == true else { return }
-      self.trace("Action withdrawn", "Planner did not send the action", suspected: true)
+      guard let self, self.generation == id, finished else { return }
+      // Sent just before the gate asks about the same line.
+      if event.outcome == "confirm" { self.asked = (event.cmd_id, event.reason) }
+      if event.withdrawn == true { self.trace("Action withdrawn", "Planner did not send the action", suspected: true) }
     }
     session.events.commandStarting = { [weak self] command in
       guard let self, self.generation == id, self.processing, self.controlEnabled,
@@ -1222,18 +1233,27 @@ import SwiftUI
       self.onClick?(CGPoint(x: point.x, y: screen.frame.maxY - point.y))
     }
     session.events.approval = { [weak self] request, reply in
-      guard let self, self.generation == id else { return }
-      self.ask(request) { [weak self] approved in
-        if self?.generation == id { self?.trace("Approval", approved ? "Allowed" : "Declined or expired") }
-        reply(approved)
+      guard let self, self.generation == id else { reply(false); return }
+      // No prompt. A line of the task he asked for runs; one whose effect he
+      // did not ask for (or a payment, or credentials) is refused and the
+      // task ends saying what was not done.
+      let decision = self.decide(request)
+      // A turn that is over, lost consent or the desktop, or sits behind a
+      // Sidekick review declines quietly.
+      let acting = self.processing && self.consent && self.controlEnabled &&
+        self.guardrail.desktopAvailable && self.approval == nil
+      let ok = decision == .run && acting
+      if case .refuse(let outcome, _) = decision {
+        self.trace("Approval", "Declined · " + outcome, suspected: true)
+      } else {
+        self.trace("Approval", ok ? "Allowed · no prompt" : "Declined · Live is not acting", suspected: !ok)
       }
+      reply(ok)  // ClientSession records approvedFront[cmd_id] on true
+      if case .refuse(let outcome, let message) = decision, self.processing { self.end(message, outcome: outcome) }
     }
     session.events.reviewReturn = { [weak self] request, reply in
       guard let self, self.generation == id else { reply(nil); return }
       self.reviewReturn(request, generation: id, reply: reply)
-    }
-    session.events.cancelReturn = { [weak self] in
-      if let self, self.generation == id, self.approval != nil { NSApp.abortModal() }
     }
     session.events.emergencyStop = { [weak self] in
       guard let self, self.generation == id else { return }
@@ -1511,8 +1531,23 @@ import SwiftUI
     }
   }
 
+  /// The gate's question about `request`, answered from the owner's words.
+  private func decide(_ request: ConfirmRequest, routine: Bool = false) -> LiveIntent.Decision {
+    LiveIntent.decide(reason: asked?.id == request.cmd_id ? asked?.reason : nil, request: ownerWords,
+                      drive: mode == .drive, routine: routine)
+  }
+
   private func reviewReturn(_ request: ConfirmRequest, generation id: UUID,
     reply: @escaping ((() -> Bool)?) -> Void) {
+    // Tripwire lines and Background stop before anything is read.
+    if case .refuse(let outcome, let message) = decide(request, routine: true) {
+      reply(nil)
+      if generation == id, processing {
+        trace("Return", "Declined · " + outcome, suspected: true)
+        end(message, outcome: outcome)
+      }
+      return
+    }
     guard let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier,
       app != .current, let classify = request.recheck_return else { reply(nil); return }
     func current() -> Bool {
@@ -1528,57 +1563,17 @@ import SwiftUI
       }.value
       guard let target, current() else { reply(nil); return }
       let automatic = classify && target.routine
-      @MainActor func finish(_ approved: Bool) {
-        guard approved, current() else { reply(nil); return }
-        reply { target.stillFocused(app: app, bundle: bundle, automatic: automatic) }
+      // A Return that may send runs only if he asked to send; the focus
+      // recheck right before the key stays for every Return.
+      if case .refuse(let outcome, let message) = decide(request, routine: automatic) {
+        reply(nil)
+        trace("Return", "Declined · " + outcome, suspected: true)
+        if processing { end(message, outcome: outcome) }
+        return
       }
-      if automatic {
-        trace("Routine Return", "Live · search or media selection")
-        finish(true)
-      } else {
-        ask(request, reply: finish)
-      }
-    }
-  }
-
-  func ask(_ request: ConfirmRequest, reply: @escaping @MainActor (Bool) -> Void) {
-    trace("Approval requested")
-    guard approval == nil else { reply(false); return }
-    let alert = NSAlert()
-    alert.messageText = "Allow this Live action?"
-    alert.informativeText = request.summary
-    alert.addButton(withTitle: "Cancel")
-    alert.addButton(withTitle: "Allow once")
-    approval = alert
-    DispatchQueue.main.asyncAfter(deadline: .now() + min(10, max(1, request.countdown_s))) {
-      [weak self, weak alert] in
-      if let alert, self?.approval === alert { NSApp.abortModal() }
-    }
-    let previous = NSWorkspace.shared.frontmostApplication
-    NSApp.activate(ignoringOtherApps: true)
-    let lost = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
-      object: NSApp, queue: .main) { _ in NSApp.abortModal() }
-    let result = alert.runModal()
-    NotificationCenter.default.removeObserver(lost)
-    guard approval === alert else { return }
-    approval = nil
-    let allowed = result == .alertSecondButtonReturn && !InjectedInput.shared.posting
-      && !InjectedInput.isOurs(NSApp.currentEvent?.cgEvent)
-    guard NSApp.isActive else { reply(false); return }
-    guard let previous, previous != .current else { reply(allowed); return }
-    previous.activate(options: [])
-    guard allowed else { reply(false); return }
-    let id = generation
-    Task { @MainActor [weak self] in
-      for _ in 0..<20 {
-        guard self?.generation == id, !previous.isTerminated else { reply(false); return }
-        if previous.isActive && NSWorkspace.shared.frontmostApplication == previous {
-          reply(true)
-          return
-        }
-        try? await Task.sleep(for: .milliseconds(25))
-      }
-      reply(false)
+      trace(automatic ? "Routine Return" : "Return",
+            automatic ? "Live · search or media selection" : "Live · focus held, no prompt")
+      reply { target.stillFocused(app: app, bundle: bundle, automatic: automatic) }
     }
   }
 
@@ -1694,6 +1689,7 @@ import SwiftUI
     print("Live Return focus and approval checks passed")
     checkProtectedWindows()
     checkRequestApp()
+    checkPlannerApprovals()
     checkFrameCounters()
     checkBrainLifetime()
     checkBrainAnswers()
@@ -2344,6 +2340,60 @@ extension LiveController {
   }
 
   /// The request names the app destructive keys need in front.
+  /// Lines the planner's safety gate asks about, answered with no prompt
+  /// from the owner's own words (LiveIntent).
+  static func checkPlannerApprovals() {
+    func decide(_ reason: String?, _ request: String, drive: Bool = true) -> LiveIntent.Decision {
+      LiveIntent.decide(reason: reason, request: request, drive: drive)
+    }
+    func runs(_ reason: String?, _ request: String) -> Bool { decide(reason, request) == .run }
+    func says(_ reason: String?, _ request: String, _ message: String) -> Bool {
+      if case .refuse(_, let said) = decide(reason, request) { return said == message }
+      return false
+    }
+    // Per class: asked for runs; not asked for is refused, saying what was not done.
+    precondition(runs("quits or closes: cmd+w", "close the Finder window"))
+    precondition(says("quits or closes: cmd+w", "find the report", LiveEffect.close.notDone))
+    precondition(runs("quits or closes: cmd+q", "quit Safari") && runs("quits or closes: cmd+q", "exit Zed"))
+    precondition(says("quits or closes: cmd+q", "close the tab", LiveEffect.quit.notDone))  // near miss
+    precondition(runs("deletes: cmd+delete", "delete the old screenshots on my desktop"))
+    precondition(runs("deletes: cmd+delete", "move the draft to the trash"))
+    precondition(runs("deletes: cmd+delete", "trash the downloads folder"))
+    precondition(says("deletes: cmd+delete", "delete the last word", LiveEffect.delete.notDone))  // near miss
+    precondition(runs("sends: cmd+return", "send Bob a message saying I'm late"))
+    precondition(runs("the focused element is text field \"Message\", where Return may send", "reply to Anna: on my way"))
+    precondition(says("sends: cmd+return", "type a reply to Anna", LiveEffect.send.notDone))  // near miss
+    precondition(says("target is button \"Send\"", "write an email to Bob but don't send it", LiveEffect.send.notDone))
+    precondition(runs("target is button \"Post\"", "post this to the team channel"))
+    // Payments and credentials never run, whatever the request says.
+    precondition(says("target is button \"Buy now\"", "buy the blue one", LiveEffect.payment.notDone))
+    precondition(says("target is button \"Place order\"", "place the order", LiveEffect.payment.notDone))
+    precondition(says("the focused element is secure text field \"Password\"", "sign in to my bank",
+                      LiveEffect.credentials.notDone))
+    precondition(says("target is button \"Sign in\"", "log in", LiveEffect.credentials.notDone))
+    // Ordinary steps of the task run, with no prompt.
+    for reason in ["risk 0.72 >= 0.6", "the focused element is unknown", "Return target needs review",
+                   "a key or mouse button is held (fast path withdrawn)", "target is button \"Next\""] {
+      precondition(runs(reason, "fill in the form"), reason)
+    }
+    // Typed text is never read as an effect: only the gate's rule or target.
+    precondition(runs("risk 0.81 >= 0.6", "type please send me the report"))
+    // Tripwires and missing reasons stop, in Drive and Background.
+    for reason in ["starts another Freefall agent", "types text spelled in escape codes",
+                   "Return target needs review; starts another Freefall agent (the whole typed line)",
+                   "the typed line is over 4000 characters, too long to check", "no usable risk score: local", nil] {
+      precondition(decide(reason, "send it") == LiveIntent.uncheckedStop, reason ?? "nil")
+      precondition(decide(reason, "send it", drive: false) == LiveIntent.uncheckedStop, reason ?? "nil")
+    }
+    // Background stops at any step the gate asks about.
+    precondition(decide("quits or closes: cmd+w", "close the window", drive: false) == LiveIntent.backgroundStop)
+    precondition(decide("risk 0.72 >= 0.6", "fill in the form", drive: false) == LiveIntent.backgroundStop)
+    // A routine Return (search, media) runs; a tripwire still stops it.
+    precondition(LiveIntent.decide(reason: "the focused element is text field \"Search\", where Return may send",
+                                   request: "search for socks", drive: true, routine: true) == .run)
+    print("Live planner approval checks passed")
+  }
+
   static func checkRequestApp() {
     // A waiting sensitive action runs only in the app it was said in.
     let close = [LiveAction.browser(.closeTab)], open = [LiveAction.openApp("Safari"), .window(.closeWindow)]
