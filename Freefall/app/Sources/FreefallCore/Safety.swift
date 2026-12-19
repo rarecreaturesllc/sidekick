@@ -286,31 +286,53 @@ public struct FrameHistory: Sendable {
 
     public var latest: Entry? { entries.last }
 
+    /// The smallest distance from the point at which a changed cell counts.
+    /// Wider than the fresh 8 px rectangle margin: a cell test replaces a
+    /// rectangle that covered the point, so it must not shrink the evidence
+    /// to the point itself (a button's label can change a cell or two away).
+    public static let cellMargin = 32.0
+
     /// True when the command written against `seq` should be dropped. `point`
     /// is the command's target in frame pixels; when given, only changes that
     /// touch a small box around it count.
+    ///
+    /// Known hole: a column of identical controls that shifted by exactly one
+    /// row pitch looks unchanged near the point, so the click lands on the
+    /// neighbour. The real fix is an Accessibility identity check at click
+    /// time (later work); the bounding rectangle alone missed it too.
     public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48) -> Bool {
-        guard let seq else { return false }
+        check(seq: seq, now: now, point: point, radius: radius).stale
+    }
+
+    /// `isStale`, and whether a later frame's rectangle covered the point
+    /// (stale under the rectangle-only rule) but none of its changed cells
+    /// came near it: the command passed only because of the cells.
+    public func check(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil,
+                      radius: Int = 48) -> (stale: Bool, cellsPassed: Bool) {
+        guard let seq else { return (false, false) }
         guard let index = entries.lastIndex(where: { $0.seq == seq }) else {
-            return point != nil && !entries.isEmpty // evicted pointer evidence
+            return (point != nil && !entries.isEmpty, false) // evicted pointer evidence
         }
         let later = entries[(index + 1)...]
-        guard !later.isEmpty else { return false }
+        guard !later.isEmpty else { return (false, false) }
         let old = (now - entries[index].ts) * 1000 > staleMs
-        guard let p = point else { return old }
+        guard let p = point else { return (old, false) }
         let margin = Double(old ? radius : min(radius, 8))
+        let cells = max(margin, Self.cellMargin)
+        var passed = false
         for e in later {
-            guard let r = e.changedRect else { return true }
+            guard let r = e.changedRect else { return (true, false) }
             if r.isEmpty { continue }  // unchanged heartbeat
-            guard r.count == 4, r[2] >= 0, r[3] >= 0 else { return true }
+            guard r.count == 4, r[2] >= 0, r[3] >= 0 else { return (true, false) }
             let dx = Double(p.x) - Double(r[0]), dy = Double(p.y) - Double(r[1])
+            // Never refuses more than the rectangle did: cells only decide inside it.
             guard dx >= -margin && dx <= Double(r[2]) + margin &&
                 dy >= -margin && dy <= Double(r[3]) + margin else { continue }
-            // Inside the rectangle: with cells, only a changed cell near the point counts.
-            guard let mask = e.mask else { return true }
-            if mask.any(x0: Double(p.x) - margin, y0: Double(p.y) - margin,
-                        x1: Double(p.x) + margin, y1: Double(p.y) + margin) { return true }
+            guard let mask = e.mask else { return (true, false) }
+            if mask.any(x0: Double(p.x) - cells, y0: Double(p.y) - cells,
+                        x1: Double(p.x) + cells, y1: Double(p.y) + cells) { return (true, false) }
+            passed = true
         }
-        return false
+        return (false, passed)
     }
 }

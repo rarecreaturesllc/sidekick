@@ -27,6 +27,9 @@ struct LivePerformance: Codable, Sendable {
   private(set) var actions: [String: Int] = [:]
   private(set) var unsupported: [String: Int] = [:]
   private(set) var durations: [String: Distribution] = [:]
+  /// Planner frame checks: stale_target reasons and commands that ran only
+  /// because of changed cells (codes only).
+  private(set) var frameChecks: [String: Int] = [:]
   var fallbacks = 0
   var verified = 0
   var unverified = 0
@@ -35,6 +38,16 @@ struct LivePerformance: Codable, Sendable {
 
   static func now() -> Double { ProcessInfo.processInfo.systemUptime }
   static func ms(_ from: Double) -> Double { max(0, (now() - from) * 1000) }
+
+  /// Counts a planner command's frame check from its local diagnostic.
+  mutating func frameCheck(error: String?, diagnostic: String?) {
+    guard let diagnostic else { return }
+    let parts = diagnostic.components(separatedBy: " · ")
+    if parts.contains("region_cells_passed") { frameChecks["region_cells_passed", default: 0] += 1 }
+    if error == "stale_target", let reason = parts.first?.prefix(while: { $0 != ":" }), !reason.isEmpty {
+      frameChecks["stale:" + reason.prefix(40), default: 0] += 1
+    }
+  }
 
   mutating func measure(_ stage: String, _ ms: Double) {
     durations[stage, default: Distribution()].add(ms)
@@ -61,6 +74,10 @@ struct LivePerformance: Codable, Sendable {
       requests.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " · "),
       "Actions · \(verified) verified · \(unverified) sent without proof · \(failed) unsuccessful",
       "Planner fallbacks \(fallbacks) · observed model calls \(inferenceCalls)"]
+    if !frameChecks.isEmpty {
+      rows.append("Frame checks · " + frameChecks.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+        .joined(separator: " · "))
+    }
     if !unsupported.isEmpty {
       rows.append("Unsupported · " + unsupported.sorted { $0.value > $1.value }.prefix(6)
         .map { "\($0.key) \($0.value)" }.joined(separator: " · "))

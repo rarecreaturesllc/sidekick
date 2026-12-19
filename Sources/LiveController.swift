@@ -561,6 +561,7 @@ import SwiftUI
     }
     // Which frame check failed and the frame ages: local codes and seconds only.
     if let note = result.diagnostic?.prefix(160), !note.isEmpty { detail += " · \(note)" }
+    performance.frameCheck(error: result.error, diagnostic: result.diagnostic)
     if !result.ok { actionFailed = true }
     let failureCode = String(result.error?.prefix { $0.isLowercase || $0 == "_" }.prefix(48) ?? "")
     if result.ok {
@@ -1645,6 +1646,7 @@ import SwiftUI
     print("Live Return focus and approval checks passed")
     checkProtectedWindows()
     checkRequestApp()
+    checkFrameCounters()
     checkBrainLifetime()
     let name = UUID().uuidString
     let dir = URL.temporaryDirectory.appending(path: name)
@@ -2148,6 +2150,20 @@ extension LiveController {
     let both = namedApp(in: "copy the title from Safari and paste it in Notes", running: running)
     precondition(both?.bundles == ["com.apple.Safari", "com.apple.Notes"] && both?.name == "Notes, Safari")
     print("Live request app checks passed")
+  }
+
+  /// Diagnostics count stale_target reasons and commands that ran only
+  /// because of changed cells, from the commands' local diagnostics.
+  static func checkFrameCounters() {
+    var performance = LivePerformance()
+    performance.frameCheck(error: "stale_target", diagnostic: "region_changed · frame_age 0.2s · sample_age 0.1s")
+    performance.frameCheck(error: "stale_target", diagnostic: "front_changed:moved · frame_age 0.2s · sample_age 0.1s")
+    performance.frameCheck(error: nil, diagnostic: "region_cells_passed · frame_age 0.2s · sample_age 0.1s")
+    performance.frameCheck(error: nil, diagnostic: "frame_age 0.2s · sample_age 0.1s")
+    performance.frameCheck(error: "stale_target", diagnostic: nil)
+    precondition(performance.summary.contains(
+      "Frame checks · region_cells_passed 1 · stale:front_changed 1 · stale:region_changed 1"), performance.summary)
+    print("Live frame check counters passed")
   }
 
   /// Pointer refusals follow the window under the point, not the frontmost app.

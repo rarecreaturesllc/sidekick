@@ -1734,7 +1734,13 @@ public final class ClientSession {
                 if let problem = sampleProblem(now: now, within: freshFor) { return (.unsampled, problem) }
                 if !revalidatedCmd && seq <= sampleGapThrough { return (.unsampled, "sample_gap") }
             }
-            return targetChanged(seq, command, now: now) ? (.stale, "region_changed") : (.valid, nil)
+            let (changed, cellsPassed) = targetChanged(seq, command, now: now)
+            if changed { return (.stale, "region_changed") }
+            if cellsPassed, let id {
+                if passedByCells.count >= 64 { passedByCells.removeAll() }  // commands that never finished
+                passedByCells.insert(id)
+            }
+            return (.valid, nil)
         }
     }
 
@@ -1859,13 +1865,24 @@ public final class ClientSession {
     }
 
     /// The command's target changed since frame `seq`: near the point (and
-    /// a drag's end) for a pointer line. Under dispatchLock.
-    private func targetChanged(_ seq: UInt32, _ command: Command, now: Double) -> Bool {
-        guard let point = command.point else { return false }
-        if history.isStale(seq: seq, now: now, point: point) { return true }
-        if case .drag(_, _, let x, let y) = command { return history.isStale(seq: seq, now: now, point: (x, y)) }
-        return false
+    /// a drag's end) for a pointer line; and whether it passed only because
+    /// of changed cells. Under dispatchLock.
+    private func targetChanged(_ seq: UInt32, _ command: Command, now: Double) -> (changed: Bool, cellsPassed: Bool) {
+        guard let point = command.point else { return (false, false) }
+        let start = history.check(seq: seq, now: now, point: point)
+        if start.stale { return (true, false) }
+        if case .drag(_, _, let x, let y) = command {
+            let end = history.check(seq: seq, now: now, point: (x, y))
+            return (end.stale, !end.stale && (start.cellsPassed || end.cellsPassed))
+        }
+        return (false, start.cellsPassed)
     }
+
+    /// Commands that passed a frame check only because of changed cells
+    /// inside a rectangle that covered their target. Under dispatchLock.
+    private var passedByCells: Set<String> = []
+    /// How many finished commands ran because of changed cells (`passedByCells`).
+    public private(set) var regionCellsPassed = 0
 
     /// A command planned on `seq` while sampling paused: may a sample taken
     /// at `sample` (after the command arrived, at `since`) stand in for a
@@ -2284,6 +2301,13 @@ public final class ClientSession {
         hold = nil
         busy = !queue.isEmpty
         lastRanCmd = cmd.cmd_id
+        var out = out
+        if dispatchLock.withLock({ passedByCells.remove(cmd.cmd_id) != nil }), out.ok {
+            // The rectangle-only rule (before 0.2.41) would have refused it.
+            regionCellsPassed += 1
+            out.diagnostic = ["region_cells_passed", out.diagnostic].compactMap { $0 }.joined(separator: " · ")
+            events.log("cmd \(cmd.cmd_id): region_cells_passed")
+        }
         if config.captureEnabled, let seq = cmd.frame_seq, out.ok || out.postedAt != nil,
            let command = CommandParser.parse(cmd.line)?.command, Self.movesKeys(command) {
             // What later keys planned on this frame act on may have changed:

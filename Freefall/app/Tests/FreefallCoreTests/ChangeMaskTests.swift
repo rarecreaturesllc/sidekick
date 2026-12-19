@@ -35,7 +35,31 @@ import Testing
         #expect(!h.isStale(seq: 2, now: 3.1, point: (600, 402)))
     }
 
-    @Test func aMaskOfAnotherSizeOrAFullRepaintIsIgnored() {
+    /// A fresh command inside a changed rectangle: a changed cell up to 32 px
+    /// from the point still counts (a label a cell or two away), not only within 8 px.
+    @Test func cellsCountOutToThirtyTwoPixelsForAFreshCommand() {
+        func history(_ cells: [(Int, Int)]) -> FrameHistory {
+            var h = FrameHistory()
+            h.record(seq: 1, ts: 0, changedRect: [0, 0, 1280, 800])
+            h.record(seq: 2, ts: 0.1, changedRect: [0, 0, 1280, 800], mask: mask(cells))
+            return h
+        }
+        let point = (x: 640, y: 400)
+        #expect(history([(132, 80)]).isStale(seq: 1, now: 0.2, point: point))  // 20 px right
+        #expect(history([(134, 80)]).isStale(seq: 1, now: 0.2, point: point))  // 30 px right
+        #expect(history([(128, 74)]).isStale(seq: 1, now: 0.2, point: point))  // 25-30 px up
+        // Only beyond 32 px: it runs, and only because of the cells.
+        let far = history([(135, 80), (120, 80), (128, 87)]).check(seq: 1, now: 0.2, point: point)
+        #expect(!far.stale && far.cellsPassed)
+        // Outside the rectangle the cells are never read.
+        var outside = FrameHistory()
+        outside.record(seq: 1, ts: 0, changedRect: [0, 0, 1280, 800])
+        outside.record(seq: 2, ts: 0.1, changedRect: [0, 0, 100, 100], mask: mask([(19, 19)]))
+        let away = outside.check(seq: 1, now: 0.2, point: point)
+        #expect(!away.stale && !away.cellsPassed)
+    }
+
+    @Test func aFullRepaintCarriesNoCellsAndStaysStale() {
         var h = FrameHistory()
         h.record(seq: 1, ts: 0, changedRect: [0, 0, 1280, 800])
         h.record(seq: 2, ts: 0.1, changedRect: nil, mask: mask([]))

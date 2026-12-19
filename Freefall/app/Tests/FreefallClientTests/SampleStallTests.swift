@@ -40,10 +40,12 @@ import Testing
         func result(_ id: String) -> CommandResult? { results.first { $0.cmd_id == id } }
 
         /// One sample captured now. `changed`: [] unchanged, nil for the first.
-        func frame(_ seq: UInt32, changed: [Int], at captured: Double? = nil) {
+        /// `mask`: the changed cells inside `changed` (nil: the rectangle alone).
+        func frame(_ seq: UInt32, changed: [Int], at captured: Double? = nil, mask: ChangeMask? = nil) {
             let t = captured ?? s.clock.now()
-            let f = CapturedFrame(jpeg: Data(), seq: seq, ts: t, width: 400, height: 250, display: SampleStallTests.display,
+            var f = CapturedFrame(jpeg: Data(), seq: seq, ts: t, width: 400, height: 250, display: SampleStallTests.display,
                                   changedRect: changed, cropped: false, windows: nil, captured: t)
+            f.changeMask = mask
             #expect(s.acceptFrame(f, source: source))
             s.remember(f)
         }
