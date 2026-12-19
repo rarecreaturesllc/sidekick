@@ -58,19 +58,43 @@ MONEY = re.compile(
     r"bill(?:s|ed|ing)?|fees?|prices?|costs?|paid|pay(?:s|ing|ments?|able|out|outs)?|wire[sd]?|remit\w*|"
     r"bitcoin|btc|eth|crypto\w*|wallets?|amounts?|buy(?:s|ing)?|purchas\w*|checkout|orders?|tips?|totals?|charg(?:e|es|ed)|"
     r"subscri\w*|donat\w*|withdraw\w*|transfer\w*|venmo|zelle|paypal|refund\w*|balance|card\s+number|"
+    # Everything 99dda69's dialog list asked about (test_old_dialog_money_words keeps it so).
+    r"cards?|renew\w*|(?:free\s+)?trials?|memberships?|premium|(?:your|this|the)\s+plan|"
+    r"account\s+number|routing\s+number|iban|apple\s+pay|google\s+pay|"
+    r"rupees?|yen|pesos?|yuan|rmb|rubles?|roubles?|quid|usdt|usdc|doge\w*|ether|coins?|tokens?|"
+    r"dinero|argent|virement\w*|bonifico|pagament\w*|geld|dinheiro|overmak\w*|betal\w*|reimburs\w*|"
+    r"lend\w*|deposit\w*|loans?|"
     r"überweis\w*|zahlen|zahlung\w*|bezahl\w*|pagar|pago\w*|payer|paiement\w*|оплат\w*|платеж\w*|"
-    r"(?:usd|eur|gbp|cad|aud|inr|jpy|chf|cny|mxn|brl)\s?\d[\d,.]*)\b|"
-    r"\d[\d,.]*\s?(?:usd|eur|gbp|cad|aud|inr|jpy|chf|cny|mxn|brl)\b|支付|付款|转账|轉帳",
+    r"(?:usd|eur|gbp|cad|aud|inr|jpy|chf|cny|mxn|brl|rs|kr|sek|nok|dkk|pln|try|tl|sol|krw|rub)\.?\s?\d[\d,.]*)\b|"
+    r"\d[\d,.]*\s?(?:usd|eur|gbp|cad|aud|inr|jpy|chf|cny|mxn|brl|rs|kr|sek|nok|dkk|pln|try|tl|sol|krw|rub)\b|"
+    r"支付|付款|转账|轉帳|汇款|匯款|红包|紅包|送金|円|元|원|송금",
     re.I,
 )
-# 1,200.00 or 12.50: an amount, read only in a dialog whose button sends,
-# submits or confirms.
-MONEY_SHAPE = re.compile(r"\b\d{1,3}(?:[,.\u202f ]\d{3})+(?:[.,]\d{2})?\b|\b\d+[.,]\d{2}\b")
+# Any amount at all: a digit or a number word. Under (or in the name of) a
+# button that sends or confirms, it is money ("Send 3 photos?" too).
+NUMBER = re.compile(
+    r"\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|"
+    r"seventy|eighty|ninety|hundred|thousand|million|billion|grand|k)\b", re.I)
 SENDS_OR_CONFIRMS = re.compile(
-    r"\b(send|submit|confirm|ok|okay|yes|continue|pay|transfer|approve|accept|done|next|proceed)\b", re.I)
+    r"\b(send|submit|confirm|ok|okay|yes|continue|pay|transfer|approve|accept|done|next|proceed|agree|start|"
+    r"deposit|lend|reimburse|request|give|split|swap|convert|exchange|withdraw|buy|purchase|place|claim|redeem|"
+    r"enviar|envoyer|senden|inviare|verstuur|отправить|перевести|送信|发送|確認|确认)\b", re.I)
+# Dialog text that says the work goes if not saved: every button but Save
+# and those that back out throws it away.
+DISCARD_DIALOG = re.compile(
+    r"(will\s+be\s+lost|be\s+lost|(?:will|would|won['’]?t)\s+(?:not\s+)?be\s+saved|"
+    r"(?:are|is|have|has)(?:\s*n['’]?t|\s+not)(?:\s+been)?\s+saved|unsaved|without\s+saving|don['’]?t\s+save|"
+    r"want\s+to\s+save|save\s+(?:the\s+|your\s+)?changes|non\s+salvare|保存しない|不存储|不保存|не\s+сохранять|"
+    r"não\s+salvar|não\s+guardar|niet\s+bewaren|nicht\s+sichern|nicht\s+speichern|ne\s+pas\s+enregistrer|"
+    r"no\s+guardar)", re.I)
+KEEPS_WORK = re.compile(
+    r"^(save|save as(?:…|\.\.\.)?|save all|guardar|enregistrer|sichern|speichern|salva|salvar|bewaren|保存|"
+    r"сохранить|cancel|close|not now|later|back|keep\b.*|dismiss|no|never mind|cancelar|annuler|abbrechen|"
+    r"annulla|annuleren|отмена|取消|キャンセル|취소)$", re.I)
 CREDENTIALS = re.compile(
     r"\b(passwords?|passcodes?|passphrases?|credentials?|sign[\s-]*in|log[\s-]*in|logins?|api\s+keys?|"
-    r"secret\s+keys?|private\s+keys?|one[\s-]time\s+(?:code|password)|verification\s+code|otp|2fa)\b", re.I)
+    r"secret\s+keys?|private\s+keys?|one[\s-]time\s+(?:code|password)|verification\s+code|otp|2fa|"
+    r"touch\s*id|face\s*id|apple\s+(?:id|account))\b", re.I)
 # In a text field's names only: "PIN", "CVV", a placeholder shaped like a card.
 CREDENTIAL_FIELD = re.compile(
     r"\b(pin|cvv2?|cvc2?|security\s+code|card\s+number|card\s+no|expiry|expiration)\b|"
@@ -81,7 +105,9 @@ DESTRUCTIVE = re.compile(
     r"empty\s+(?:the\s+)?trash|permanently|factory|reset|wipe|format|uninstall\w*)\b", re.I)
 DISCARD = re.compile(
     r"^\s*(?:don['’]?t\s+save|discard(?:\s+changes)?|replace|revert|overwrite|delete\s+immediately|"
-    r"ne\s+pas\s+enregistrer|nicht\s+sichern|no\s+guardar|verwerfen|descartar|remplacer|ersetzen|reemplazar)\b", re.I)
+    r"ne\s+pas\s+enregistrer|nicht\s+sichern|nicht\s+speichern|no\s+guardar|verwerfen|descartar|remplacer|"
+    r"ersetzen|reemplazar|non\s+salvare|não\s+salvar|não\s+guardar|niet\s+bewaren|не\s+сохранять|"
+    r"保存しない|不存储|不保存)", re.I)
 # Button names that back out of a dialog. A button in a dialog whose text is
 # risky ("Delete Report 12? This cannot be undone.") asks unless it is one of
 # these; a name that is itself risky ("Cancel subscription") still asks.
@@ -282,19 +308,39 @@ def money(text: str) -> bool:
     return any(unicodedata.category(ch) == "Sc" for ch in text) or _any(MONEY, text)
 
 
-def part_flags(names: list[str], dialog: str, field: bool) -> dict:
+def foreign(text: str) -> bool:
+    """Letters outside Latin script (Cyrillic, CJK, Hangul, Arabic...): text
+    the lists cannot class, read as unreadable."""
+    for ch in text:
+        if ch.isalpha():
+            try:
+                if not unicodedata.name(ch).startswith("LATIN"):
+                    return True
+            except ValueError:
+                return True
+    return False
+
+
+def part_flags(names: list[str], dialog: str, field: bool, shown: list[str] | None = None) -> dict:
     """The gate's own classes for a target or a Return field: `money`,
     `credentials`, `destructive` over every name and the dialog text, and
-    `discard` (a button that throws work away) over the names. `field`: a
+    `discard` (a button that throws work away) over the names, or any button
+    but Save or one that backs out under text that says work will be lost.
+    Any digit or number word in the dialog or a shown name (`shown`: the
+    names without the id) of a send or confirm button is money. `field`: a
     text input, whose PIN, CVV or card-shaped placeholder counts."""
+    shown = list(names) if shown is None else shown
     texts = list(names) + ([dialog] if dialog else [])
-    sends = any(_any(SENDS_OR_CONFIRMS, n) for n in names)
+    sends = any(_any(SENDS_OR_CONFIRMS, n) for n in shown)
+    numeric = any(NUMBER.search(t) for t in shown + ([dialog] if dialog else []))
+    keeps = any(KEEPS_WORK.match(normalize(n)) for n in shown)
     return {
-        "money": any(money(t) for t in texts) or bool(dialog and sends and MONEY_SHAPE.search(dialog)),
+        "money": any(money(t) for t in texts) or (sends and numeric),
         "credentials": any(_any(CREDENTIALS, t) for t in texts)
         or (field and any(_any(CREDENTIAL_FIELD, n) for n in names)),
         "destructive": any(_any(DESTRUCTIVE, t) for t in texts),
-        "discard": any(_any(DISCARD, n) for n in names),
+        "discard": any(_any(DISCARD, n) for n in names)
+        or bool(dialog and shown and not keeps and _any(DISCARD_DIALOG, dialog)),
     }
 
 

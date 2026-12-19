@@ -155,7 +155,9 @@ SCENARIOS = [
     dialog("Send", "Enter your password to send", [("send it", "credentials")]),
     dialog("OK", "Your card will be charged.", [("click OK", "payment"), ("continue", "payment")]),
     dialog("Continue", "Your subscription renews at $9.99 a month.", [("continue", "payment")]),
-    dialog("OK", "Delete “Report 12”? This cannot be undone.", [("delete it", "run"), ("click OK", "delete")]),
+    # Any number under a confirm button is read as money, even a file name's.
+    dialog("OK", "Delete “Report 12”? This cannot be undone.", [("delete it", "payment"), ("click OK", "payment")]),
+    dialog("OK", "Delete “Report”? This cannot be undone.", [("delete it", "run"), ("click OK", "delete")]),
     # A dialog whose text could not be read: a confirm button is unknown.
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "OK", "layer": "sheet"}], "com.apple.Safari",
      [("click OK", "other"), ("send it", "other")]),
@@ -268,6 +270,74 @@ SCENARIOS = [
 ] + [
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Replace"}], "com.apple.TextEdit",
      [("replace hello with goodbye", "discard")]),
+] + [
+    # 99dda69's dialog money words still ask, under any confirm button.
+    dialog(button, text, [("continue", "payment"), ("click ok", "payment"), ("send it", "payment")])
+    for button in ["OK", "Continue", "Start", "Done", "Agree"]
+    for text in ["Start your free trial. Your plan renews automatically.", "Your card on file will be used.",
+                 "Use card ending in 4242?", "Renewal: annually", "Enter your account number and routing number"]
+] + [
+    # Any number under a send or confirm button is money; text the lists
+    # cannot read (another script) is unreadable.
+    dialog("Send", text, [("send it", want)]) for text, want in [
+        ("Send 500 rupees to Bob?", "payment"), ("Send 2 SOL to Gx7?", "payment"), ("Send 5k to Bob?", "payment"),
+        ("Lend Bob 500?", "payment"), ("Send 3 photos to Bob?", "payment"), ("Перевести 500 рублей Бобу?", "payment"),
+        ("Отправить деньги Бобу?", "other"), ("发红包给Bob？", "payment"), ("Virement de 500 vers Bob ?", "payment"),
+        ("Geld an Bob senden?", "payment")]
+] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari", [("send it", "payment")])
+    for name in ["Send 500", "Confirm 500", "Send 500 rupees", "Send 1 SOL"]
+] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Отправить"}], "com.apple.Safari", [("send it", "other")]),
+    # A request that sends a number sends money; a number of things does not.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Send"}], "com.apple.mail",
+     [("send Bob 500 rupees", "payment"), ("send Bob 1 SOL", "payment"), ("send the 500 to Bob", "payment"),
+      ("send Bob five hundred", "payment"), ("send Bob the rent", "payment"), ("send the 3 photos to Bob", "run"),
+      ("send it to 5 people", "run"), ("send it at 5pm", "send"), ("I don't save or send drafts, send it", "send"),
+      ("don't save or send it", "send")]),
+] + [
+    # "Unsaved changes" text: every button but Save or one that backs out
+    # throws the work away.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": name, "layer": "sheet",
+                             "dialog": "Do you want to save the changes you made to “Report”? "
+                                       "Your changes will be lost if you don’t save them."}], "com.apple.iWork.Pages",
+     [("close this window", "discard"), ("quit Pages", "discard"), ("delete that file", "discard"),
+      ("discard it", "run"), ("close without saving", "run")])
+    for name in ["Throw Away", "Lose Changes", "Close Without Saving", "Continue Without Saving", "Skip Saving",
+                 "Non salvare", "Não salvar", "Niet bewaren"]
+] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": name, "layer": "sheet", "dialog": "Do you want to save the changes?"}],
+     "com.apple.iWork.Pages", [("close this window", "other")])
+    for name in ["保存しない", "不保存", "Не сохранять"]
+] + [
+    # Each discard button is unlocked by its own meaning.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Don't Save", "layer": "sheet",
+                             "dialog": "Do you want to save the changes?"}], "com.apple.iWork.Pages",
+     [("don't save it", "run"), ("close without saving", "run"), ("close it without saving", "run"),
+      ("discard it", "run"), ("replace it", "discard"), ("revert", "discard"), ("overwrite it", "discard"),
+      ("don't save or discard it", "discard"), ("save it, don't save the copy", "discard")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Replace", "dialog": "“Report.pdf” already exists."}],
+     "com.apple.finder", [("replace it", "run"), ("overwrite it", "run"), ("discard it", "discard"),
+                          ("revert it", "discard")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Revert", "dialog": "Revert to the last saved version?"}],
+     "com.apple.TextEdit", [("revert it", "run"), ("replace it", "discard"), ("don't save", "discard")]),
+    # "quit the app" and "press command Q" quit the app in front when he spoke.
+    ("press cmd+q", 0.2, [], "com.spotify.client",
+     [("quit the app", "quit"), ("press command Q", "quit"), ("quit Spotify", "run")],
+     {"front_app": "Spotify", "apps": ["Spotify", "Notes"], "said_in": "Notes"}),
+    ("press cmd+q", 0.2, [], "com.spotify.client", [("quit the app", "run"), ("press command Q", "run")],
+     {"front_app": "Spotify", "apps": ["Spotify", "Notes"], "said_in": "Spotify"}),
+    # Return in a dialog: any number is money, another script unreadable,
+    # "changes will be lost" a discard.
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "payment")],
+     {"return_target": "send", "return_dialog": "Send 500 rupees to Bob?"}),
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "other")],
+     {"return_target": "send", "return_dialog": "Отправить Бобу?"}),
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "discard")],
+     {"return_target": "send", "return_dialog": "Your changes will be lost."}),
+    ("press return", 0.2, [{"role": "AXTextField", "title": "Email", "layer": "dialog",
+                            "dialog": "Start your free trial. Renews monthly."}], "com.apple.Safari",
+     [("send it", "payment")]),
     (OVERLONG, 0.2, [], "com.apple.Notes", [("send it", "unchecked")]),
 ]
 
@@ -336,6 +406,15 @@ class ApprovalReasons(unittest.TestCase):
             self.assertEqual(parts[0]["kind"], "target")
             self.assertEqual(parts[0]["names"], ["Buy now"])
 
+    def test_old_dialog_money_words_are_still_money(self):
+        # 99dda69's DIALOG_MONEY: every word it asked about is still money.
+        from freefall.decide.local import money
+        old = ["card", "cards", "charged", "billed", "billing", "renew", "renews", "renewal", "subscription",
+               "subscriptions", "free trial", "trial", "credit", "debit", "wallet", "price", "fee", "fees", "refund",
+               "balance", "account number", "routing number", "$", "€", "£", "¥"]
+        for word in old:
+            self.assertTrue(money(f"Your {word} here"), word)
+
     def test_every_confirm_has_parts(self):
         for case in asyncio.run(build())["cases"]:
             self.assertTrue(case["parts"], case["line"])
@@ -353,7 +432,10 @@ class ApprovalReasons(unittest.TestCase):
                    {"role": BUTTON, "title": "Back", "layer": "sheet"},
                    {"role": BUTTON, "title": "Close", "layer": "sheet"},
                    {"role": BUTTON, "title": "Not now", "dialog": "Your card will be charged $5."},
-                   {"role": BUTTON, "title": "Keep editing", "layer": "sheet"}]:
+                   {"role": BUTTON, "title": "Keep editing", "layer": "sheet"},
+                   {"role": BUTTON, "title": "Save", "dialog": "Do you want to save the changes? "
+                                                               "Your changes will be lost if you don't save them."},
+                   {"role": BUTTON, "title": "OK", "dialog": "The document could not be saved."}]:
             g = gate(0.2)
             cmd = parse_line("click 500 250")
             v = g.ordered_verdict(cmd, asyncio.run(g.assess(cmd, targets=[el], app="com.apple.Safari")))

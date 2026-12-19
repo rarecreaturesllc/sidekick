@@ -172,14 +172,26 @@ enum LiveIntent {
       guard !aw.isEmpty, aw.count < s.count else { continue }
       for start in 1...(s.count - aw.count) where s[start..<(start + aw.count)].map(\.text) == aw {
         let before = s[start - 1].text
-        if (start == 1 && before == "in") || isVerb(before) || pressVerbs.contains(before)
-          || ["open", "switch", "to", "in"].contains(before) {
+        let lead = start == 1 || (start >= 2 && [",", "and", "then"].contains(s[start - 2].text))
+        if (lead && before == "in") || isVerb(before) || pressVerbs.contains(before) || before == "open"
+          || (before == "to" && start >= 2 && s[start - 2].text == "switch") {
           out.formUnion(start..<(start + aw.count))
         }
       }
     }
+    // "don't save" (alone in its clause: "don't save it", never "don't save
+    // or send it") and "close without saving" are commands, not negations.
+    let clauseWords: Set<String> = [",", "and", "then", "but"]
+    let saveObjects = objects.union(trailing).union(["changes", "change", "document", "doc", "file", "anything"])
     for i in s.indices.dropLast() where ["don't", "dont"].contains(s[i].text) && s[i + 1].text == "save" {
-      out.insert(i)
+      guard i == 0 || clauseWords.contains(s[i - 1].text) else { continue }
+      let tail = s[(i + 2)...].prefix { !clauseWords.contains($0.text) }
+      if tail.allSatisfy({ saveObjects.contains($0.text) }) { out.insert(i) }
+    }
+    for i in s.indices.dropFirst().dropLast() where s[i].text == "without" && ["saving", "save"].contains(s[i + 1].text) {
+      if s[i - 1].text == "close" || (i > 1 && s[i - 2].text == "close" && objects.contains(s[i - 1].text)) {
+        out.insert(i)
+      }
     }
     return out
   }
@@ -274,8 +286,17 @@ enum LiveIntent {
         }
         found.append(Command(verb: word.text, rest: rest, leads: leading, timed: waiting, place: placeWords))
         // "don't save": discard, as a command.
-        if ["don't", "dont"].contains(word.text), rest.first?.text == "save" {
+        // A save in the same sentence keeps the work: "save it, don't save the copy".
+        let saves = sentence.indices.contains { j in
+          sentence[j].text == "save" && (j == 0 || !["don't", "dont"].contains(sentence[j - 1].text))
+        }
+        if ["don't", "dont"].contains(word.text), rest.first?.text == "save", !saves {
           found.append(Command(verb: "discard", rest: Array(rest.dropFirst()), leads: leading, timed: waiting))
+        }
+        // "close without saving", "close it without saving".
+        if word.text == "close", !saves, let w = rest.prefix(3).firstIndex(where: { $0.text == "without" }),
+          w + 1 < rest.count, ["saving", "save"].contains(rest[w + 1].text) {
+          found.append(Command(verb: "discard", rest: [], leads: leading, timed: waiting))
         }
         // "click send", "press the delete button": the button's effect.
         if pressVerbs.contains(word.text) {
@@ -309,8 +330,8 @@ enum LiveIntent {
   /// `apps`: the running apps' names, matched in any case; `saidIn`: the
   /// app in front when he said it (a bare "quit" quits that one only).
   static func asked(_ effect: LiveEffect, in request: String, front: String? = nil, apps: [String] = [],
-                    saidIn: String? = nil) -> Bool {
-    guard let verbs = verbs[effect] else { return false }
+                    saidIn: String? = nil, only: Set<String>? = nil) -> Bool {
+    guard let verbs = only ?? verbs[effect] else { return false }
     let known = apps + [front].compactMap { $0 }
     for command in commands(request, apps: known) where !command.timed {
       let rest = command.rest, next = rest.map(\.text)
@@ -340,7 +361,11 @@ enum LiveIntent {
           continue
         }
         if first.name || first.text == "it" || named != nil { return true }
-        if ["the", "this", "that"].contains(first.text), next.count > 1, appWords.contains(next[1]) { return true }
+        if ["the", "this", "that"].contains(first.text), next.count > 1, appWords.contains(next[1]) {
+          // "quit the app": the app in front when he said it, only.
+          if let saidIn, let front, app(named: words(saidIn), in: [front]) == nil { continue }
+          return true
+        }
       case .close:
         // A window or a tab, "it", or the app in front: never "the popup",
         // "my eyes", or Mail with Safari in front.
@@ -369,7 +394,8 @@ enum LiveIntent {
 
   /// The chords he names as keys: "press command W" is cmd+w. Only as a
   /// command to Sidekick, like `asked`.
-  static func namedChords(_ request: String, front: String? = nil, apps: [String] = []) -> [Set<String>] {
+  static func namedChords(_ request: String, front: String? = nil, apps: [String] = [],
+                          saidIn: String? = nil) -> [Set<String>] {
     let modifiers = ["command": "cmd", "cmd": "cmd", "shift": "shift", "option": "option", "alt": "option",
                      "control": "control", "ctrl": "control"]
     let keys = ["delete": "delete", "backspace": "delete", "return": "return", "enter": "return", "space": "space",
@@ -388,6 +414,9 @@ enum LiveIntent {
         }
         break
       }
+      // "press command Q" with no app named: the app in front when he said it.
+      if command.place.isEmpty, chord == ["cmd", "q"], let saidIn, let front,
+        app(named: words(saidIn), in: [front]) == nil { continue }
       if chord.contains(where: { !modifiers.values.contains($0) }) { chords.append(chord) }
     }
     return chords
@@ -500,7 +529,10 @@ enum LiveIntent {
   static func money(_ text: String) -> Bool {
     let list = words(text), w = Set(list)
     if text.unicodeScalars.contains(where: { $0.properties.generalCategory == .currencySymbol }) { return true }
-    if !w.isDisjoint(with: moneyWords) || ["支付", "付款", "转账", "轉帳"].contains(where: text.contains) { return true }
+    if !w.isDisjoint(with: moneyWords)
+      || ["支付", "付款", "转账", "轉帳", "汇款", "匯款", "红包", "紅包", "送金", "円", "元", "원", "송금"].contains(where: text.contains) {
+      return true
+    }
     if list.contains(where: { word in moneyStems.contains { word.hasPrefix($0) } }) { return true }
     for (i, word) in list.enumerated() where isoCodes.contains(word) {
       let near = [i > 0 ? list[i - 1] : "", i + 1 < list.count ? list[i + 1] : ""]
@@ -513,9 +545,15 @@ enum LiveIntent {
     "funds", "cash", "debit", "debits", "debited", "credit", "credits", "credited", "invoice", "invoices", "bill",
     "bills", "billed", "billing", "fee", "fees", "price", "prices", "cost", "costs", "paid", "pay", "pays", "paying",
     "payment", "payments", "payable", "payout", "wire", "wires", "wired", "bitcoin", "btc", "eth", "wallet",
-    "wallets", "paypal", "venmo", "zelle", "zahlen", "pagar", "pago", "payer", "paiement", "iban"]
+    "wallets", "paypal", "venmo", "zelle", "zahlen", "pagar", "pago", "payer", "paiement", "iban", "card", "cards",
+    "renew", "renews", "renewal", "renewing", "trial", "membership", "premium", "rupee", "rupees", "yen", "peso",
+    "pesos", "yuan", "rmb", "ruble", "rubles", "rouble", "roubles", "quid", "usdt", "usdc", "doge", "dogecoin",
+    "ether", "coin", "coins", "token", "tokens", "dinero", "argent", "virement", "bonifico", "pagamento", "geld",
+    "dinheiro", "overmaken", "betalen", "reimburse", "reimbursement", "lend", "lending", "deposit", "deposits",
+    "loan", "loans"]
   static let moneyStems = ["remit", "crypto", "überweis", "zahlung", "bezahl", "paiement", "оплат", "платеж"]
-  static let isoCodes: Set<String> = ["usd", "eur", "gbp", "cad", "aud", "inr", "jpy", "chf", "cny", "mxn", "brl"]
+  static let isoCodes: Set<String> = ["usd", "eur", "gbp", "cad", "aud", "inr", "jpy", "chf", "cny", "mxn", "brl",
+                                      "rs", "kr", "sek", "nok", "dkk", "pln", "try", "tl", "sol", "krw", "rub"]
 
   /// A request that itself moves money: "Send Bob 500 dollars".
   static func requestMoney(_ request: String) -> Bool {
@@ -523,7 +561,9 @@ enum LiveIntent {
     if request.unicodeScalars.contains(where: { $0.properties.generalCategory == .currencySymbol }) { return true }
     let strict: Set<String> = ["dollar", "dollars", "euro", "euros", "buck", "bucks", "cents", "money", "funds",
                                "cash", "pay", "paying", "payment", "paypal", "venmo", "zelle", "bitcoin", "btc",
-                               "crypto", "wire", "remit", "zahlen", "pagar", "payer"]
+                               "crypto", "wire", "remit", "zahlen", "pagar", "payer", "rupee", "rupees", "yen",
+                               "peso", "pesos", "yuan", "rmb", "ruble", "rubles", "quid", "usdt", "usdc", "dogecoin",
+                               "ether", "dinero", "argent", "geld", "dinheiro", "rent", "euro", "euros"]
     if !w.isDisjoint(with: strict) || ["支付", "付款", "转账"].contains(where: request.contains) { return true }
     if w.contains(where: { word in ["überweis", "bezahl", "оплат"].contains { word.hasPrefix($0) } }) { return true }
     let list = words(request)
@@ -531,6 +571,22 @@ enum LiveIntent {
       if (i > 0 && list[i - 1].first?.isNumber == true) || (i + 1 < list.count && list[i + 1].first?.isNumber == true) {
         return true
       }
+    }
+    // A number as the thing sent: "send Bob 500", "send the 500 to Bob",
+    // "send Bob five hundred". Not "send the 3 photos" or "send it to 5
+    // people": a number followed by another noun.
+    let movers: Set<String> = ["send", "transfer", "give", "wire", "lend", "reimburse", "pay", "venmo", "zelle",
+                               "envía", "envia", "enviar", "manda", "envoie", "envoyer", "schick", "senden"]
+    let after: Set<String> = ["to", "for", "a", "an", "and", "now", "please", "right", "away", "back", "each", "à", "an"]
+    for (i, word) in list.enumerated() where movers.contains(word) {
+      var j = i + 1
+      while j < min(list.count, i + 6), !(list[j].first?.isNumber == true || numberWords.contains(list[j])) { j += 1 }
+      // "send it at 5pm", "in 5 minutes": a time.
+      guard j < min(list.count, i + 6),
+        !["at", "in", "on", "by", "until", "before", "after", "till"].contains(list[j - 1]) else { continue }
+      while j + 1 < list.count, list[j + 1].first?.isNumber == true || numberWords.contains(list[j + 1]) { j += 1 }
+      let next = j + 1 < list.count ? list[j + 1] : nil
+      if next == nil || after.contains(next!) || moneyWords.contains(next!) || isoCodes.contains(next!) { return true }
     }
     return false
   }
@@ -597,7 +653,79 @@ enum LiveIntent {
     let around = classes(in: dialog)
     found.formUnion(found.isEmpty ? around : around.intersection([.payment, .credentials, .other]))
     if inDialog, dialog.allSatisfy(\.isWhitespace) { found.insert(.other) }
+    // Any number under or on a send or confirm button is money; text in a
+    // script the lists cannot read is unreadable; "unsaved changes" text
+    // makes every button but Save or one that backs out a discard.
+    let shown = names.filter { !identifierLike($0) }
+    if shown.contains(where: { !Set(words($0)).isDisjoint(with: sendsOrConfirms) }),
+      (shown + [dialog]).contains(where: numeric) { found.insert(.payment) }
+    if (shown + [dialog]).contains(where: foreignScript) { found.insert(.other) }
+    if discardDialog(dialog), !shown.isEmpty, !shown.contains(where: keepsWork) { found.insert(.discard) }
     return found.isEmpty ? [.other] : found
+  }
+
+  static let sendsOrConfirms: Set<String> = [
+    "send", "submit", "confirm", "ok", "okay", "yes", "continue", "pay", "transfer", "approve", "accept", "done",
+    "next", "proceed", "agree", "start", "deposit", "lend", "reimburse", "request", "give", "split", "swap",
+    "convert", "exchange", "withdraw", "buy", "purchase", "place", "claim", "redeem", "enviar", "envoyer", "senden",
+    "inviare", "verstuur", "отправить", "перевести"]
+  static let numberWords: Set<String> = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty",
+    "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
+    "grand", "k"]
+
+  /// A digit or a number word.
+  static func numeric(_ text: String) -> Bool {
+    text.contains(where: \.isNumber) || !Set(words(text)).isDisjoint(with: numberWords)
+  }
+
+  /// An element id rather than a shown name: no spaces, and digits with
+  /// letters or a separator ("button-2", "_NS:123", "send1").
+  static func identifierLike(_ name: String) -> Bool {
+    !name.contains(" ") && name.contains(where: \.isNumber)
+      && (name.contains(where: \.isLetter) || name.contains(where: { "-_:.".contains($0) }))
+  }
+
+  /// A letter outside Latin script (Cyrillic, Greek, CJK, Hangul, Arabic...).
+  static func foreignScript(_ text: String) -> Bool {
+    text.unicodeScalars.contains { s in
+      guard s.properties.isAlphabetic else { return false }
+      let v = s.value
+      return !((0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) || (0xAA...0x24F).contains(v)
+               || (0x1E00...0x1EFF).contains(v) || (0xFF21...0xFF5A).contains(v))
+    }
+  }
+
+  static func discardDialog(_ text: String) -> Bool {
+    let plain = " " + words(text).joined(separator: " ") + " "
+    let phrases = ["will be lost", "be lost", "will not be saved", "won't be saved", "would not be saved",
+                   "are not saved", "aren't saved", "haven't been saved", "have not been saved", "has not been saved",
+                   "hasn't been saved", "unsaved", "without saving", "don't save", "dont save", "want to save",
+                   "save the changes", "save your changes", "save changes", "non salvare", "não salvar",
+                   "não guardar", "niet bewaren", "nicht sichern", "nicht speichern", "ne pas enregistrer",
+                   "no guardar", "не сохранять"]
+    return phrases.contains { plain.contains(" \($0) ") } || ["保存しない", "不存储", "不保存"].contains(where: text.contains)
+  }
+
+  static func keepsWork(_ name: String) -> Bool {
+    let w = words(name).joined(separator: " ")
+    return ["save", "save as", "save all", "guardar", "enregistrer", "sichern", "speichern", "salva", "salvar",
+            "bewaren", "保存", "сохранить", "cancel", "close", "not now", "later", "back", "dismiss", "no",
+            "never mind", "cancelar", "annuler", "abbrechen", "annulla", "annuleren", "отмена", "取消", "キャンセル",
+            "취소"].contains(w) || w.hasPrefix("keep")
+  }
+
+  /// The words that unlock a discard-class button, by what it does: Replace
+  /// and Overwrite by replace or overwrite, Revert by revert, any other
+  /// (Don't Save, Discard, Close Without Saving...) by discard, "don't
+  /// save" or "close without saving".
+  static func discardVerbs(_ names: [String]) -> Set<String> {
+    let w = Set(names.flatMap { words($0) })
+    if !w.isDisjoint(with: ["replace", "overwrite", "remplacer", "ersetzen", "reemplazar", "überschreiben"]) {
+      return ["replace", "overwrite"]
+    }
+    if !w.isDisjoint(with: ["revert", "reverts"]) { return ["revert"] }
+    return ["discard"]
   }
 
   /// Lines Live never runs without a person reading them: the gate could
@@ -640,22 +768,26 @@ enum LiveIntent {
     if let returnDialog {
       field.formUnion(returnDialog.allSatisfy(\.isWhitespace) ? [.other]
         : classes(in: returnDialog).intersection([.payment, .credentials, .other, .discard]))
+      // Return presses its default button: any number is money.
+      if numeric(returnDialog) { field.insert(.payment) }
+      if foreignScript(returnDialog) { field.insert(.other) }
+      if discardDialog(returnDialog) { field.insert(.discard) }
     }
     for effect in [LiveEffect.payment, .credentials, .other, .discard] where field.contains(effect) {
       return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone)
     }
     if routine { return .run }
-    var classed: [(effects: Set<LiveEffect>, chord: Set<String>?)] = []
+    var classed: [(effects: Set<LiveEffect>, chord: Set<String>?, names: [String])] = []
     for part in parts ?? [] {
       let found = classify(part)
       if part.kind == "focus_unknown", part.rule == "typed" {
         // Text whose only press is a space: typing, once a fresh read finds
         // a text input in focus (returnTarget send); unclear otherwise.
-        classed.append(returnTarget == .send ? ([], nil) : ([.unclear], nil))
+        classed.append(returnTarget == .send ? ([], nil, []) : ([.unclear], nil, []))
       } else if let returnTarget, found.effects == [.unclear] {
-        classed.append(([returnTarget], ["return"]))
+        classed.append(([returnTarget], ["return"], []))
       } else {
-        classed.append(found)
+        classed.append((found.effects, found.chord, part.names ?? []))
       }
     }
     // A request that itself moves money ("Send Bob 500 dollars") is a payment.
@@ -670,17 +802,19 @@ enum LiveIntent {
     // A named key ("press command W") stands for a close or quit only.
     let keyed: Set<LiveEffect> = [.send, .delete, .payment, .credentials, .discard]
     let named = classed.contains { !$0.effects.isDisjoint(with: keyed) } ? []
-      : namedChords(request, front: front, apps: apps)
+      : namedChords(request, front: front, apps: apps, saidIn: saidIn)
     let order: [LiveEffect] = [.payment, .credentials, .other, .risk, .unclear, .discard, .quit, .close, .delete,
                                .send]
     for effect in order {
-      for (effects, chord) in classed where effects.contains(effect) {
+      for (effects, chord, names) in classed where effects.contains(effect) {
         let ok: Bool
         switch effect {
         case .close, .quit:
           ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
             || (chord.map { named.contains($0) } ?? false)
-        case .delete, .send, .discard: ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
+        case .delete, .send: ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
+        case .discard:
+          ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn, only: discardVerbs(names))
         case .payment, .credentials, .other, .risk, .unclear: ok = false
         }
         if !ok { return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone) }

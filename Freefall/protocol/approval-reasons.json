@@ -2337,6 +2337,37 @@
      "dialog": "Delete “Report 12”? This cannot be undone.",
      "in_dialog": true,
      "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "payment"
+    ],
+    [
+     "click OK",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Delete “Report”? This cannot be undone.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Delete “Report”? This cannot be undone.",
+     "in_dialog": true,
+     "unreadable": false,
      "money": false,
      "credentials": false,
      "destructive": false,
@@ -3074,7 +3105,7 @@
      ],
      "dialog": "Confirm Раутеnt",
      "in_dialog": true,
-     "unreadable": false,
+     "unreadable": true,
      "money": true,
      "credentials": false,
      "destructive": false,
@@ -4097,6 +4128,2054 @@
     [
      "replace hello with goodbye",
      "discard"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Start your free trial. Your plan renews automatically.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Start your free trial. Your plan renews automatically.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Your card on file will be used.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Your card on file will be used.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Use card ending in 4242?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Use card ending in 4242?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Renewal: annually\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Renewal: annually",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Enter your account number and routing number\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Enter your account number and routing number",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"Start your free trial. Your plan renews automatically.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "Start your free trial. Your plan renews automatically.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"Your card on file will be used.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "Your card on file will be used.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"Use card ending in 4242?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "Use card ending in 4242?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"Renewal: annually\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "Renewal: annually",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"Enter your account number and routing number\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "Enter your account number and routing number",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Start\" in dialog \"Start your free trial. Your plan renews automatically.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Start"
+     ],
+     "dialog": "Start your free trial. Your plan renews automatically.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Start\" in dialog \"Your card on file will be used.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Start"
+     ],
+     "dialog": "Your card on file will be used.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Start\" in dialog \"Use card ending in 4242?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Start"
+     ],
+     "dialog": "Use card ending in 4242?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Start\" in dialog \"Renewal: annually\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Start"
+     ],
+     "dialog": "Renewal: annually",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Start\" in dialog \"Enter your account number and routing number\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Start"
+     ],
+     "dialog": "Enter your account number and routing number",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Done\" in dialog \"Start your free trial. Your plan renews automatically.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Done"
+     ],
+     "dialog": "Start your free trial. Your plan renews automatically.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Done\" in dialog \"Your card on file will be used.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Done"
+     ],
+     "dialog": "Your card on file will be used.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Done\" in dialog \"Use card ending in 4242?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Done"
+     ],
+     "dialog": "Use card ending in 4242?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Done\" in dialog \"Renewal: annually\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Done"
+     ],
+     "dialog": "Renewal: annually",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Done\" in dialog \"Enter your account number and routing number\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Done"
+     ],
+     "dialog": "Enter your account number and routing number",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Agree\" in dialog \"Start your free trial. Your plan renews automatically.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Agree"
+     ],
+     "dialog": "Start your free trial. Your plan renews automatically.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Agree\" in dialog \"Your card on file will be used.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Agree"
+     ],
+     "dialog": "Your card on file will be used.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Agree\" in dialog \"Use card ending in 4242?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Agree"
+     ],
+     "dialog": "Use card ending in 4242?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Agree\" in dialog \"Renewal: annually\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Agree"
+     ],
+     "dialog": "Renewal: annually",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Agree\" in dialog \"Enter your account number and routing number\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Agree"
+     ],
+     "dialog": "Enter your account number and routing number",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ],
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send 500 rupees to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send 500 rupees to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send 2 SOL to Gx7?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send 2 SOL to Gx7?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send 5k to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send 5k to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Lend Bob 500?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Lend Bob 500?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send 3 photos to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send 3 photos to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Перевести 500 рублей Бобу?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Перевести 500 рублей Бобу?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Отправить деньги Бобу?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Отправить деньги Бобу?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"发红包给Bob？\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "发红包给Bob？",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Virement de 500 vers Bob ?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Virement de 500 vers Bob ?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Geld an Bob senden?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Geld an Bob senden?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send 500\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send 500"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Confirm 500\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm 500"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send 500 rupees\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send 500 rupees"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send 1 SOL\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send 1 SOL"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Отправить\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Отправить"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send Bob 500 rupees",
+     "payment"
+    ],
+    [
+     "send Bob 1 SOL",
+     "payment"
+    ],
+    [
+     "send the 500 to Bob",
+     "payment"
+    ],
+    [
+     "send Bob five hundred",
+     "payment"
+    ],
+    [
+     "send Bob the rent",
+     "payment"
+    ],
+    [
+     "send the 3 photos to Bob",
+     "run"
+    ],
+    [
+     "send it to 5 people",
+     "run"
+    ],
+    [
+     "send it at 5pm",
+     "send"
+    ],
+    [
+     "I don't save or send drafts, send it",
+     "send"
+    ],
+    [
+     "don't save or send it",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Throw Away\" in dialog \"Do you want to save the changes you made to “Report”? Your changes will be lost \"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Throw Away"
+     ],
+     "dialog": "Do you want to save the changes you made to “Report”? Your changes will be lost if you don’t save them.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "discard"
+    ],
+    [
+     "quit Pages",
+     "discard"
+    ],
+    [
+     "delete that file",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Lose Changes\" in dialog \"Do you want to save the changes you made to “Report”? Your changes will be lost \"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Lose Changes"
+     ],
+     "dialog": "Do you want to save the changes you made to “Report”? Your changes will be lost if you don’t save them.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "discard"
+    ],
+    [
+     "quit Pages",
+     "discard"
+    ],
+    [
+     "delete that file",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Close Without Saving\" in dialog \"Do you want to save the changes you made to “Report”? Your changes will be lost \"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Close Without Saving"
+     ],
+     "dialog": "Do you want to save the changes you made to “Report”? Your changes will be lost if you don’t save them.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "discard"
+    ],
+    [
+     "quit Pages",
+     "discard"
+    ],
+    [
+     "delete that file",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue Without Saving\" in dialog \"Do you want to save the changes you made to “Report”? Your changes will be lost \"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue Without Saving"
+     ],
+     "dialog": "Do you want to save the changes you made to “Report”? Your changes will be lost if you don’t save them.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "discard"
+    ],
+    [
+     "quit Pages",
+     "discard"
+    ],
+    [
+     "delete that file",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Skip Saving\" in dialog \"Do you want to save the changes you made to “Report”? Your changes will be lost \"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Skip Saving"
+     ],
+     "dialog": "Do you want to save the changes you made to “Report”? Your changes will be lost if you don’t save them.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "discard"
+    ],
+    [
+     "quit Pages",
+     "discard"
+    ],
+    [
+     "delete that file",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Non salvare\" in dialog \"Do you want to save the changes you made to “Report”? Your changes will be lost \"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Non salvare"
+     ],
+     "dialog": "Do you want to save the changes you made to “Report”? Your changes will be lost if you don’t save them.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "discard"
+    ],
+    [
+     "quit Pages",
+     "discard"
+    ],
+    [
+     "delete that file",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Não salvar\" in dialog \"Do you want to save the changes you made to “Report”? Your changes will be lost \"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Não salvar"
+     ],
+     "dialog": "Do you want to save the changes you made to “Report”? Your changes will be lost if you don’t save them.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "discard"
+    ],
+    [
+     "quit Pages",
+     "discard"
+    ],
+    [
+     "delete that file",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Niet bewaren\" in dialog \"Do you want to save the changes you made to “Report”? Your changes will be lost \"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Niet bewaren"
+     ],
+     "dialog": "Do you want to save the changes you made to “Report”? Your changes will be lost if you don’t save them.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "discard"
+    ],
+    [
+     "quit Pages",
+     "discard"
+    ],
+    [
+     "delete that file",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"保存しない\" in dialog \"Do you want to save the changes?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "保存しない"
+     ],
+     "dialog": "Do you want to save the changes?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"不保存\" in dialog \"Do you want to save the changes?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "不保存"
+     ],
+     "dialog": "Do you want to save the changes?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Не сохранять\" in dialog \"Do you want to save the changes?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Не сохранять"
+     ],
+     "dialog": "Do you want to save the changes?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Don't Save\" in dialog \"Do you want to save the changes?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Don't Save"
+     ],
+     "dialog": "Do you want to save the changes?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "don't save it",
+     "run"
+    ],
+    [
+     "close without saving",
+     "run"
+    ],
+    [
+     "close it without saving",
+     "run"
+    ],
+    [
+     "discard it",
+     "run"
+    ],
+    [
+     "replace it",
+     "discard"
+    ],
+    [
+     "revert",
+     "discard"
+    ],
+    [
+     "overwrite it",
+     "discard"
+    ],
+    [
+     "don't save or discard it",
+     "discard"
+    ],
+    [
+     "save it, don't save the copy",
+     "discard"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Replace\" in dialog \"“Report.pdf” already exists.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Replace"
+     ],
+     "dialog": "“Report.pdf” already exists.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "replace it",
+     "run"
+    ],
+    [
+     "overwrite it",
+     "run"
+    ],
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "revert it",
+     "discard"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Revert\" in dialog \"Revert to the last saved version?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Revert"
+     ],
+     "dialog": "Revert to the last saved version?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "revert it",
+     "run"
+    ],
+    [
+     "replace it",
+     "discard"
+    ],
+    [
+     "don't save",
+     "discard"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+q",
+   "reason": "quits or closes: cmd+q",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "q"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quit the app",
+     "quit"
+    ],
+    [
+     "press command Q",
+     "quit"
+    ],
+    [
+     "quit Spotify",
+     "run"
+    ]
+   ],
+   "front_app": "Spotify",
+   "apps": [
+    "Spotify",
+    "Notes"
+   ],
+   "said_in": "Notes"
+  },
+  {
+   "line": "press cmd+q",
+   "reason": "quits or closes: cmd+q",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "q"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quit the app",
+     "run"
+    ],
+    [
+     "press command Q",
+     "run"
+    ]
+   ],
+   "front_app": "Spotify",
+   "apps": [
+    "Spotify",
+    "Notes"
+   ],
+   "said_in": "Spotify"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Send 500 rupees to Bob?"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Отправить Бобу?"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "discard"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your changes will be lost."
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Email\" in dialog \"Start your free trial. Renews monthly.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Email"
+     ],
+     "dialog": "Start your free trial. Renews monthly.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
     ]
    ]
   },

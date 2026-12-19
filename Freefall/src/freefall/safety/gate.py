@@ -75,7 +75,8 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import BACKS_OUT, LocalDecider, normalize, part_flags, readings, risky
+from ..decide.local import (BACKS_OUT, DISCARD_DIALOG, NUMBER, LocalDecider, foreign, normalize, part_flags,
+                            readings, risky)
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -601,10 +602,10 @@ NAME_CAP = 500
 DIALOG_CAP = 2000
 # Buttons that accept whatever a dialog says. Under a dialog whose text could
 # not be read they ask; Cancel, Close, Not now, Later and Back do not.
-def merged_flags(names: list[str], dialog: str, field: bool) -> dict:
+def merged_flags(names: list[str], dialog: str, field: bool, shown: list[str] | None = None) -> dict:
     """`part_flags` of the names (as a field's when `field`) and of the
     dialog, and an amount under a send or confirm button."""
-    own, around = part_flags(names, "", field), part_flags(names, dialog, False)
+    own, around = part_flags(names, "", field, shown), part_flags(names, dialog, False, shown)
     return {k: own[k] or around[k] for k in own}
 
 
@@ -1879,11 +1880,18 @@ class SafetyGate:
             dialog = element_dialog(el)
             layered = el.get("layer") in ("sheet", "dialog")
             name = element_name(el)
+            shown = [v.strip() for k in ("title", "label", "placeholder", "help")
+                     if isinstance(v := el.get(k), str) and v.strip()]
             # Text at the client's cap may have been cut: unread, like none.
-            unreadable = (layered or bool(dialog)) and (not dialog or len(dialog) >= DIALOG_CAP)
-            own = part_flags(names, "", str(el.get("role") or "") in TEXT_INPUT_ROLES)
+            # So is text in a script the lists cannot read, in the dialog or
+            # on a button.
+            unreadable = ((layered or bool(dialog)) and (not dialog or len(dialog) >= DIALOG_CAP)
+                          or foreign(dialog)
+                          or (element_role(el) in ("button", "menuitem") and any(foreign(n) for n in shown)))
+            field = str(el.get("role") or "") in TEXT_INPUT_ROLES
+            own = part_flags(names, "", field, shown)
             around = part_flags([], dialog, False)
-            flags = merged_flags(names, dialog, str(el.get("role") or "") in TEXT_INPUT_ROLES)
+            flags = merged_flags(names, dialog, field, shown)
             # Flags read the full names; a name cut at NAME_CAP still carries them.
             part = {"kind": "target", "role": element_role(el), "names": [n[:NAME_CAP] for n in names],
                     "dialog": dialog[:DIALOG_CAP], "in_dialog": bool(dialog) or layered, "unreadable": unreadable,
@@ -1893,7 +1901,9 @@ class SafetyGate:
             part["text"] = f"target is {element_describe(el)}{where}"
             if any(risky(n, target=True) for n in names) or any(own.values()):
                 return part
-            sends = part_flags(names, dialog, False)  # an amount under a send or confirm button
+            if flags["discard"]:
+                return part  # work lost under "unsaved changes" text, whatever the button
+            sends = part_flags(names, dialog, False, shown)  # an amount under a send or confirm button
             if dialog and (risky(dialog, target=True) or sends["money"] or around["credentials"]
                            or around["destructive"]) and not BACKS_OUT.match(name):
                 return part
@@ -2053,8 +2063,12 @@ class SafetyGate:
                     part = {"kind": "return_field", "role": element_role(field),
                             "names": [n[:NAME_CAP] for n in element_names(field)],
                             "dialog": dialog[:DIALOG_CAP], "in_dialog": layered,
-                            "unreadable": layered and (not dialog or len(dialog) >= DIALOG_CAP),
+                            "unreadable": layered and (not dialog or len(dialog) >= DIALOG_CAP) or foreign(dialog),
                             **merged_flags(element_names(field), dialog, True)}
+                    # Return presses the dialog's default button: any amount
+                    # in its text is money, "unsaved changes" a discard.
+                    part["money"] = part["money"] or bool(NUMBER.search(dialog))
+                    part["discard"] = part["discard"] or bool(DISCARD_DIALOG.search(dialog))
                 elif self.live and self.platform == "macos":
                     # A role, name or identifier cannot prove native ownership.
                     # Only the existing editor newline exemption survives here.
