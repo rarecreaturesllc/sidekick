@@ -312,8 +312,10 @@ extension LiveNative {
         }
         // A visit is proved by the navigation, not by the page finishing: the
         // window's page is on the requested site (https, www. and a front
-        // page redirect included), even while it is still loading.
-        guard Self.showsSite(resource, in: window, stale: prior?.page),
+        // page redirect included), even while it is still loading. Never
+        // without a look first. A cold launch has none, and its restored
+        // windows may already show the site: only its front page counts then.
+        guard baseline, Self.showsSite(resource, in: window, stale: prior?.page, anyPage: !cold),
               let current = Target.focusedWindow(pid) else { return false }
         return CFEqual(current.element, window.element) && Target.normal(current, pid: pid)
       }
@@ -350,7 +352,8 @@ extension LiveNative {
   /// both sides), over https or the requested scheme, on the same port, with
   /// no credentials. A request that names a path or a query also needs that
   /// path and query (a trailing slash ignored). Another host is never proof.
-  nonisolated static func reachedSite(_ requested: URL, _ raw: CFTypeRef?) -> Bool {
+  /// `anyPage` false: the site alone needs its front page, not another page of it.
+  nonisolated static func reachedSite(_ requested: URL, _ raw: CFTypeRef?, anyPage: Bool = true) -> Bool {
     guard let actual = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }),
       let lhs = URLComponents(url: requested, resolvingAgainstBaseURL: false),
       let rhs = URLComponents(url: actual, resolvingAgainstBaseURL: false),
@@ -367,7 +370,7 @@ extension LiveNative {
       return trimmed.isEmpty ? "/" : trimmed
     }
     // The site alone was asked for: any page of it is that site.
-    if page(lhs) == "/", lhs.percentEncodedQuery == nil { return true }
+    if anyPage, page(lhs) == "/", lhs.percentEncodedQuery == nil { return true }
     return page(lhs) == page(rhs) && lhs.percentEncodedQuery == rhs.percentEncodedQuery
   }
 

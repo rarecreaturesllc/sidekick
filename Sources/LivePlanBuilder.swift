@@ -92,8 +92,33 @@ import Foundation
     return result.steps
   }
 
+  /// A visit opens its page in a new tab of its own: a new-tab step just
+  /// before a visit step would stay blank beside it. Drop it, and keep its app.
+  static func oneTabPerVisit(_ proposals: [Proposal]) -> [Proposal] {
+    func single(_ item: Proposal) -> LiveAction? {
+      guard item.kind == .action, case .actions(let actions) = LiveRouter.route(item.text), actions.count == 1
+      else { return nil }
+      return actions.first
+    }
+    var kept: [Proposal] = []
+    var app: String?
+    for (i, item) in proposals.enumerated() {
+      if single(item) == .browser(.newTab), i + 1 < proposals.count, case .url = single(proposals[i + 1]),
+         item.app == nil || proposals[i + 1].app == nil || item.app == proposals[i + 1].app {
+        app = item.app
+        continue
+      }
+      var item = item
+      if item.app == nil { item.app = app }
+      app = nil
+      kept.append(item)
+    }
+    return kept
+  }
+
   static func build(_ original: String, end: Date, proposals: [Proposal], native: LiveNative,
                     modelGenerated: Bool, initial: String?) async throws -> LiveObjective {
+    let proposals = oneTabPerVisit(proposals)
     guard !proposals.isEmpty, original.utf8.count <= 32_000, end > Date() else {
       throw LiveFailure("Check the requested steps and deadline.")
     }

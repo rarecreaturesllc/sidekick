@@ -194,11 +194,12 @@ extension LiveNative {
         run.initialBinding.map({ $0.selectedTab == before.selected }) != false
       else { throw Failure.denied("Check the approved tab and keep another tab open") }
     }
-    // Back and Forward change the selected tab's document: its address
-    // before the key, to compare with after it.
+    // Back and Forward change the selected tab's document: its page before
+    // the key, to compare with after it. Only a page that finished loading:
+    // a loading page can still change its own address (a redirect).
     let history = op == .back || op == .forward
-    let page: (tab: Tab?, address: String)? = history ? try await Self.background {
-      Self.pageAddress(in: target.window).map { (Self.tabs(target.window)?.selected, $0) }
+    let page: (tab: Tab?, area: AXNode, address: String)? = history ? try await Self.background {
+      Self.pageAddress(in: target.window, loading: false).map { (Self.tabs(target.window)?.selected, $0.area, $0.address) }
     } : nil
     let combo = Self.browserShortcut(op)
     // Cmd-Up/Down moves a caret in an editor instead of scrolling the page.
@@ -238,13 +239,16 @@ extension LiveNative {
         }
       }
     } else if let page {
-      // Proof: the same tab's page now has another address. No change (an
-      // empty history, a same-address entry, a slow load) stays unproved.
+      // Proof: the same tab shows another document (a new web area) at
+      // another address. No change (an empty history, a same-address entry,
+      // a slow load) or an address the page rewrote itself (pushState, a
+      // fragment) stays unproved.
       run.verified = try await Self.until(Self.historyWait) {
         try await Self.background {
-          guard (try? target.ready(sameDocument: false)) == true, Self.sameTab(page.tab, in: target.window)
-          else { return false }
-          return Self.movedInHistory(from: page.address, to: Self.pageAddress(in: target.window))
+          guard (try? target.ready(sameDocument: false)) == true, Self.sameTab(page.tab, in: target.window),
+            let after = Self.pageAddress(in: target.window) else { return false }
+          return Self.movedInHistory(from: page.address, to: after.address,
+                                     newDocument: !CFEqual(page.area.element, after.area.element))
         }
       }
       if run.verified { try run.require(target.app) }
@@ -254,9 +258,8 @@ extension LiveNative {
   static let tabTransitionWait = 1500
   static let historyWait = 1500
 
-  nonisolated static func movedInHistory(from before: String, to after: String?) -> Bool {
-    guard let after else { return false }
-    return after != before
+  nonisolated static func movedInHistory(from before: String, to after: String, newDocument: Bool) -> Bool {
+    newDocument && after != before
   }
 
   enum Search { case web, page, finder }

@@ -152,10 +152,12 @@ extension LiveNative {
   /// still be loading: a visit is checked for the navigation, and a heavy
   /// front page stays busy for seconds after it shows. `stale`: the page
   /// that was already on the site before the request is not proof of it.
-  nonisolated static func showsSite(_ destination: URL, in window: AXNode, stale: AXNode? = nil) -> Bool {
+  /// `anyPage`: as in `reachedSite`.
+  nonisolated static func showsSite(_ destination: URL, in window: AXNode, stale: AXNode? = nil,
+                                    anyPage: Bool = true) -> Bool {
     (try? Control.pageMatches(in: window, loading: true, area: { area in
       stale.map { !CFEqual($0.element, area.element) } ?? true
-    }) { reachedSite(destination, $0) }) == true
+    }) { reachedSite(destination, $0, anyPage: anyPage) }) == true
   }
 
   /// The web area that already shows the requested site, if any. Any match
@@ -168,14 +170,16 @@ extension LiveNative {
     return shown
   }
 
-  /// The web address of the window's one visible page, loading or not.
-  nonisolated static func pageAddress(in window: AXNode) -> String? {
+  /// The web address of the window's one visible page and its web area.
+  /// `loading`: a page that is still loading counts.
+  nonisolated static func pageAddress(in window: AXNode, loading: Bool = true) -> (area: AXNode, address: String)? {
+    var area: AXNode?
     var address: String?
-    guard (try? Control.pageMatches(in: window, loading: true) { raw in
+    guard (try? Control.pageMatches(in: window, loading: loading, area: { area = $0; return true }) { raw in
       address = LiveControlQuery.webURL(raw)?.absoluteString
       return address != nil
-    }) == true else { return nil }
-    return address
+    }) == true, let area, let address else { return nil }
+    return (area, address)
   }
 
   private struct Control: @unchecked Sendable {
