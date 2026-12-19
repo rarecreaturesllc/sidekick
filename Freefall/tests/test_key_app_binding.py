@@ -54,7 +54,9 @@ class DestructiveKeyTableTests(unittest.TestCase):
                 keys = gate.keys_down(cmd)
                 closes = bool(keys & {"delete", "forwarddelete"}) or any(c <= keys for c in CLOSE_COMBOS)
                 submits = gate.enters_line(cmd) or any(c <= keys for c in SEND_COMBOS)
-                self.assertEqual((closes, submits), (case["closes"], case["submits"]))
+                # Keys only the client binds ("gate": false) are not the gate's to confirm.
+                expected = case["closes"] and case.get("gate", True)
+                self.assertEqual((closes, submits), (expected, case["submits"]))
 
 
 class FrontmostContextTests(unittest.TestCase):

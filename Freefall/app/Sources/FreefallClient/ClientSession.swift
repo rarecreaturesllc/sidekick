@@ -318,6 +318,21 @@ public final class ClientSession {
     /// keys). Dropped when the command finishes. Under dispatchLock.
     var approvedFront: [String: FrontApp] = [:]
     private var approvedWindow: [String: () -> Bool] = [:]
+    /// The window focused in the front app when each frame went out: a check
+    /// that it is still focused with no sheet. Close, quit and delete keys
+    /// planned on a frame post only while it is; a frame whose window was not
+    /// read refuses them. Read off the main thread. Under dispatchLock.
+    private var windowAt: [UInt32: () -> Bool] = [:]
+    let windowReads = DispatchQueue(label: "freefall.frame-window", qos: .userInitiated)
+    /// When each frame went out (session clock). Under dispatchLock.
+    private var sentAt: [UInt32: Double] = [:]
+    /// When another app last came to the front (session clock; the last few).
+    /// Under dispatchLock.
+    private var activations: [Double] = []
+    /// How long before a frame's capture an app activation still makes its
+    /// recorded front app doubtful.
+    static let activationSlack = 0.25
+    private var activationObserver: NSObjectProtocol?
     private var _requestApp: RequestApp?
     /// The apps the current request names: destructive keys post only while
     /// one of them is in front. Set by the host per request; nil: no such binding.
@@ -335,6 +350,14 @@ public final class ClientSession {
     /// The front app's focused window at approval: a check that it is still
     /// focused with no sheet, or nil. Replaced in tests.
     public var focusedWindow: (pid_t) -> (() -> Bool)? = FrontApp.focusedWindow
+
+    /// Another app came to the front at `t` (session clock).
+    func noteActivation(at t: Double) {
+        dispatchLock.withLock {
+            activations.append(t)
+            if activations.count > 8 { activations.removeFirst(activations.count - 8) }
+        }
+    }
     /// The planner's refusal when a destructive key meets another app in front.
     public static let wrongApp = "wrong_app"
     var latest: Mapping?
@@ -534,6 +557,8 @@ public final class ClientSession {
         halt(nack: nil)
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
+        if let o = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        activationObserver = nil
         capturing = true  // no more retries
         capturer?.stop()
         // Electron apps and browsers asked for their accessibility tree go
@@ -683,6 +708,7 @@ public final class ClientSession {
             }
         }
         watchTargetApp()
+        watchActivations()
     }
 
     private var lastCaptureFailure: String?
@@ -732,6 +758,21 @@ public final class ClientSession {
             ws.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: retry),
             ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: retry),
         ]
+    }
+
+    /// Records app activations (not Freefall's own): keys planned on a frame
+    /// captured around one are refused, since the app recorded with the frame
+    /// when it went out may not be the one it shows.
+    func watchActivations() {
+        guard activationObserver == nil, config.captureEnabled else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let self, app?.processIdentifier != me else { return }
+            self.noteActivation(at: self.clock.now())
+        }
     }
 
     func configCapture() -> CaptureOptions {
@@ -967,8 +1008,25 @@ public final class ClientSession {
         let front = config.captureEnabled ? frontApp() : nil
         send(EventType.mediaFrameMeta, frameMeta(f, front: front))
         remember(f, front: .some(front))
+        readWindow(f.seq, front: front)
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
+    }
+
+    /// Reads the front app's focused window for frame `seq` off the main
+    /// thread (an app that does not answer Accessibility costs at most 0.1 s
+    /// there, never here). Keys run seconds later, after the model's turn.
+    func readWindow(_ seq: UInt32, front: FrontApp?) {
+        guard config.captureEnabled, let pid = front?.pid else { return }
+        let read = focusedWindow
+        windowReads.async { [weak self] in
+            let window = read(pid)
+            guard let self else { return }
+            self.dispatchLock.withLock {
+                self.windowAt[seq] = window ?? { false }
+                if self.windowAt.count > 64, let oldest = self.windowAt.keys.min() { self.windowAt[oldest] = nil }
+            }
+        }
     }
 
     /// A frame's metadata with the app that was in front when it went out,
@@ -1013,6 +1071,8 @@ public final class ClientSession {
         dispatchLock.withLock {
             frontAt[f.seq] = front
             if frontAt.count > 64, let oldest = frontAt.keys.min() { frontAt[oldest] = nil }
+            sentAt[f.seq] = clock.now()
+            if sentAt.count > 64, let oldest = sentAt.keys.min() { sentAt[oldest] = nil }
             history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect, mask: f.changeMask)
             sampled[f.seq] = f.captured ?? f.ts
             if sampled.count > 64, let oldest = sampled.keys.min() { sampled[oldest] = nil }
@@ -1798,9 +1858,16 @@ public final class ClientSession {
         guard keys || destructive else { return nil }
         let closes = command.closesOrDeletes(held: held)
         let seq = cmd.frame_seq
-        let (bound, opened, moved, approved, window, named) = dispatchLock.withLock {
-            (seq.flatMap { frontAt[$0] }, seq.flatMap { openedOn[$0] }, seq.map { movedOn.contains($0) } ?? false,
-             approvedFront[cmd.cmd_id], approvedWindow[cmd.cmd_id], _requestApp)
+        let (bound, opened, moved, approved, window, named, frameWindow, activated) = dispatchLock.withLock {
+            // An app came forward around the frame's capture: the app recorded
+            // when it went out may not be the one the frame shows.
+            let activated = seq.map { s in
+                guard let start = sampled[s], let end = sentAt[s] else { return false }
+                return activations.contains { $0 >= start - Self.activationSlack && $0 <= end }
+            } ?? false
+            return (seq.flatMap { frontAt[$0] }, seq.flatMap { openedOn[$0] }, seq.map { movedOn.contains($0) } ?? false,
+                    approvedFront[cmd.cmd_id], approvedWindow[cmd.cmd_id], _requestApp, seq.flatMap { windowAt[$0] },
+                    activated)
         }
         let front = frontApp()
         notes?.front = front?.pid
@@ -1808,21 +1875,31 @@ public final class ClientSession {
             let target = closes ? bound?.pid : (opened ?? bound?.pid)
             notes?.bound = target
             if closes && moved { return ("stale_target", "front_changed:moved") }
+            // An open rebinds plain keys to the app it brought forward, after the frame.
+            if activated && !(opened != nil && !closes) { return ("stale_target", "front_changed:activation") }
             guard let front, let target, front.pid == target else {
                 return ("stale_target", bound == nil ? "front_changed:no_frame" : "front_changed")
             }
+            var focusKnown = false
             if notes?.focusGaveUp != true {
                 if let focused = focusedPID() {
                     notes?.ax = String(focused)
                     if focused != front.pid { return ("stale_target", "front_changed:focus") }
+                    focusKnown = true
                 } else {
                     notes?.focusGaveUp = true
                     notes?.ax = "none"
                 }
             }
+            // Plain keys may go on without a focus answer; a close, quit or
+            // delete key never does.
+            if closes && !focusKnown { return ("stale_target", "front_changed:focus_unknown") }
         }
         guard let front else { return ("stale_target", "front_changed") }
         if let approved, approved.pid != front.pid { return ("stale_target", "front_changed:approval") }
+        // Close, quit and delete keys act on a window: the one focused for
+        // their frame (and, if one was given, at approval) with no sheet.
+        if closes, frameWindow?() != true { return ("stale_target", "front_changed:window") }
         if closes, approved != nil, window?() != true { return ("stale_target", "front_changed:window") }
         if destructive, let named, !named.accepts(front) { return (Self.wrongApp, "wrong_app") }
         return nil

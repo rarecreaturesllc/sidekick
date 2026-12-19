@@ -48,6 +48,8 @@ import Testing
             f.changeMask = mask
             #expect(s.acceptFrame(f, source: source))
             s.remember(f)
+            s.readWindow(seq, front: s.frontApp())
+            s.windowReads.sync {}
         }
 
         func deliver(_ id: String, _ line: String, frame: UInt32) {
@@ -79,8 +81,10 @@ import Testing
         s.events.commandDone = { c, out in done.value[c.cmd_id] = out }
         // A fixed app in front, Accessibility silent: keys stay bound (KeyBindingTests).
         s.frontApp = { FrontApp(pid: 4242, bundle: "test.front") }
-        s.focusedPID = { nil }
-        s.focusedWindow = { _ in nil }
+        // Accessibility names the app in front, and its window stays focused,
+        // unless a test says otherwise.
+        s.focusedPID = { [unowned s] in s.frontApp()?.pid }
+        s.focusedWindow = { _ in { true } }
         return Fixture(s: s, source: source, sent: sent, poster: poster, done: done, capturer: capturer)
     }
 

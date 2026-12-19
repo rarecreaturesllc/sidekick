@@ -1,5 +1,5 @@
 {
-  "about": "Keys that close, quit or delete (closes) and keys that run or send a line (submits), with the keys already held. The client binds them to the app a request names (Command.isDestructiveKey) and the brain's gate confirms them (safety/gate.py): both are tested against this one table.",
+  "about": "Keys that close, quit or delete (closes) and keys that run or send a line (submits), with the keys already held. The client binds them to the app a request names (Command.isDestructiveKey) and the brain's gate confirms them (safety/gate.py): both are tested against this one table. \"gate\": false marks keys only the client binds.",
   "cases": [
     {"verb": "press", "keys": ["cmd", "w"], "held": [], "closes": true, "submits": false},
     {"verb": "press", "keys": ["cmd", "q"], "held": [], "closes": true, "submits": false},
@@ -26,7 +26,6 @@
     {"verb": "press", "keys": ["cmd", "d"], "held": [], "closes": false, "submits": false},
     {"verb": "press", "keys": ["shift", "d"], "held": [], "closes": false, "submits": false},
     {"verb": "press", "keys": ["m"], "held": [], "closes": false, "submits": false},
-    {"verb": "press", "keys": ["control", "k"], "held": [], "closes": false, "submits": false},
     {"verb": "press", "keys": ["space"], "held": [], "closes": false, "submits": false},
     {"verb": "press", "keys": ["tab"], "held": [], "closes": false, "submits": false},
     {"verb": "press", "keys": ["escape"], "held": [], "closes": false, "submits": false},
@@ -65,6 +64,18 @@
     {"verb": "type", "text": "w", "held": ["cmd"], "closes": false, "submits": false},
     {"verb": "el_type", "text": "hello", "held": [], "closes": false, "submits": false},
     {"verb": "el_type", "text": "hello\n", "held": [], "closes": false, "submits": true},
-    {"verb": "el_type", "text": "a\u2028b", "held": [], "closes": false, "submits": true}
+    {"verb": "el_type", "text": "a\u2028b", "held": [], "closes": false, "submits": true},
+    {"verb": "press", "keys": ["control", "d"], "held": [], "closes": true, "submits": false, "gate": false},
+    {"verb": "press", "keys": ["control", "h"], "held": [], "closes": true, "submits": false, "gate": false},
+    {"verb": "press", "keys": ["control", "k"], "held": [], "closes": true, "submits": false, "gate": false},
+    {"verb": "press", "keys": ["control", "w"], "held": [], "closes": true, "submits": false, "gate": false},
+    {"verb": "press", "keys": ["control", "u"], "held": [], "closes": true, "submits": false, "gate": false},
+    {"verb": "press", "keys": ["control", "c"], "held": [], "closes": true, "submits": false, "gate": false},
+    {"verb": "press", "keys": ["rightcontrol", "u"], "held": [], "closes": true, "submits": false, "gate": false},
+    {"verb": "press", "keys": ["k"], "held": ["control"], "closes": true, "submits": false, "gate": false},
+    {"verb": "hold", "key": "c", "held": ["control"], "closes": true, "submits": false, "gate": false},
+    {"verb": "press", "keys": ["control", "a"], "held": [], "closes": false, "submits": false},
+    {"verb": "press", "keys": ["control", "e"], "held": [], "closes": false, "submits": false},
+    {"verb": "press", "keys": ["option", "d"], "held": [], "closes": false, "submits": false}
   ]
 }

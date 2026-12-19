@@ -137,10 +137,12 @@ public enum Command: Equatable, Sendable {
     }
 
     /// cmd+w or cmd+q (with any other modifiers), delete or forward delete
-    /// (with any modifiers), as a press or a key hold.
+    /// (with any modifiers), or control with d, h, k, w, u or c (deleting
+    /// and interrupting in terminals and text fields), as a press or a key hold.
     public func closesOrDeletes(held: [String] = []) -> Bool {
         let keys = keysDown(held: held)
         return !keys.isDisjoint(with: ["delete", "forwarddelete"]) || (keys.contains("cmd") && !keys.isDisjoint(with: ["w", "q"]))
+            || (keys.contains("control") && !keys.isDisjoint(with: ["d", "h", "k", "w", "u", "c"]))
     }
 
     /// Runs or sends a line: Return, control+m or control+j (a carriage

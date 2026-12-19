@@ -46,19 +46,39 @@ public struct FrontApp: Equatable, Sendable {
             AXUIElementSetMessagingTimeout(window, 0.1)
             return window
         }
+        // A sheet is a child of its window with the role AXSheet (there is no
+        // "AXSheets" attribute); a dialog becomes the focused window itself.
         func noSheet(_ window: AXUIElement) -> Bool {
             var raw: AnyObject?
-            switch AXUIElementCopyAttributeValue(window, "AXSheets" as CFString, &raw) {
-            case .noValue, .attributeUnsupported: return true
-            case .success: return (raw as? [AXUIElement])?.isEmpty == true
-            default: return false
+            let read = AXUIElementCopyAttributeValue(window, kAXChildrenAttribute as CFString, &raw)
+            let roles = (raw as? [AXUIElement])?.map { child -> String? in
+                var role: AnyObject?
+                AXUIElementSetMessagingTimeout(child, 0.1)
+                guard AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role) == .success else { return nil }
+                return role as? String
             }
+            return clearOfSheets(read, roles: roles)
         }
         guard let window = focused(), noSheet(window) else { return nil }
         let held = WindowRef(window)
         return {
             guard let now = focused() else { return false }
             return CFEqual(now, held.window) && noSheet(now)
+        }
+    }
+}
+
+extension FrontApp {
+    /// A window's children read back (`read`, and each child's role, nil
+    /// when unreadable): true only when none is a sheet. A window that
+    /// cannot be read, or a child whose role cannot be, counts as covered.
+    static func clearOfSheets(_ read: AXError, roles: [String?]?) -> Bool {
+        switch read {
+        case .noValue: return true
+        case .success:
+            guard let roles else { return false }
+            return roles.allSatisfy { $0 != nil && $0 != kAXSheetRole as String }
+        default: return false
         }
     }
 }

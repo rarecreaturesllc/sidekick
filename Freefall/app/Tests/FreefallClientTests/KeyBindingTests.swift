@@ -93,7 +93,7 @@ extension SampleStallTests {
         #expect(typed() == 3)
         #expect(f.note("c1").hasPrefix("front_changed"), "\(f.note("c1"))")
         // The host's action trace says where the keys were bound and what was in front.
-        #expect(f.note("c1").hasSuffix("bound 100 front 200 ax none · posted 3"), "\(f.note("c1"))")
+        #expect(f.note("c1").hasSuffix("bound 100 front 200 ax 100 · posted 3"), "\(f.note("c1"))")
         #expect(c1?.observed?["detail"] == .string(ClientSession.frontChanged))
     }
 
@@ -281,5 +281,83 @@ extension SampleStallTests {
                                   changedRect: [], cropped: false, windows: nil, captured: 0)
         #expect(f.s.frameMeta(frame, front: Self.finder).front_app == "Finder")
         #expect(f.s.frameMeta(frame, front: nil).front_app == nil)
+    }
+}
+
+/// Review of 8369799: close, quit and delete keys need a focus answer and
+/// the window focused for their frame, with or without an approval.
+extension SampleStallTests {
+    @Test func aCloseKeyNeedsAFocusAnswerAndPlainKeysDoNot() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.frontApp = { Self.finder }
+        f.s.focusedPID = { nil }
+        f.frame(1, changed: [0, 0, 400, 250])
+        f.deliver("c1", "press cmd+w", frame: 1)
+        let c1 = await waitFor(f, "c1")
+        #expect(c1?.error == "stale_target" && f.note("c1").hasPrefix("front_changed:focus_unknown"), "\(f.note("c1"))")
+        f.deliver("c2", "press delete", frame: 1)
+        #expect(await waitFor(f, "c2")?.error == "stale_target")
+        #expect(f.poster.log.isEmpty)
+        f.deliver("c3", "press a", frame: 1)
+        #expect(await waitFor(f, "c3")?.ok == true, "\(f.note("c3"))")
+    }
+
+    /// No approval needed: the window focused when the frame went out is the
+    /// one a close or delete key may act on.
+    @Test func aCloseKeyActsOnlyInTheWindowFocusedForItsFrame() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.frontApp = { Self.finder }
+        let still = Box(true)
+        f.s.focusedWindow = { _ in { still.value } }
+        f.frame(1, changed: [0, 0, 400, 250])
+        still.value = false  // another window of the same app, or a sheet
+        f.deliver("c1", "press cmd+w", frame: 1)
+        let c1 = await waitFor(f, "c1")
+        #expect(c1?.error == "stale_target" && f.note("c1").hasPrefix("front_changed:window"), "\(f.note("c1"))")
+        // Plain keys do not depend on the window.
+        f.deliver("c2", "press a", frame: 1)
+        #expect(await waitFor(f, "c2")?.ok == true)
+        let posted = f.poster.log.count
+        still.value = true
+        f.deliver("c3", "press cmd+w", frame: 1)
+        #expect(await waitFor(f, "c3")?.ok == true, "\(f.note("c3"))")
+        #expect(f.poster.log.count > posted)
+        // A frame whose window could not be read refuses them.
+        f.s.focusedWindow = { _ in nil }
+        f.frame(2, changed: [])
+        f.deliver("c4", "press forwarddelete", frame: 2)
+        #expect(await waitFor(f, "c4")?.error == "stale_target")
+    }
+
+    /// The app recorded with a frame is read when it goes out: an app that
+    /// came forward around its capture makes that record doubtful.
+    @Test func keysOnAFrameCapturedAroundAnAppSwitchAreRefused() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.frontApp = { Self.finder }
+        f.s.noteActivation(at: f.s.clock.now())
+        f.frame(1, changed: [0, 0, 400, 250])
+        f.deliver("c1", "press a", frame: 1)
+        let c1 = await waitFor(f, "c1")
+        #expect(c1?.error == "stale_target" && f.note("c1").hasPrefix("front_changed:activation"), "\(f.note("c1"))")
+        #expect(f.poster.log.isEmpty)
+        try await Task.sleep(for: .milliseconds(Int(ClientSession.activationSlack * 1000) + 50))
+        f.frame(2, changed: [])
+        f.deliver("c2", "press a", frame: 2)
+        #expect(await waitFor(f, "c2")?.ok == true, "\(f.note("c2"))")
+    }
+
+    /// A sheet is a child with the role AXSheet; unreadable means covered.
+    @Test func aWindowIsClearOnlyWhenNoChildIsASheet() {
+        #expect(FrontApp.clearOfSheets(.success, roles: ["AXButton", "AXToolbar", "AXGroup"]))
+        #expect(FrontApp.clearOfSheets(.success, roles: []))
+        #expect(FrontApp.clearOfSheets(.noValue, roles: nil))
+        #expect(!FrontApp.clearOfSheets(.success, roles: ["AXButton", "AXSheet"]))
+        #expect(!FrontApp.clearOfSheets(.success, roles: ["AXButton", nil]))
+        #expect(!FrontApp.clearOfSheets(.success, roles: nil))
+        #expect(!FrontApp.clearOfSheets(.cannotComplete, roles: nil))
+        #expect(!FrontApp.clearOfSheets(.apiDisabled, roles: nil))
     }
 }
