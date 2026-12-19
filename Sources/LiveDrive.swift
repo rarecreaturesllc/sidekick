@@ -508,32 +508,30 @@ extension LiveController {
         completeTurn(id, outcome: "Unverified dependency", message: "Check the previous step before changing anything.")
         return
       }
-      // Consent applies to one clipboard generation. Never load the contents.
+      // A paste request applies to one clipboard generation. Never load the contents.
       let approvedPaste = action == .edit(.paste) ? NSPasteboard.general.changeCount : nil
-      if action.descriptor.risk == .sensitive {
-        if case .runRecipe(let label) = action {
-          guard actions.count == 1, pinned == nil, validDrive(id) else {
-            completeTurn(id, outcome: "Scope mismatch", message: "Request a single approved build or test.")
-            return
-          }
-          await runRecipe(label, id: id)
+      if case .runRecipe(let label) = action {
+        guard actions.count == 1, pinned == nil, validDrive(id) else {
+          completeTurn(id, outcome: "Scope mismatch", message: "Request a single approved build or test.")
           return
         }
-        if action.needsForeground {
-          let binding = await native.bindFront()
-          guard binding != nil, binding?.pid == target?.processIdentifier else {
-            completeTurn(id, outcome: "No stable target", message: "Focus the exact item or text field first.")
-            return
-          }
-        }
-        guard validDrive(id), await review(title: "Allow this Live action?",
-          detail: action.reviewText(target?.localizedName), accept: "Allow once", id: id) else {
-          completeTurn(id, outcome: "Declined", message: "Cancelled", suspected: false)
+        await runRecipe(label, id: id)
+        return
+      }
+      // No prompt: the owner asked for it. An action with no spoken undo first
+      // shows what it is about to do for a moment; "stop" or Esc cancels it.
+      if let notice = action.notice, LiveGuard.noticeSeconds > 0 {
+        showAction(notice)
+        let shown = guardrail.clock.now()
+        try? await Task.sleep(for: .seconds(LiveGuard.noticeSeconds))
+        guard operationID == id, !Task.isCancelled else { return }
+        if guardrail.escapedSince(shown) {
+          completeTurn(id, outcome: "Cancelled", message: "Cancelled", suspected: false)
           return
         }
       }
       // The user may be typing or pointing elsewhere. Act only in a pause,
-      // then check the approved app and bind its focus again. The action
+      // then check the target app and bind its focus again. The action
       // stops before its next event if they start again (LiveNative.Run);
       // one that posted nothing waits for the next pause.
       let deadline = ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
@@ -737,11 +735,13 @@ extension LiveAction {
     case .edit(.copy): return "Copying"
     case .edit(.paste): return "Pasting"
     case .edit(.save): return "Saving"
+    case .edit(.cut): return "Cutting"
     case .edit: return "Editing"
     case .findFile, .findOnPage, .webSearch: return "Searching"
     case .url: return "Opening page"
     case .window(.previousApp): return "Switching apps"
     case .window(.nextWindow), .window(.previousWindow): return "Switching windows"
+    case .window(.closeWindow): return "Closing window"
     case .window: return "Arranging windows"
     case .scroll: return "Scrolling"
     case .media(.brighter), .media(.dimmer): return "Adjusting display"
@@ -760,19 +760,15 @@ extension LiveAction {
     }
   }
 
-  func reviewText(_ app: String?) -> String {
-    let scope = app.map { " in " + $0 } ?? ""
+  /// The non-modal notice shown for `LiveGuard.noticeSeconds` before a
+  /// sensitive action with no spoken undo; nil runs it at once.
+  var notice: String? {
     switch self {
-    case .insert(let value): return "Insert text\(scope)\n\n" + value
-    case .replaceSelection(let value): return "Replace selected text\(scope) with\n\n" + value
-    case .screenshot: return "Save a screenshot of your display to your configured screenshot destination."
-    case .rename(let name): return "Rename the selected item\(scope) to “\(name)”."
-    case .newFolder(let name): return "Create a folder named “\(name)”\(scope)."
-    case .openProject(let path, let editor): return "Open \(path) in \(editor ?? "the default application")."
-    case .browser(.closeTab): return "Close the active tab\(scope)."
-    case .window(.closeWindow): return "Close the active window\(scope)."
-    case .edit(let edit): return "Use \(edit.rawValue)\(scope)."
-    default: return "\(descriptor.id)\(scope)"
+    case .window(.closeWindow): return "Closing window · say stop or press Esc"
+    case .edit(.save): return "Saving · say stop or press Esc"
+    case .rename: return "Renaming item · say stop or press Esc"
+    case .newFolder: return "Creating folder · say stop or press Esc"
+    default: return nil
     }
   }
 }

@@ -172,7 +172,7 @@ extension LiveNative {
     }
   }
 
-  /// Opaque, process-local proof of the target before an approval sheet.
+  /// Opaque, process-local proof of the target at dispatch.
   /// Never serialize its AX references or the document and selection fingerprints.
   struct Binding: @unchecked Sendable {
     let bundleID: String
@@ -299,7 +299,7 @@ extension LiveNative {
         let candidate = Target(app: app, id: id, root: root, window: window, focus: focus)
         guard focus?.isSecure != true, focus.map({ candidate.ownsFocus($0, requireWindow: false) }) != false
         else { throw Failure.denied("Protected or unrecognized focus") }
-        if let binding, !binding.matches(candidate) { throw Failure.denied("The approved window or field changed") }
+        if let binding, !binding.matches(candidate) { throw Failure.denied("The window or field changed") }
         return candidate
       }
       return snapshot != nil

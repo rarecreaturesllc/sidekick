@@ -129,7 +129,7 @@ blocks = {
     "// ROUTE": section(drive, "    var choiceOwner:", "    switch route {"),
     "// PERMISSION": section(body, "    let pinned = scope", "    var priorApp:"),
     "// INITIAL": section(body, "    var verified =", "\n"),
-    "// GUARD": section(body, "      if !verified &&", "      // Consent applies"),
+    "// GUARD": section(body, "      if !verified &&", "      // A paste request applies"),
     "// OUTCOME": section(body, "      switch result.status {", "      priorApp ="),
 }
 for name, code in blocks.items():

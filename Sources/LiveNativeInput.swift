@@ -192,7 +192,7 @@ extension LiveNative {
     if op == .closeTab {
       guard let before, before.tabs.count > 1,
         run.initialBinding.map({ $0.selectedTab == before.selected }) != false
-      else { throw Failure.denied("Check the approved tab and keep another tab open") }
+      else { throw Failure.denied("Keep another tab open and the same tab selected") }
     }
     // Back and Forward change the selected tab's document: its page before
     // the key, to compare with after it. Only a page that finished loading:
@@ -440,7 +440,7 @@ extension LiveNative {
                                               current: @autoclosure () -> Int) throws -> Int? {
     switch op {
     case .paste:
-      guard let approvedPaste, approvedPaste == current() else { throw Failure.denied("Review the clipboard again") }
+      guard let approvedPaste, approvedPaste == current() else { throw Failure.denied("The clipboard changed. Say paste again.") }
       return approvedPaste
     case .copy, .cut: return current()
     default: return nil

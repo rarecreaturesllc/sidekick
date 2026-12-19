@@ -158,6 +158,9 @@ struct LivePerformance: Codable, Sendable {
   /// the longest an action waits for that pause.
   static let pauseIdle = 0.5
   static let pauseLimit = 15.0
+  /// How long the notice before a sensitive action with no spoken undo stays
+  /// up (close window, save, rename, new folder). 0 removes the notice.
+  static let noticeSeconds = 1.5
   static let waitingForPause = "Waiting for you to pause"
   static let unfinishedWhileActive = "Task unfinished. Waiting for you to pause took too long."
   /// A native action stopped before its first event because the user was
@@ -168,6 +171,9 @@ struct LivePerformance: Codable, Sendable {
   static let partlyForUser = "You used the mouse or keyboard while Live acted, so it stopped part way. Check the app before trying again."
   let clock = SessionClock()
   private var lastInput = -Double.infinity
+  private var lastEscape = -Double.infinity
+  /// The user pressed Escape at or after `t` (session clock).
+  func escapedSince(_ t: Double) -> Bool { lastEscape >= t }
   /// Seconds since the user last used the mouse or keyboard (while the tap runs).
   var userIdle: Double { clock.now() - lastInput }
   /// The user used the mouse or keyboard within `pauseIdle`.
@@ -236,6 +242,9 @@ struct LivePerformance: Codable, Sendable {
     let device = UserInputTap(clock: clock)
     device.tolerance = .assistive
     device.agentBusy = { [weak self] in self?.takesInput() == true }
+    device.onEscape = { [weak self] in
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.lastEscape = self?.clock.now() ?? 0 } }
+    }
     device.onActivity = { [weak self, tapGeneration] input in
       guard let self, self.tapGeneration == tapGeneration else { return }
       self.lastInput = max(self.lastInput, input.time)
@@ -248,6 +257,7 @@ struct LivePerformance: Codable, Sendable {
     return device
   }
   func localEscapePressed(at time: TimeInterval) {
+    lastEscape = clock.now()
     guard canStop() else { localEscape.reset(); return }
     if localEscape.onEscape(at: time) {
       scheduleInterruption()
