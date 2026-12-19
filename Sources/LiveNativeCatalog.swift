@@ -6,6 +6,11 @@ enum LiveAppCatalog {
     "com.apple.systempreferences", "com.apple.Passwords", "com.apple.keychainaccess",
     "com.apple.CoreServicesUIAgent", "com.apple.installer", "com.apple.UserNotificationCenter",
   ]
+  /// Apps the Live planner's clicks and typing are refused in. The owner's
+  /// decision (0.2.41): System Settings is driven like any other app,
+  /// permission and security switches included. Native routes, screen
+  /// answers and app-window routes still use `protectedApps`.
+  static let plannerRefused = protectedApps.subtracting(["com.apple.systempreferences"])
   static let browsers: Set<String> = [
     "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "org.mozilla.firefox",
     "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "com.vivaldi.Vivaldi",

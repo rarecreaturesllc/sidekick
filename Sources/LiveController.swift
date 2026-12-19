@@ -267,8 +267,6 @@ import SwiftUI
   private var timeout: Task<Void, Never>?
   var approval: NSAlert?
   private var pending: String?
-  /// The request the planner is working on, for a refusal's hint (local only).
-  private var plannerRequest = ""
   private var pendingAfter: Double?
   private static let screenWait: Double = 4
   private var queue: [(text: String, id: UUID, spoken: Bool)] = []
@@ -485,12 +483,8 @@ import SwiftUI
     return "\(outcome): \(failureReason(verb: streak.verb, code: streak.code, count: streak.count)). Please try again."
   }
 
-  /// `request`: what the user asked. When it names a settings pane the
-  /// native route opens, say how to get there instead of only refusing.
-  static func protectedMessage(_ name: String, request: String = "") -> String {
-    let refusal = "I can’t click or type in \(name). Sidekick never controls protected apps like System Settings, Passwords or Keychain Access."
-    guard name == "System Settings", let pane = LiveRouter.settingsPane(mentionedIn: request) else { return refusal }
-    return refusal + " Say: open \(pane) settings"
+  static func protectedMessage(_ name: String) -> String {
+    "I can’t click or type in \(name). Sidekick never controls protected apps like Passwords or Keychain Access."
   }
 
   /// A protected app the planner's input would land in. Pointer input
@@ -500,7 +494,7 @@ import SwiftUI
   nonisolated static func protectedApp(at points: [CGPoint]) -> String? {
     func name(_ pid: pid_t) -> String? {
       let app = NSRunningApplication(processIdentifier: pid)
-      return LiveAppCatalog.protectedApps.contains(app?.bundleIdentifier ?? "") ? (app?.localizedName ?? "this app") : nil
+      return LiveAppCatalog.plannerRefused.contains(app?.bundleIdentifier ?? "") ? (app?.localizedName ?? "this app") : nil
     }
     guard !points.isEmpty else {
       // Waits at most 0.1 s and sets no timeout on the system-wide element
@@ -1173,7 +1167,7 @@ import SwiftUI
       if result.error == "protected_app" {
         // Never driven: say so at once instead of letting the planner retry.
         let name = result.localNote.map { String($0.dropLast(" is protected".count)) } ?? "that app"
-        self.end(Self.protectedMessage(name, request: self.plannerRequest), outcome: "Protected app")
+        self.end(Self.protectedMessage(name), outcome: "Protected app")
         return
       }
       if let streak = self.failureStreak, streak.count >= Self.repeatedFailureLimit {
@@ -1245,7 +1239,6 @@ import SwiftUI
     pendingAfter = nil
     timeout?.cancel()
     self.pending = nil
-    plannerRequest = pending
     // Destructive keys from the planner post only while an app this request names is in front.
     client.requestApp = Self.namedApp(in: pending, running: NSWorkspace.shared.runningApplications.compactMap {
       guard $0.activationPolicy == .regular, let id = $0.bundleIdentifier else { return nil }
@@ -2194,13 +2187,15 @@ extension LiveController {
     // An overlay of an unprotected app at a high layer is skipped, not trusted.
     let float = [window(safari, CGRect(x: 0, y: 0, width: 300, height: 300), layer: 3)] + windows
     precondition(windowOwner(at: CGPoint(x: 100, y: 100), windows: float, me: me, isProtected: isProtected) == settings)
-    precondition(protectedMessage("System Settings", request: "turn on wifi").hasSuffix("Say: open Wi-Fi settings"))
-    precondition(protectedMessage("System Settings", request: "what is this about").hasSuffix("Keychain Access."))
-    precondition(protectedMessage("System Settings", request: "open about in settings").hasSuffix("Say: open About settings"))
-    precondition(protectedMessage("Passwords", request: "turn on bluetooth").hasSuffix("Keychain Access."))
-    precondition(LiveRouter.settingsPane(mentionedIn: "Change my Privacy & Security options") == "Privacy & Security")
-    precondition(LiveRouter.settingsPane(mentionedIn: "set the date and time") == "Date & Time")
-    precondition(LiveRouter.settingsPane(mentionedIn: "make the text bigger") == nil)
+    precondition(protectedMessage("Passwords") == "I can’t click or type in Passwords. Sidekick never controls protected apps like Passwords or Keychain Access.")
+    // The owner's decision: the planner drives System Settings like any other
+    // app. Passwords, Keychain Access and system prompts stay refused.
+    precondition(!LiveAppCatalog.plannerRefused.contains("com.apple.systempreferences"))
+    precondition(LiveAppCatalog.protectedApps.contains("com.apple.systempreferences"))
+    for id in ["com.apple.Passwords", "com.apple.keychainaccess", "com.apple.SecurityAgent", "com.apple.loginwindow"] {
+      precondition(LiveAppCatalog.plannerRefused.contains(id), id)
+    }
+    precondition(LiveAppCatalog.plannerRefused.count == LiveAppCatalog.protectedApps.count - 1)
     print("Live protected window checks passed")
   }
 }
