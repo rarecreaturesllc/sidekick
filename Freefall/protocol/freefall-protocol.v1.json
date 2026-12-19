@@ -451,7 +451,10 @@
                                    "keys": {"type": "array", "items": {"type": "string"}},
                                    "score": {"type": ["number", "null"]}, "role": {"type": "string"},
                                    "names": {"type": "array", "items": {"type": "string", "maxLength": 500}},
-                                   "dialog": {"type": "string", "maxLength": 2000}, "in_dialog": {"type": "boolean"}}}}
+                                   "dialog": {"type": "string", "maxLength": 2000}, "in_dialog": {"type": "boolean"},
+                                   "unreadable": {"type": "boolean"}, "money": {"type": "boolean"},
+                                   "credentials": {"type": "boolean"}, "destructive": {"type": "boolean"},
+                                   "discard": {"type": "boolean"}}}}
       },
       "examples": [{"cmd_id": "0001", "risk": 0.1, "outcome": "allow", "reason": "low risk"},
                    {"cmd_id": "0003", "risk": 0.2, "outcome": "confirm", "reason": "target is button \"Send\"",

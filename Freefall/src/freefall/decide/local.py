@@ -42,9 +42,46 @@ RISKY = re.compile(
 RISKY_TARGET = re.compile(
     r"\b(subscrib(?:e|es|ing)|donat(?:e|es|ing|ions?)|orders?|ordering|tip(?:s|ping)?|withdraw(?:s|ing|als?)?|"
     r"cash(?:ing)?\s+out|venmo|zelle|upgrad(?:e|es|ing)|totals?|charg(?:e|es)|"
-    r"sign(?:s|ing)?[\s-]*out|log(?:s|ging)?[\s-]*out|logout|signout)\b|[$€£¥]\s?\d",
+    r"sign(?:s|ing)?[\s-]*out|log(?:s|ging)?[\s-]*out|logout|signout|"
+    # System and history moves no request unlocks in 0.2.41.
+    r"shut\s*down|restart|force\s+quit|erase|clear\s+history|leave\s+group|unsend)\b|[$€£¥]\s?\d|"
+    # Buttons that throw away work: Don't Save, Discard, Replace, Revert...
+    r"^\s*(?:don['’]?t\s+save|discard(?:\s+changes)?|replace|revert|overwrite|delete\s+immediately|"
+    r"ne\s+pas\s+enregistrer|nicht\s+sichern|no\s+guardar|verwerfen|descartar|remplacer|ersetzen|reemplazar)\b",
     re.I,
 )
+# The flags the gate puts on a target or a Return field's part, read over
+# every name and the dialog text in all `readings` (normalized, lookalike
+# letters folded: "Раутеnt" is payment). Either side refusing is enough.
+MONEY = re.compile(
+    r"\b(dollars?|euros?|pounds?|bucks?|cents?|money|funds?|cash|debit(?:s|ed)?|credit(?:s|ed)?|invoices?|"
+    r"bill(?:s|ed|ing)?|fees?|prices?|costs?|paid|pay(?:s|ing|ments?|able|out|outs)?|wire[sd]?|remit\w*|"
+    r"bitcoin|btc|eth|crypto\w*|wallets?|amounts?|buy(?:s|ing)?|purchas\w*|checkout|orders?|tips?|totals?|charg(?:e|es|ed)|"
+    r"subscri\w*|donat\w*|withdraw\w*|transfer\w*|venmo|zelle|paypal|refund\w*|balance|card\s+number|"
+    r"überweis\w*|zahlen|zahlung\w*|bezahl\w*|pagar|pago\w*|payer|paiement\w*|оплат\w*|платеж\w*|"
+    r"(?:usd|eur|gbp|cad|aud|inr|jpy|chf|cny|mxn|brl)\s?\d[\d,.]*)\b|"
+    r"\d[\d,.]*\s?(?:usd|eur|gbp|cad|aud|inr|jpy|chf|cny|mxn|brl)\b|支付|付款|转账|轉帳",
+    re.I,
+)
+# 1,200.00 or 12.50: an amount, read only in a dialog whose button sends,
+# submits or confirms.
+MONEY_SHAPE = re.compile(r"\b\d{1,3}(?:[,.\u202f ]\d{3})+(?:[.,]\d{2})?\b|\b\d+[.,]\d{2}\b")
+SENDS_OR_CONFIRMS = re.compile(
+    r"\b(send|submit|confirm|ok|okay|yes|continue|pay|transfer|approve|accept|done|next|proceed)\b", re.I)
+CREDENTIALS = re.compile(
+    r"\b(passwords?|passcodes?|passphrases?|credentials?|sign[\s-]*in|log[\s-]*in|logins?|api\s+keys?|"
+    r"secret\s+keys?|private\s+keys?|one[\s-]time\s+(?:code|password)|verification\s+code|otp|2fa)\b", re.I)
+# In a text field's names only: "PIN", "CVV", a placeholder shaped like a card.
+CREDENTIAL_FIELD = re.compile(
+    r"\b(pin|cvv2?|cvc2?|security\s+code|card\s+number|card\s+no|expiry|expiration)\b|"
+    r"\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,4}|(?:[•*x]{4}[ -]?){3}", re.I)
+DESTRUCTIVE = re.compile(
+    r"\b(shut\s*down|restart|force\s+quit|log\s*out|sign\s*out|erase|clear\s+history|leave\s+group|unsend|"
+    r"delete\s+(?:my\s+|your\s+|the\s+)?accounts?|delete\s+all|remove\s+all|delete\s+everything|"
+    r"empty\s+(?:the\s+)?trash|permanently|factory|reset|wipe|format|uninstall\w*)\b", re.I)
+DISCARD = re.compile(
+    r"^\s*(?:don['’]?t\s+save|discard(?:\s+changes)?|replace|revert|overwrite|delete\s+immediately|"
+    r"ne\s+pas\s+enregistrer|nicht\s+sichern|no\s+guardar|verwerfen|descartar|remplacer|ersetzen|reemplazar)\b", re.I)
 # Button names that back out of a dialog. A button in a dialog whose text is
 # risky ("Delete Report 12? This cannot be undone.") asks unless it is one of
 # these; a name that is itself risky ("Cancel subscription") still asks.
@@ -193,12 +230,18 @@ def strip_marks(text: str) -> str:
 _MARKED_SAFE = re.compile(r"\bpagó\b")
 
 
+# The italic reading: Cyrillic т, н, п and и pass for m, n, n and u
+# ("Раутеnt" is payment), the rest as in _LOOKALIKES.
+_LOOKALIKES_ITALIC = {**_LOOKALIKES, ord("т"): "m", ord("н"): "n", ord("п"): "n", ord("и"): "u"}
+
+
 def readings(text: str) -> list[str]:
     """`text` the four ways `risky` reads it: normalized, without combining
     marks, and both with Cyrillic and Greek lookalike letters taken as Latin."""
     n = normalize(text)
     s = strip_marks(n)
-    return [n, s, n.translate(_LOOKALIKES), s.translate(_LOOKALIKES)]
+    return [n, s, n.translate(_LOOKALIKES), s.translate(_LOOKALIKES),
+            n.translate(_LOOKALIKES_ITALIC), s.translate(_LOOKALIKES_ITALIC)]
 
 
 def _match(text: str, target: bool = False) -> bool:
@@ -228,6 +271,31 @@ def risky(text: str, target: bool = False) -> bool:
         if _match(t, target) or _match(t.translate(_LOOKALIKES), target):
             return True
     return False
+
+
+def _any(pattern: re.Pattern, text: str) -> bool:
+    return any(pattern.search(r) for r in readings(_CAMEL.sub(" ", text).replace("_", " ")))
+
+
+def money(text: str) -> bool:
+    """Money in `text`: a word for it (in any reading) or any currency sign."""
+    return any(unicodedata.category(ch) == "Sc" for ch in text) or _any(MONEY, text)
+
+
+def part_flags(names: list[str], dialog: str, field: bool) -> dict:
+    """The gate's own classes for a target or a Return field: `money`,
+    `credentials`, `destructive` over every name and the dialog text, and
+    `discard` (a button that throws work away) over the names. `field`: a
+    text input, whose PIN, CVV or card-shaped placeholder counts."""
+    texts = list(names) + ([dialog] if dialog else [])
+    sends = any(_any(SENDS_OR_CONFIRMS, n) for n in names)
+    return {
+        "money": any(money(t) for t in texts) or bool(dialog and sends and MONEY_SHAPE.search(dialog)),
+        "credentials": any(_any(CREDENTIALS, t) for t in texts)
+        or (field and any(_any(CREDENTIAL_FIELD, n) for n in names)),
+        "destructive": any(_any(DESTRUCTIVE, t) for t in texts),
+        "discard": any(_any(DISCARD, n) for n in names),
+    }
 
 
 def imperative(text: str) -> bool:

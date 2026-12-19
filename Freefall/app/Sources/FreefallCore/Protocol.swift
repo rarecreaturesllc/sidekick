@@ -611,6 +611,12 @@ public struct SafetyPart: Codable, Equatable, Sendable {
     public var names: [String]?
     public var dialog: String?
     public var in_dialog: Bool?
+    /// The gate's own classes of every name and the whole dialog text.
+    public var unreadable: Bool?
+    public var money: Bool?
+    public var credentials: Bool?
+    public var destructive: Bool?
+    public var discard: Bool?
 }
 
 public struct ConfirmRequest: Codable, Equatable, Sendable {

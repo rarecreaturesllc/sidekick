@@ -75,7 +75,7 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky
+from ..decide.local import BACKS_OUT, LocalDecider, normalize, part_flags, readings, risky
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -601,15 +601,20 @@ NAME_CAP = 500
 DIALOG_CAP = 2000
 # Buttons that accept whatever a dialog says. Under a dialog whose text could
 # not be read they ask; Cancel, Close, Not now, Later and Back do not.
-GENERIC_CONFIRM = re.compile(
-    r"^(confirm|continue|ok|okay|yes|allow|accept|install|discard|proceed|next|done|agree|i agree)$", re.I
-)
-# Dialog text that takes money without a risk word: OK or Continue under
-# "Your card will be charged" pays. Dialog text only: these name ordinary
-# buttons and fields ("Cards", "Billing") elsewhere.
-DIALOG_MONEY = re.compile(
-    r"(?i)\b(cards?|charged|billed|billing|renews?|renewal|subscriptions?|free trial|trial|credit|debit|wallet|"
-    r"price|fee|fees|refund|balance|account number|routing number)\b|[$€£¥]"
+def merged_flags(names: list[str], dialog: str, field: bool) -> dict:
+    """`part_flags` of the names (as a field's when `field`) and of the
+    dialog, and an amount under a send or confirm button."""
+    own, around = part_flags(names, "", field), part_flags(names, dialog, False)
+    return {k: own[k] or around[k] for k in own}
+
+
+# The buttons that run under a dialog whose text could not be read: those
+# that back out (not Don't Save, which throws work away).
+UNREAD_BACKS_OUT = re.compile(
+    r"^(cancel|close|not now|later|back|keep\b.*|dismiss|no|never mind|"
+    r"cancelar|cerrar|annuler|fermer|non|abbrechen|schließen|nein|fechar|não|отмена|закрыть|нет|"
+    r"取消|关闭|關閉|否|キャンセル|閉じる|いいえ|취소|닫기)$",
+    re.I,
 )
 CLOSE_REASON = "quits or closes"
 
@@ -1864,25 +1869,36 @@ class SafetyGate:
         the full text of the dialog or sheet it sits in (2000), and whether
         it sits in one whose text could not be read. `text` is the reason.
         A button in a dialog always carries the dialog, whatever its name."""
-        if under and risky(under, target=True):
-            return {"kind": "target", "role": "", "names": [under[:NAME_CAP]], "dialog": "", "in_dialog": False,
-                    "text": f"target is {under}"}
+        if under:
+            flags = part_flags([under], "", False)
+            if risky(under, target=True) or any(flags.values()):
+                return {"kind": "target", "role": "", "names": [under[:NAME_CAP]], "dialog": "", "in_dialog": False,
+                        "unreadable": False, **flags, "text": f"target is {under}"}
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
             dialog = element_dialog(el)
             layered = el.get("layer") in ("sheet", "dialog")
             name = element_name(el)
+            # Text at the client's cap may have been cut: unread, like none.
+            unreadable = (layered or bool(dialog)) and (not dialog or len(dialog) >= DIALOG_CAP)
+            own = part_flags(names, "", str(el.get("role") or "") in TEXT_INPUT_ROLES)
+            around = part_flags([], dialog, False)
+            flags = merged_flags(names, dialog, str(el.get("role") or "") in TEXT_INPUT_ROLES)
+            # Flags read the full names; a name cut at NAME_CAP still carries them.
             part = {"kind": "target", "role": element_role(el), "names": [n[:NAME_CAP] for n in names],
-                    "dialog": dialog[:DIALOG_CAP], "in_dialog": bool(dialog) or layered}
+                    "dialog": dialog[:DIALOG_CAP], "in_dialog": bool(dialog) or layered, "unreadable": unreadable,
+                    **flags}
             where = (f" in dialog {quote(dialog[:80])}" if dialog
                      else " in a dialog whose text could not be read" if layered else "")
             part["text"] = f"target is {element_describe(el)}{where}"
-            if any(risky(n, target=True) for n in names):
+            if any(risky(n, target=True) for n in names) or any(own.values()):
                 return part
-            if dialog and (risky(dialog, target=True) or DIALOG_MONEY.search(dialog)) and not BACKS_OUT.match(name):
+            sends = part_flags(names, dialog, False)  # an amount under a send or confirm button
+            if dialog and (risky(dialog, target=True) or sends["money"] or around["credentials"]
+                           or around["destructive"]) and not BACKS_OUT.match(name):
                 return part
-            if layered and not dialog and GENERIC_CONFIRM.match(name):
-                # A confirm button over text nobody could read: unknown.
+            if unreadable and not UNREAD_BACKS_OUT.match(name):
+                # Any button but one that backs out, over text nobody could read.
                 return part
         return None
 
@@ -2032,10 +2048,13 @@ class SafetyGate:
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
+                    dialog = element_dialog(field)
+                    layered = bool(dialog) or field.get("layer") in ("sheet", "dialog")
                     part = {"kind": "return_field", "role": element_role(field),
                             "names": [n[:NAME_CAP] for n in element_names(field)],
-                            "dialog": element_dialog(field)[:DIALOG_CAP],
-                            "in_dialog": bool(element_dialog(field)) or field.get("layer") in ("sheet", "dialog")}
+                            "dialog": dialog[:DIALOG_CAP], "in_dialog": layered,
+                            "unreadable": layered and (not dialog or len(dialog) >= DIALOG_CAP),
+                            **merged_flags(element_names(field), dialog, True)}
                 elif self.live and self.platform == "macos":
                     # A role, name or identifier cannot prove native ownership.
                     # Only the existing editor newline exemption survives here.

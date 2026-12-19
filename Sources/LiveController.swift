@@ -274,6 +274,8 @@ import SwiftUI
   /// The owner's own words for the request the planner works on: a line
   /// with an effect he must ask for runs only if they name it (LiveIntent).
   private var ownerWords = ""
+  /// A cmd+q already approved for this request: one quit per request.
+  private var quitApproved = false
   private var pending: String?
   private var pendingAfter: Double?
   private static let screenWait: Double = 4
@@ -849,6 +851,7 @@ import SwiftUI
     }
     requestFront = arrival
     ownerWords = value
+    quitApproved = false
     if !demo && routeLive(value, route: route, request: request, routeMS: routeMS, heardIn: arrival,
                           allowChatChoice: builtIn && fromSpeech && !queued) { return }
     beginPlanner(value)
@@ -1206,7 +1209,7 @@ import SwiftUI
       // Sent just before the gate asks about the same line.
       if event.outcome == "confirm" {
         // For the trace: the line without its text, and the gate's reason.
-        let why = [event.command ?? "?", event.reason ?? "no reason"].joined(separator: " · ")
+        let why = ([event.command ?? "?"] + (event.parts ?? []).map(Self.traced)).joined(separator: " · ")
         self.asked = (event.cmd_id, event.parts.map(Self.intentParts), String(why.prefix(240)))
       }
       if event.withdrawn == true { self.trace("Action withdrawn", "Planner did not send the action", suspected: true) }
@@ -1434,6 +1437,9 @@ import SwiftUI
     /// The field's own title, description, placeholder, help and id: a
     /// card or password field is refused whatever he asked.
     var names: [String] = []
+    /// The whole text of a dialog, sheet or web modal around the field (nil
+    /// when there is none; empty when it could not be read whole).
+    var dialog: String?
 
     static func read(app: NSRunningApplication, bundle: String, classify: Bool) -> ReturnTarget? {
       let deadline = ProcessInfo.processInfo.systemUptime + 0.25
@@ -1488,7 +1494,35 @@ import SwiftUI
       }
       let routine = classify && field.pid == pid && ElementContext.layer(role: role, subrole: subrole) == nil
         && recognized(field, role: reported, window: window, bundle: bundle, pid: pid, deadline: deadline)
-      return ReturnTarget(window: window, field: field, role: reported, routine: routine, names: names)
+      return ReturnTarget(window: window, field: field, role: reported, routine: routine, names: names,
+                          dialog: dialogAround(field, deadline: deadline))
+    }
+
+    /// The dialog, sheet or web modal (role=dialog) the field sits in, read
+    /// whole: nil when there is none within 64 parents; empty when its text
+    /// runs past 300 nodes or the deadline, so it counts as unreadable.
+    private static func dialogAround(_ field: AXNode, deadline: Double) -> String? {
+      var node = field.parent.map(LiveNative.Target.bounded)
+      for _ in 0..<64 {
+        guard let a = node else { return nil }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return "" }
+        let role = a.role, own = a.title.isEmpty ? a.label : a.title
+        if ElementContext.isDialog(role: role, subrole: a.subrole, title: own) {
+          var texts: [String] = [], stack = Array(a.children.reversed()), seen = 0
+          while let next = stack.popLast() {
+            seen += 1
+            guard seen <= 300, ProcessInfo.processInfo.systemUptime < deadline else { return "" }
+            let n = LiveNative.Target.bounded(next)
+            if ElementContext.isSecure(role: n.role, subrole: n.subrole) { continue }
+            if n.role == "AXStaticText", let v = n.value, !v.isEmpty { texts.append(v) }
+            stack.append(contentsOf: n.children.reversed())
+          }
+          return ElementContext.dialogText(title: own, texts: texts, limit: .max)
+        }
+        if role == "AXWindow" || role == "AXApplication" { return nil }
+        node = a.parent.map(LiveNative.Target.bounded)
+      }
+      return nil
     }
 
     private static func recognized(_ field: AXNode, role: String, window: AXNode, bundle: String,
@@ -1547,10 +1581,24 @@ import SwiftUI
     }
   }
 
+  /// One part for a Declined trace (it reaches Send Debug Logs): its kind,
+  /// rule and keys, or a target's role and the first 24 characters of its
+  /// own name. Never dialog text.
+  static func traced(_ part: SafetyPart) -> String {
+    let flags = [("money", part.money), ("credentials", part.credentials), ("destructive", part.destructive),
+                 ("discard", part.discard), ("unreadable", part.unreadable)].filter { $0.1 == true }.map(\.0)
+    var out = [part.kind, part.rule, part.keys?.joined(separator: "+")].compactMap { $0 }
+    if ["target", "return_field"].contains(part.kind) {
+      out += [part.role ?? "", "\"" + String((part.names?.first ?? "").prefix(24)) + "\""]
+    }
+    return (out + flags).joined(separator: " ")
+  }
+
   static func intentParts(_ parts: [SafetyPart]) -> [LiveIntent.Part] {
     parts.map {
       LiveIntent.Part(kind: $0.kind, rule: $0.rule, keys: $0.keys, score: $0.score, role: $0.role, names: $0.names,
-                      dialog: $0.dialog, in_dialog: $0.in_dialog)
+                      dialog: $0.dialog, in_dialog: $0.in_dialog, unreadable: $0.unreadable, money: $0.money,
+                      credentials: $0.credentials, destructive: $0.destructive, discard: $0.discard)
     }
   }
 
@@ -1558,14 +1606,23 @@ import SwiftUI
   /// `returnTarget`: a Return's class from a fresh read of its target, and
   /// `returnNames` its names.
   private func decide(_ request: ConfirmRequest, routine: Bool = false, returnTarget: LiveEffect? = nil,
-                      returnNames: [String] = []) -> LiveIntent.Decision {
+                      returnNames: [String] = [], returnDialog: String? = nil) -> LiveIntent.Decision {
     let front = NSWorkspace.shared.frontmostApplication
     let apps = NSWorkspace.shared.runningApplications
       .filter { $0.activationPolicy == .regular }.compactMap(\.localizedName)
-    return LiveIntent.decide(parts: asked?.id == request.cmd_id ? asked?.parts : nil, request: ownerWords,
+    let parts = asked?.id == request.cmd_id ? asked?.parts : nil
+    let decision = LiveIntent.decide(parts: parts, request: ownerWords,
                              drive: mode == .drive, routine: routine, returnTarget: returnTarget,
-                             returnNames: returnNames, pressesReturn: request.recheck_return != nil,
-                             front: front == .current ? nil : front?.localizedName, apps: apps)
+                             returnNames: returnNames, returnDialog: returnDialog,
+                             pressesReturn: request.recheck_return != nil,
+                             front: front == .current ? nil : front?.localizedName, apps: apps,
+                             saidIn: requestFront.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName })
+    // One quit per request: "quit" never quits a second app.
+    if decision == .run, parts?.contains(where: { $0.kind == "key" && Set($0.keys ?? []) == ["cmd", "q"] }) == true {
+      if quitApproved { return .refuse(outcome: "Not asked: quit", message: LiveEffect.quit.notDone) }
+      quitApproved = true
+    }
+    return decision
   }
 
   /// " · press cmd+w · quits or closes: cmd+w": what the gate asked about,
@@ -1608,7 +1665,7 @@ import SwiftUI
       let textInput = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(target.role)
       if case .refuse(let outcome, let message) = decide(request, routine: automatic,
                                                          returnTarget: textInput ? .send : .unclear,
-                                                         returnNames: target.names) {
+                                                         returnNames: target.names, returnDialog: target.dialog) {
         reply(nil)
         trace("Return", "Declined · " + outcome + askedAbout(request), suspected: true)
         if processing { end(message, outcome: outcome) }
@@ -2412,6 +2469,8 @@ extension LiveController {
       let return_names: [String]?
       let front_app: String?
       let apps: [String]?
+      let said_in: String?
+      let return_dialog: String?
     }
     struct Fixture: Decodable { let cases: [Case] }
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -2424,8 +2483,10 @@ extension LiveController {
     for item in fixture.cases {
       let fresh = item.return_target.map { LiveEffect(rawValue: $0)! }
       for pair in item.requests {
-        let got = decide(item.parts, pair[0], returns: item.presses_return, returnTarget: fresh,
-                         returnNames: item.return_names ?? [], front: item.front_app, apps: item.apps ?? [])
+        let got = LiveIntent.decide(parts: item.parts, request: pair[0], drive: true, returnTarget: fresh,
+                                    returnNames: item.return_names ?? [], returnDialog: item.return_dialog,
+                                    pressesReturn: item.presses_return, front: item.front_app, apps: item.apps ?? [],
+                                    saidIn: item.said_in)
         let want: LiveIntent.Decision? = pair[1] == "run" ? .run : pair[1] == "unchecked" ? LiveIntent.uncheckedStop : nil
         if let want {
           precondition(got == want, "\(item.reason) · \(pair[0]) → \(got)")

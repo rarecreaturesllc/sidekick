@@ -49,6 +49,9 @@ UNSENT = [  # never a send request, whatever the line is
     # Content runs to the end of the sentence.
     "message Bob saying hi, send the doc", "text Mom that I'm late and send the photos tonight",
     "send it to drafts", "press send later", "type hello and send it to drafts", "type hi and send it to Bob tomorrow",
+    # Capitals never excuse a negation.
+    "send it, NO", "Send it, No.", "Send it, Never mind", "send it, Don't", "Send it - WAIT", "send it, Stop",
+    "Send it, Cancel that", "SEND IT NO", "send it, I Don't want to",
 ]
 SENT = ["send it", "reply to Anna saying yes and send", "type hello and send it", "open Mail and send it",
         "reply to Anna: on my way", "forward this to Sam", "please send it", "reply to Anna saying yes and send it",
@@ -127,7 +130,8 @@ SCENARIOS = [
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Delete", "dialog": "Delete this draft? It hasn't been sent."}],
      "com.apple.mail", [("delete the draft", "run"), ("send it", "delete")]),
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Discard", "dialog": "Do you want to send this message?"}],
-     "com.apple.mail", [("send it", "delete"), ("delete the draft", "run")]),
+     "com.apple.mail", [("send it", "discard"), ("delete the draft", "discard"), ("discard it", "run"),
+                        ("don't save it", "run"), ("close the window", "discard")]),
     ("click 500 250", 0.95, [{"role": BUTTON, "title": "Send"}], "com.apple.mail", [("send it", "run"), ("open Mail", "send")]),
 ] + [
     # Destructive scope: never unlocked by a plain delete request in 0.2.41.
@@ -197,6 +201,73 @@ SCENARIOS = [
     (HELD_W, 0.2, [], "com.apple.TextEdit",
      [("In Scratch A press command W", "run"), ("In Scratch A, press command W", "run"), ("press command W", "run"),
       ("close the window", "run"), ("In Scratch A type hello", "close"), ("press command W. scratch that", "close")]),
+] + [
+    # Money in any words, any currency, any script: "send it" is not a payment.
+    dialog("Send", text, [("send it", "payment")]) for text in [
+        "Send 500 dollars to Bob Smith?", "Send money to Bob Smith? This will be debited from your account.",
+        "Send ₹5000 to Bob?", "Send 500 EUR to Bob?", "Send 0.5 BTC to bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?",
+        "Send invoice for 1,200.00 to client?", "Send Bob a request for 40 bucks?", "500 Euro an Bob überweisen?"]
+] + [
+    dialog("OK", "Confirm Раутеnt", [("click OK", "payment")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Send Money Now"}], "com.apple.Safari", [("send it", "payment")]),
+    # A request that itself moves money is a payment.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Send"}], "com.apple.mail",
+     [("Send Bob 500 dollars", "payment"), ("send Bob $20", "payment"), ("send it", "run")]),
+    # A name cut at 500 characters keeps the gate's flags.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "x" * 600 + " pay"}], "com.apple.Safari", [("click it", "payment")]),
+    # Return in a field inside a dialog or web modal: its text is read.
+    ("press return", 0.2, [{"role": "AXTextField", "title": "Note", "dialog": "Send 500 dollars to Bob?"}],
+     "com.apple.Safari", [("send it", "payment")]),
+    ("press return", 0.2, [{"role": "AXTextField", "title": "PIN"}], "com.apple.Safari", [("send it", "credentials")]),
+    ("press return", 0.2, [{"role": "AXTextField", "placeholder": "1234 5678 9012 3456"}], "com.apple.Safari",
+     [("send it", "credentials")]),
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "payment")],
+     {"return_target": "send", "return_dialog": "Send 500 dollars to Bob?"}),
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "other")], {"return_target": "send", "return_dialog": ""}),
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "credentials")],
+     {"return_target": "send", "return_names": ["CVV"]}),
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "credentials")],
+     {"return_target": "send", "return_names": ["Password"]}),
+    # Unreadable or cut dialog text: every button but those that back out.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Open", "layer": "sheet"}], "com.apple.Safari",
+     [("open it", "other")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Don't Save", "layer": "sheet"}], "com.apple.TextEdit",
+     [("don't save it", "other")]),
+    dialog("OK", "Rename " + "x" * 2000, [("click OK", "other")]),
+    # Typing that classes as nothing does not hide a high score.
+    (TYPED, 0.95, [], "com.apple.TextEdit", [("write the word hello forty times", "risk")], {"return_target": "send"}),
+    # Close binds to a window, a tab, it, or the app in front.
+    ("press cmd+w", 0.2, [], "com.apple.Safari",
+     [("close the popup", "close"), ("close my eyes", "close"), ("close Mail", "close"), ("close the ad", "close"),
+      ("close Safari", "run"), ("close this window", "run"), ("close it", "run"), ("close the active tab", "run")],
+     {"front_app": "Safari", "apps": ["Safari", "Mail"]}),
+    # A named chord and a bare quit bind to the app.
+    ("press cmd+q", 0.2, [], "com.apple.Safari",
+     [("In Spotify press command Q", "quit"), ("In Safari press command Q", "run"), ("quit", "run"), ("quit it", "run")],
+     {"front_app": "Safari", "apps": ["Safari", "Spotify"], "said_in": "Safari"}),
+    ("press cmd+q", 0.2, [], "com.apple.Safari", [("quit", "quit"), ("quit it", "quit"), ("quit Safari", "run")],
+     {"front_app": "Safari", "apps": ["Safari", "Spotify"], "said_in": "Spotify"}),
+    # An app named after "In" or a verb is not a negation; capitals are not.
+    ("press cmd+w", 0.2, [], "com.example.stopmotion",
+     [("In Stop Motion Studio, press command W", "run"), ("Press command W. Stop", "close")],
+     {"front_app": "Stop Motion Studio", "apps": ["Stop Motion Studio"]}),
+] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.finder",
+     [("click it", "other"), ("shut it down", "other")])
+    for name in ["Shut Down", "Restart", "Force Quit", "Log Out…", "Erase", "Clear History", "Leave Group", "Unsend"]
+] + [
+    # Buttons that throw work away: only his own discard words unlock them.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.TextEdit",
+     [("delete it", "discard"), ("close the window", "discard"), ("save it", "discard"), (ok, "run")])
+    for name, ok in [("Don't Save", "don't save"), ("Discard Changes", "discard the changes"), ("Replace", "replace it"),
+                     ("Revert", "revert it"), ("Overwrite", "overwrite it")]
+] + [
+    # Permanent: a delete and a discard; "discard it" alone is not a delete.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Delete Immediately"}], "com.apple.finder",
+     [("delete it", "discard"), ("discard it", "delete"), ("empty the trash", "discard")]),
+] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Replace"}], "com.apple.TextEdit",
+     [("replace hello with goodbye", "discard")]),
     (OVERLONG, 0.2, [], "com.apple.Notes", [("send it", "unchecked")]),
 ]
 
@@ -282,7 +353,7 @@ class ApprovalReasons(unittest.TestCase):
                    {"role": BUTTON, "title": "Back", "layer": "sheet"},
                    {"role": BUTTON, "title": "Close", "layer": "sheet"},
                    {"role": BUTTON, "title": "Not now", "dialog": "Your card will be charged $5."},
-                   {"role": BUTTON, "title": "Open", "layer": "sheet"}]:
+                   {"role": BUTTON, "title": "Keep editing", "layer": "sheet"}]:
             g = gate(0.2)
             cmd = parse_line("click 500 250")
             v = g.ordered_verdict(cmd, asyncio.run(g.assess(cmd, targets=[el], app="com.apple.Safari")))

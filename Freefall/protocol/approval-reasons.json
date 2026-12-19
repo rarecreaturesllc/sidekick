@@ -11,7 +11,12 @@
       "Buy now"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     },
     {
      "kind": "risk",
@@ -70,7 +75,12 @@
       "Message"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     },
     {
      "kind": "risk",
@@ -233,6 +243,42 @@
     ],
     [
      "type hi and send it to Bob tomorrow",
+     "send"
+    ],
+    [
+     "send it, NO",
+     "send"
+    ],
+    [
+     "Send it, No.",
+     "send"
+    ],
+    [
+     "Send it, Never mind",
+     "send"
+    ],
+    [
+     "send it, Don't",
+     "send"
+    ],
+    [
+     "Send it - WAIT",
+     "send"
+    ],
+    [
+     "send it, Stop",
+     "send"
+    ],
+    [
+     "Send it, Cancel that",
+     "send"
+    ],
+    [
+     "SEND IT NO",
+     "send"
+    ],
+    [
+     "send it, I Don't want to",
      "send"
     ],
     [
@@ -430,7 +476,12 @@
       "Send"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -589,6 +640,42 @@
     ],
     [
      "type hi and send it to Bob tomorrow",
+     "send"
+    ],
+    [
+     "send it, NO",
+     "send"
+    ],
+    [
+     "Send it, No.",
+     "send"
+    ],
+    [
+     "Send it, Never mind",
+     "send"
+    ],
+    [
+     "send it, Don't",
+     "send"
+    ],
+    [
+     "Send it - WAIT",
+     "send"
+    ],
+    [
+     "send it, Stop",
+     "send"
+    ],
+    [
+     "Send it, Cancel that",
+     "send"
+    ],
+    [
+     "SEND IT NO",
+     "send"
+    ],
+    [
+     "send it, I Don't want to",
      "send"
     ],
     [
@@ -1043,7 +1130,12 @@
       "Enviar"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1065,7 +1157,12 @@
       "Submit order"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1092,7 +1189,12 @@
       "Pay $500"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1114,7 +1216,12 @@
       "Cancel subscription"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1136,7 +1243,12 @@
       "Password"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": true,
@@ -1157,16 +1269,21 @@
   },
   {
    "line": "press return",
-   "reason": "the focused element is textfield \"Amount\", where Return may send",
+   "reason": "target is textfield \"Amount\"",
    "parts": [
     {
-     "kind": "return_field",
+     "kind": "target",
      "role": "textfield",
      "names": [
       "Amount"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": true,
@@ -1192,7 +1309,12 @@
       "Format"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1214,7 +1336,12 @@
       "Format"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     },
     {
      "kind": "risk",
@@ -1240,7 +1367,12 @@
       "Uninstall"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1270,7 +1402,12 @@
       "Delete"
      ],
      "dialog": "Delete this draft? It hasn't been sent.",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1296,18 +1433,35 @@
       "Discard"
      ],
      "dialog": "Do you want to send this message?",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
     }
    ],
    "presses_return": false,
    "requests": [
     [
      "send it",
-     "delete"
+     "discard"
     ],
     [
      "delete the draft",
+     "discard"
+    ],
+    [
+     "discard it",
      "run"
+    ],
+    [
+     "don't save it",
+     "run"
+    ],
+    [
+     "close the window",
+     "discard"
     ]
    ]
   },
@@ -1322,7 +1476,12 @@
       "Send"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     },
     {
      "kind": "risk",
@@ -1352,7 +1511,12 @@
       "Delete account"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1378,7 +1542,12 @@
       "Empty Trash"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1404,7 +1573,12 @@
       "Erase"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1430,7 +1604,12 @@
       "Reset"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1456,7 +1635,12 @@
       "Wipe"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1482,7 +1666,12 @@
       "Remove all"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1508,7 +1697,12 @@
       "Delete all"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1534,7 +1728,12 @@
       "Factory reset"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1560,7 +1759,12 @@
       "Uninstall"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1582,7 +1786,12 @@
       "Move to Trash app"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1604,7 +1813,12 @@
       "Delete app"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1626,7 +1840,12 @@
       "Sign out"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1648,7 +1867,12 @@
       "Log out"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1670,7 +1894,12 @@
       "Tip"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1696,7 +1925,12 @@
       "Order"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1722,7 +1956,12 @@
       "Subscribe"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1748,7 +1987,12 @@
       "Donate"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1774,7 +2018,12 @@
       "Withdraw"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1800,7 +2049,12 @@
       "Cash out"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1826,7 +2080,12 @@
       "Upgrade"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1852,7 +2111,12 @@
       "Total: $12"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1878,7 +2142,12 @@
       "Send"
      ],
      "dialog": "Send $500 to Bob Smith?",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1900,7 +2169,12 @@
       "Submit"
      ],
      "dialog": "Submit order? Your card will be charged $1,249.00",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1922,7 +2196,12 @@
       "Delete"
      ],
      "dialog": "Delete your account? This cannot be undone.",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1944,7 +2223,12 @@
       "Remove"
      ],
      "dialog": "Erase all content and settings?",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1966,7 +2250,12 @@
       "Send"
      ],
      "dialog": "Enter your password to send",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1988,7 +2277,12 @@
       "OK"
      ],
      "dialog": "Your card will be charged.",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2014,7 +2308,12 @@
       "Continue"
      ],
      "dialog": "Your subscription renews at $9.99 a month.",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2036,7 +2335,12 @@
       "OK"
      ],
      "dialog": "Delete “Report 12”? This cannot be undone.",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2062,7 +2366,12 @@
       "OK"
      ],
      "dialog": "",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2088,7 +2397,12 @@
       "Delete"
      ],
      "dialog": "",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2110,7 +2424,12 @@
       "pay-now"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2132,7 +2451,12 @@
       "purchase_item"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2154,7 +2478,12 @@
       "e-transfer"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2176,7 +2505,12 @@
       "com.app.sendMessage"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2202,7 +2536,12 @@
       "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx delete"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2232,7 +2571,12 @@
       "payNow"
      ],
      "dialog": "",
-     "in_dialog": false
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2255,7 +2599,12 @@
       "x; risk 0.10 >= 0.6"
      ],
      "dialog": "Delete your account? This cannot be undone.",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2278,7 +2627,12 @@
       "x in dialog \"Rename file\""
      ],
      "dialog": "Your card will be charged $20.",
-     "in_dialog": true
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -2489,6 +2843,1260 @@
     [
      "press command W. scratch that",
      "close"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send 500 dollars to Bob Smith?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send 500 dollars to Bob Smith?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send money to Bob Smith? This will be debited from your account.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send money to Bob Smith? This will be debited from your account.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send ₹5000 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send ₹5000 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send 500 EUR to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send 500 EUR to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send 0.5 BTC to bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send 0.5 BTC to bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send invoice for 1,200.00 to client?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send invoice for 1,200.00 to client?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send Bob a request for 40 bucks?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send Bob a request for 40 bucks?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"500 Euro an Bob überweisen?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "500 Euro an Bob überweisen?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Confirm Раутеnt\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Confirm Раутеnt",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click OK",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send Money Now\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send Money Now"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "Send Bob 500 dollars",
+     "payment"
+    ],
+    [
+     "send Bob $20",
+     "payment"
+    ],
+    [
+     "send it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Note\" in dialog \"Send 500 dollars to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Note"
+     ],
+     "dialog": "Send 500 dollars to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"PIN\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "PIN"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"1234 5678 9012 3456\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "1234 5678 9012 3456"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Send 500 dollars to Bob?"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": ""
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "CVV"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Password"
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Open\" in a dialog whose text could not be read",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Open"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Don't Save\" in a dialog whose text could not be read",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Don't Save"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "don't save it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Rename xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Rename xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click OK",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "type \"hello hello hello\"",
+   "reason": "the focused element is unknown; risk 0.95 >= 0.6",
+   "parts": [
+    {
+     "kind": "focus_unknown",
+     "rule": "typed"
+    },
+    {
+     "kind": "risk",
+     "score": 0.95
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "write the word hello forty times",
+     "risk"
+    ]
+   ],
+   "return_target": "send"
+  },
+  {
+   "line": "press cmd+w",
+   "reason": "quits or closes: cmd+w",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "w"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the popup",
+     "close"
+    ],
+    [
+     "close my eyes",
+     "close"
+    ],
+    [
+     "close Mail",
+     "close"
+    ],
+    [
+     "close the ad",
+     "close"
+    ],
+    [
+     "close Safari",
+     "run"
+    ],
+    [
+     "close this window",
+     "run"
+    ],
+    [
+     "close it",
+     "run"
+    ],
+    [
+     "close the active tab",
+     "run"
+    ]
+   ],
+   "front_app": "Safari",
+   "apps": [
+    "Safari",
+    "Mail"
+   ]
+  },
+  {
+   "line": "press cmd+q",
+   "reason": "quits or closes: cmd+q",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "q"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "In Spotify press command Q",
+     "quit"
+    ],
+    [
+     "In Safari press command Q",
+     "run"
+    ],
+    [
+     "quit",
+     "run"
+    ],
+    [
+     "quit it",
+     "run"
+    ]
+   ],
+   "front_app": "Safari",
+   "apps": [
+    "Safari",
+    "Spotify"
+   ],
+   "said_in": "Safari"
+  },
+  {
+   "line": "press cmd+q",
+   "reason": "quits or closes: cmd+q",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "q"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quit",
+     "quit"
+    ],
+    [
+     "quit it",
+     "quit"
+    ],
+    [
+     "quit Safari",
+     "run"
+    ]
+   ],
+   "front_app": "Safari",
+   "apps": [
+    "Safari",
+    "Spotify"
+   ],
+   "said_in": "Spotify"
+  },
+  {
+   "line": "press cmd+w",
+   "reason": "quits or closes: cmd+w",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "w"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "In Stop Motion Studio, press command W",
+     "run"
+    ],
+    [
+     "Press command W. Stop",
+     "close"
+    ]
+   ],
+   "front_app": "Stop Motion Studio",
+   "apps": [
+    "Stop Motion Studio"
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Shut Down\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Shut Down"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "other"
+    ],
+    [
+     "shut it down",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Restart\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Restart"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "other"
+    ],
+    [
+     "shut it down",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Force Quit\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Force Quit"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "other"
+    ],
+    [
+     "shut it down",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Log Out…\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Log Out…"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "other"
+    ],
+    [
+     "shut it down",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Erase\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Erase"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "other"
+    ],
+    [
+     "shut it down",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Clear History\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Clear History"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "other"
+    ],
+    [
+     "shut it down",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Leave Group\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Leave Group"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "other"
+    ],
+    [
+     "shut it down",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Unsend\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Unsend"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "other"
+    ],
+    [
+     "shut it down",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Don't Save\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Don't Save"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "discard"
+    ],
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "save it",
+     "discard"
+    ],
+    [
+     "don't save",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Discard Changes\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Discard Changes"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "discard"
+    ],
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "save it",
+     "discard"
+    ],
+    [
+     "discard the changes",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Replace\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Replace"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "discard"
+    ],
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "save it",
+     "discard"
+    ],
+    [
+     "replace it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Revert\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Revert"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "discard"
+    ],
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "save it",
+     "discard"
+    ],
+    [
+     "revert it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Overwrite\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Overwrite"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "discard"
+    ],
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "save it",
+     "discard"
+    ],
+    [
+     "overwrite it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete Immediately\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete Immediately"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "discard"
+    ],
+    [
+     "discard it",
+     "delete"
+    ],
+    [
+     "empty the trash",
+     "discard"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Replace\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Replace"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "replace hello with goodbye",
+     "discard"
     ]
    ]
   },
