@@ -1,10 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 # CI runs the native fixtures without packaging, speech synthesis or input registration.
 run_checks() {
     ./scripts/check-webkit.sh
     ./scripts/check-model-download.sh
+    swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
+        Sources/LivePointer.swift Tests/LivePointerChecks.swift -o "$work/check-pointer"
+    "$work/check-pointer"
 }
 if [[ "${1:-}" == "--ci" ]]; then
     swift build --disable-automatic-resolution
@@ -14,8 +19,6 @@ fi
 
 if [[ "${1:-}" != "--existing-archive" ]]; then ./build.sh; fi
 run_checks
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 # Give checks their own bundle, defaults, and IMK name. No registration or keyboard switch.
 ditto -x -k .build/Sidekick.zip "$work"
 app="$work/Sidekick.app"
@@ -44,9 +47,6 @@ swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
 swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
     Sources/LiveInteraction{,Scene}.swift Tests/LiveReceiptChecks.swift -o "$work/check-receipts"
 "$work/check-receipts"
-swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
-    Sources/LivePointer.swift Tests/LivePointerChecks.swift -o "$work/check-pointer"
-"$work/check-pointer"
 "$app/Contents/MacOS/Sidekick" --bench-live
 "$app/Contents/MacOS/Sidekick" --test-diagnostics
 if [[ "${TEST_PARAKEET:-0}" == 1 ]]; then
