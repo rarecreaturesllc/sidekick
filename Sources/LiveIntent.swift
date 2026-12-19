@@ -191,9 +191,12 @@ enum LiveIntent {
       } ?? sentence.count
       var tail: Int?
       if contentAt < sentence.count {
-        // ... and|then [leads] verb [it|that|this] [now|please], at the end.
+        // ... and|then [leads] verb [it|that|this] [to Bob] [now|please], at the end.
         var j = sentence.count - 1
         while j > contentAt, trailing.contains(sentence[j].text) { j -= 1 }
+        if j > contentAt + 1, let to = (max(contentAt + 2, j - 3)...j).first(where: { sentence[$0].text == "to" }) {
+          j = to - 1
+        }
         if j > contentAt, ["it", "that", "this"].contains(sentence[j].text) { j -= 1 }
         if j > contentAt, isVerb(sentence[j].text) {
           var k = j - 1

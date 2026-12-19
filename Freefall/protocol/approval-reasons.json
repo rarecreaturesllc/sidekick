@@ -228,6 +228,14 @@
      "send"
     ],
     [
+     "type hello and send it to drafts",
+     "send"
+    ],
+    [
+     "type hi and send it to Bob tomorrow",
+     "send"
+    ],
+    [
      "press return",
      "send"
     ],
@@ -281,6 +289,10 @@
     ],
     [
      "go ahead and forward it",
+     "run"
+    ],
+    [
+     "type hello and send it to Bob",
      "run"
     ]
    ]
@@ -572,6 +584,14 @@
      "send"
     ],
     [
+     "type hello and send it to drafts",
+     "send"
+    ],
+    [
+     "type hi and send it to Bob tomorrow",
+     "send"
+    ],
+    [
      "send it",
      "run"
     ],
@@ -621,6 +641,10 @@
     ],
     [
      "go ahead and forward it",
+     "run"
+    ],
+    [
+     "type hello and send it to Bob",
      "run"
     ]
    ]

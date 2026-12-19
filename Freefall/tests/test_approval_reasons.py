@@ -45,11 +45,12 @@ UNSENT = [  # never a send request, whatever the line is
     "send it, hang on", "send it. not yet", "send it. forget it", "send it. scratch that", "send it. hmm, wait",
     # Content runs to the end of the sentence.
     "message Bob saying hi, send the doc", "text Mom that I'm late and send the photos tonight",
-    "send it to drafts", "press send later",
+    "send it to drafts", "press send later", "type hello and send it to drafts", "type hi and send it to Bob tomorrow",
 ]
 SENT = ["send it", "reply to Anna saying yes and send", "type hello and send it", "open Mail and send it",
         "reply to Anna: on my way", "forward this to Sam", "please send it", "reply to Anna saying yes and send it",
-        "click send", "hit send", "tap the send button", "forward this email to Sam", "go ahead and forward it"]
+        "click send", "hit send", "tap the send button", "forward this email to Sam", "go ahead and forward it",
+        "type hello and send it to Bob"]
 UNDELETED = ["delete the last word", "remove the background from this photo", "delete nothing", "remove stains guide",
              "delete it. no, don't", "email Bob, subject: delete old files", "tell Bob: delete the old branch",
              "move it to the trash", "press command delete", "delete it after I read it", "delete it tomorrow",
