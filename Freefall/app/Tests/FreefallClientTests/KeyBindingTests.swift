@@ -303,6 +303,26 @@ extension SampleStallTests {
         #expect(await waitFor(f, "c3")?.ok == true, "\(f.note("c3"))")
     }
 
+    /// Quit and close post only as exactly cmd+q and cmd+w: every other
+    /// variant is refused before any binding, held modifiers included.
+    @Test func onlyExactQuitAndCloseChordsPost() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.frontApp = { Self.finder }
+        f.frame(1, changed: [0, 0, 400, 250])
+        for (id, line) in [("c1", "press cmd+shift+q"), ("c2", "press cmd+option+shift+q"), ("c3", "press cmd+option+w"),
+                           ("c4", "press cmd+shift+w"), ("c5", "press rightcmd+control+q")] {
+            f.deliver(id, line, frame: 1)
+            let r = await waitFor(f, id)
+            #expect(r?.error == ClientSession.closeVariant, "\(line) \(String(describing: r?.error)) \(f.note(id))")
+        }
+        #expect(f.poster.log.isEmpty)
+        #expect(Command.press(keys: ["cmd", "q"]).closeVariant() == false && Command.press(keys: ["cmd", "w"]).closeVariant() == false)
+        #expect(Command.press(keys: ["q"]).closeVariant(held: ["cmd", "shift"]))
+        f.deliver("c6", "press cmd+w", frame: 1)
+        #expect(await waitFor(f, "c6")?.ok == true, "\(f.note("c6"))")
+    }
+
     /// No approval needed: the window focused when the frame went out is the
     /// one a close or delete key may act on.
     @Test func aCloseKeyActsOnlyInTheWindowFocusedForItsFrame() async throws {

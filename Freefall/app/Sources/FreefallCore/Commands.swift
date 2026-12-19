@@ -145,6 +145,13 @@ public enum Command: Equatable, Sendable {
             || (keys.contains("control") && !keys.isDisjoint(with: ["d", "h", "k", "w", "u", "c"]))
     }
 
+    /// A quit or close chord other than exactly cmd+q or cmd+w: cmd+shift+q
+    /// logs out, cmd+option+w closes every window. Live never posts these.
+    public func closeVariant(held: [String] = []) -> Bool {
+        let keys = keysDown(held: held)
+        return keys.contains("cmd") && !keys.isDisjoint(with: ["w", "q"]) && keys != ["cmd", "w"] && keys != ["cmd", "q"]
+    }
+
     /// Runs or sends a line: Return, control+m or control+j (a carriage
     /// return and a line feed in a terminal), cmd+shift+d (Mail's Send), or
     /// text (also `type #N`) with a line break or, under a held control, an m or j.

@@ -1860,6 +1860,8 @@ public final class ClientSession {
         let destructive = command.isDestructiveKey(held: held)
         guard keys || destructive else { return nil }
         let closes = command.closesOrDeletes(held: held)
+        // Quit and close only as exactly cmd+q and cmd+w, whatever was approved.
+        if command.closeVariant(held: held) { return (Self.closeVariant, "close_variant") }
         let seq = cmd.frame_seq
         let (bound, opened, moved, approved, window, named, frameWindow, activated) = dispatchLock.withLock {
             // An app came forward around the frame's capture: the app recorded
@@ -1907,6 +1909,9 @@ public final class ClientSession {
         if destructive, let named, !named.accepts(front) { return (Self.wrongApp, "wrong_app") }
         return nil
     }
+
+    /// The error for a quit or close chord other than exactly cmd+q or cmd+w.
+    public static let closeVariant = "close_variant"
 
     /// Steps after which a close, quit or delete key planned on the same
     /// frame may act on something else.
@@ -2267,7 +2272,8 @@ public final class ClientSession {
                 out = refused
             } else if !keysBound(), let why = notes.key {
                 // Nothing posted.
-                out = why == Self.wrongApp ? ExecOutcome(ok: false, error: Self.wrongApp, via: "none")
+                // A refusal by rule is not a stale screen: never replayed.
+                out = [Self.wrongApp, Self.closeVariant].contains(why) ? ExecOutcome(ok: false, error: why, via: "none")
                     : self.staleOutcome(cmd, why)
             } else if let entry {
                 out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
@@ -2279,8 +2285,9 @@ public final class ClientSession {
             if !out.ok, let why = notes.key {
                 // The app in front changed under the keys: before the first one
                 // nothing ran (stale, replayable); after, the error stands.
-                if posted == 0 && why != Self.wrongApp { out = self.staleOutcome(cmd, why) }
-                else if why == Self.wrongApp && posted == 0 { out = ExecOutcome(ok: false, error: Self.wrongApp, via: "none") }
+                let rule = [Self.wrongApp, Self.closeVariant].contains(why)
+                if posted == 0 && !rule { out = self.staleOutcome(cmd, why) }
+                else if rule && posted == 0 { out = ExecOutcome(ok: false, error: why, via: "none") }
                 else if why.hasPrefix(Self.frontChanged) { out.observed["detail"] = Self.frontChanged }
                 out.diagnostic = why + " · " + ages
             }
