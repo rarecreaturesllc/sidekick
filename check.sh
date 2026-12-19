@@ -1,9 +1,19 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+# CI runs the native fixtures without packaging, speech synthesis or input registration.
+run_checks() {
+    ./scripts/check-webkit.sh
+    ./scripts/check-model-download.sh
+}
+if [[ "${1:-}" == "--ci" ]]; then
+    swift build --disable-automatic-resolution
+    run_checks
+    exit 0
+fi
+
 if [[ "${1:-}" != "--existing-archive" ]]; then ./build.sh; fi
-./scripts/check-webkit.sh
-./scripts/check-model-download.sh
+run_checks
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # Give checks their own bundle, defaults, and IMK name. No registration or keyboard switch.
