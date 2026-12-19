@@ -243,6 +243,10 @@ public final class Executor {
 
     /// The frontmost app's pid: where drive-mode key events land.
     public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
+    /// The app with focus, read live from Accessibility (not AppKit's
+    /// cached frontmost app, which lags off the main thread): an `open` in
+    /// Drive is done only once the app it opened has it.
+    public var liveFrontPID: () -> pid_t? = { FocusedApp.systemWide() }
     /// Private mode: the process instance capture is bound to (the app the
     /// user shares). The session sets it; nil falls back to the target app
     /// by name, taken once per command.
@@ -998,6 +1002,17 @@ public final class Executor {
             case .link(let url, let browser): opened = (browser ?? defaultHandler(url)).flatMap { runningPID($0.path) }
             case .folder:
                 opened = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder").flatMap { runningPID($0.path) }
+            }
+        }
+        if mode == .drive, case .app(let path) = target {
+            // Already running behind another app: the workspace call returns
+            // and AppKit may still call it active from before. Wait for the
+            // focus itself; unknown counts as not there.
+            guard let pid = runningPID(path) else { return fail("open_not_active") }
+            let deadline = clock.now() + 2
+            while liveFrontPID() != pid {
+                guard clock.now() < deadline else { return fail("open_not_active") }
+                usleep(20_000)
             }
         }
         var observed = ["open": kind]

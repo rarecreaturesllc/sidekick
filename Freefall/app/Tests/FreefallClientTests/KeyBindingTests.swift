@@ -109,6 +109,7 @@ extension SampleStallTests {
         f.s.executor.resolveOpen = { _ in .app(path: "/Applications/Fixture.app") }
         f.s.executor.runningPID = { _ in opened.value }
         f.s.executor.performOpen = { _, _ in front.value = comes.value; return nil }
+        f.s.executor.liveFrontPID = { front.value.pid }
         f.frame(1, changed: [0, 0, 400, 250])
         f.deliver("c1", "open \"Zed\"", frame: 1)
         #expect(await waitFor(f, "c1")?.ok == true)
@@ -126,23 +127,27 @@ extension SampleStallTests {
         f.deliver("c4", "press cmd+w", frame: 4)
         #expect(await waitFor(f, "c4")?.ok == true, "\(f.note("c4"))")
 
-        // An open that ends with another app in front does not hand it the keys.
+        // An open that ends with another app in front fails (Scratch B stayed
+        // in front of Scratch A) and does not hand that app the keys.
         opened.value = 300
         comes.value = Self.finder
         f.frame(5, changed: [])
         f.deliver("c5", "open \"Safari\"", frame: 5)
-        #expect(await waitFor(f, "c5")?.ok == true)
+        #expect(await waitFor(f, "c5")?.error == "open_not_active")
         f.frame(6, changed: [])
+        let posted = f.poster.log.count
         f.deliver("c6", "type hi", frame: 5)
         let c6 = await waitFor(f, "c6")
-        #expect(c6?.error == "stale_target" && f.note("c6").hasPrefix("front_changed"), "\(f.note("c6"))")
+        // Refused either as front_changed or, after the open's 2 s wait for
+        // focus, as an old frame: never posted.
+        #expect(c6?.error == "stale_target" && f.poster.log.count == posted, "\(f.note("c6"))")
 
         // Which process an open brought forward is unknown: the keys stay with the frame's app.
         opened.value = nil
         comes.value = Self.zed
         f.frame(7, changed: [])  // Finder in front
         f.deliver("c7", "open \"Zed\"", frame: 7)
-        #expect(await waitFor(f, "c7")?.ok == true)
+        #expect(await waitFor(f, "c7")?.error == "open_not_active")
         f.frame(8, changed: [])
         f.deliver("c8", "type hi", frame: 7)
         #expect(await waitFor(f, "c8")?.error == "stale_target", "\(f.note("c8"))")
@@ -179,6 +184,26 @@ extension SampleStallTests {
         #expect(f.poster.log.count == before)
         f.deliver("c3", "release cmd", frame: 1)
         #expect(await waitFor(f, "c3")?.ok == true)
+    }
+
+    /// A refused key after `hold cmd`, then the task ends (Live's end calls
+    /// userStop): cmd is let go, nothing stays held.
+    @Test func aRefusedLineThenTheEndReleasesAHeldModifier() async throws {
+        let f = try fixture()
+        defer { f.s.close() }
+        f.s.frontApp = { Self.zed }
+        f.s.requestApp = RequestApp(name: "Finder", bundles: ["com.apple.finder"])
+        f.frame(1, changed: [0, 0, 400, 250])
+        f.deliver("c1", "hold cmd", frame: 1)
+        #expect(await waitFor(f, "c1")?.ok == true, "\(f.note("c1"))")
+        f.deliver("c2", "press w", frame: 1)
+        #expect(await waitFor(f, "c2")?.error == ClientSession.wrongApp)
+        #expect(f.s.executor.held.keys == ["cmd"])
+        f.s.userStop()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(f.s.executor.held.isEmpty)
+        let cmd = f.poster.log.filter { $0.0.key == "cmd" }.map(\.0.kind)
+        #expect(cmd == [.keyDown, .keyUp], "\(cmd)")
     }
 
     /// A request that names two apps: a destructive key may go to either.
