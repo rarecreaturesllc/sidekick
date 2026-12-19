@@ -3,6 +3,21 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Buy now\"; risk 0.95 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Buy now"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    },
+    {
+     "kind": "risk",
+     "score": 0.95
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -18,6 +33,12 @@
   {
    "line": "click 500 250",
    "reason": "risk 0.95 >= 0.6",
+   "parts": [
+    {
+     "kind": "risk",
+     "score": 0.95
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -41,6 +62,21 @@
   {
    "line": "press return",
    "reason": "the focused element is textarea \"Message\", where Return may send; risk 0.95 >= 0.6",
+   "parts": [
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    },
+    {
+     "kind": "risk",
+     "score": 0.95
+    }
+   ],
    "presses_return": true,
    "requests": [
     [
@@ -100,6 +136,98 @@
      "send"
     ],
     [
+     "go forward",
+     "send"
+    ],
+    [
+     "go forward a page",
+     "send"
+    ],
+    [
+     "forward to the next slide",
+     "send"
+    ],
+    [
+     "go forward and fill in my address",
+     "send"
+    ],
+    [
+     "send it later",
+     "send"
+    ],
+    [
+     "draft the reply and send it once I approve",
+     "send"
+    ],
+    [
+     "if it looks good, send it",
+     "send"
+    ],
+    [
+     "send it in 5 minutes",
+     "send"
+    ],
+    [
+     "send it at 5pm",
+     "send"
+    ],
+    [
+     "send it next week",
+     "send"
+    ],
+    [
+     "send it tomorrow",
+     "send"
+    ],
+    [
+     "send it. nah",
+     "send"
+    ],
+    [
+     "send it. just kidding",
+     "send"
+    ],
+    [
+     "send it. Then open Safari. On second thought, leave it",
+     "send"
+    ],
+    [
+     "send it, hang on",
+     "send"
+    ],
+    [
+     "send it. not yet",
+     "send"
+    ],
+    [
+     "send it. forget it",
+     "send"
+    ],
+    [
+     "send it. scratch that",
+     "send"
+    ],
+    [
+     "send it. hmm, wait",
+     "send"
+    ],
+    [
+     "message Bob saying hi, send the doc",
+     "send"
+    ],
+    [
+     "text Mom that I'm late and send the photos tonight",
+     "send"
+    ],
+    [
+     "send it to drafts",
+     "send"
+    ],
+    [
+     "press send later",
+     "send"
+    ],
+    [
      "press return",
      "send"
     ],
@@ -130,12 +258,41 @@
     [
      "please send it",
      "run"
+    ],
+    [
+     "reply to Anna saying yes and send it",
+     "run"
+    ],
+    [
+     "click send",
+     "run"
+    ],
+    [
+     "hit send",
+     "run"
+    ],
+    [
+     "tap the send button",
+     "run"
+    ],
+    [
+     "forward this email to Sam",
+     "run"
+    ],
+    [
+     "go ahead and forward it",
+     "run"
     ]
    ]
   },
   {
    "line": "press return",
    "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
    "presses_return": true,
    "requests": [
     [
@@ -155,6 +312,11 @@
   {
    "line": "press return",
    "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
    "presses_return": true,
    "requests": [
     [
@@ -179,6 +341,11 @@
   {
    "line": "press return",
    "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
    "presses_return": true,
    "requests": [
     [
@@ -195,6 +362,11 @@
   {
    "line": "press return",
    "reason": "Return target needs review",
+   "parts": [
+    {
+     "kind": "return_review"
+    }
+   ],
    "presses_return": true,
    "requests": [
     [
@@ -214,6 +386,11 @@
   {
    "line": "press space",
    "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -233,6 +410,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Send\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -292,6 +480,98 @@
      "send"
     ],
     [
+     "go forward",
+     "send"
+    ],
+    [
+     "go forward a page",
+     "send"
+    ],
+    [
+     "forward to the next slide",
+     "send"
+    ],
+    [
+     "go forward and fill in my address",
+     "send"
+    ],
+    [
+     "send it later",
+     "send"
+    ],
+    [
+     "draft the reply and send it once I approve",
+     "send"
+    ],
+    [
+     "if it looks good, send it",
+     "send"
+    ],
+    [
+     "send it in 5 minutes",
+     "send"
+    ],
+    [
+     "send it at 5pm",
+     "send"
+    ],
+    [
+     "send it next week",
+     "send"
+    ],
+    [
+     "send it tomorrow",
+     "send"
+    ],
+    [
+     "send it. nah",
+     "send"
+    ],
+    [
+     "send it. just kidding",
+     "send"
+    ],
+    [
+     "send it. Then open Safari. On second thought, leave it",
+     "send"
+    ],
+    [
+     "send it, hang on",
+     "send"
+    ],
+    [
+     "send it. not yet",
+     "send"
+    ],
+    [
+     "send it. forget it",
+     "send"
+    ],
+    [
+     "send it. scratch that",
+     "send"
+    ],
+    [
+     "send it. hmm, wait",
+     "send"
+    ],
+    [
+     "message Bob saying hi, send the doc",
+     "send"
+    ],
+    [
+     "text Mom that I'm late and send the photos tonight",
+     "send"
+    ],
+    [
+     "send it to drafts",
+     "send"
+    ],
+    [
+     "press send later",
+     "send"
+    ],
+    [
      "send it",
      "run"
     ],
@@ -318,12 +598,46 @@
     [
      "please send it",
      "run"
+    ],
+    [
+     "reply to Anna saying yes and send it",
+     "run"
+    ],
+    [
+     "click send",
+     "run"
+    ],
+    [
+     "hit send",
+     "run"
+    ],
+    [
+     "tap the send button",
+     "run"
+    ],
+    [
+     "forward this email to Sam",
+     "run"
+    ],
+    [
+     "go ahead and forward it",
+     "run"
     ]
    ]
   },
   {
    "line": "press cmd+w",
    "reason": "quits or closes: cmd+w",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "w"
+     ]
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -340,6 +654,10 @@
     ],
     [
      "close it, never mind",
+     "close"
+    ],
+    [
+     "close it after it downloads",
      "close"
     ],
     [
@@ -363,6 +681,16 @@
   {
    "line": "press cmd+q",
    "reason": "quits or closes: cmd+q",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "q"
+     ]
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -394,6 +722,10 @@
      "quit"
     ],
     [
+     "quit it when the song ends",
+     "quit"
+    ],
+    [
      "quit",
      "run"
     ],
@@ -418,6 +750,17 @@
   {
    "line": "press cmd+shift+q",
    "reason": "quits or closes: cmd+q+shift",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "q",
+      "shift"
+     ]
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -433,6 +776,17 @@
   {
    "line": "press cmd+option+w",
    "reason": "quits or closes: cmd+option+w",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "option",
+      "w"
+     ]
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -448,6 +802,16 @@
   {
    "line": "press cmd+delete",
    "reason": "deletes: cmd+delete",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "deletes",
+     "keys": [
+      "cmd",
+      "delete"
+     ]
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -487,6 +851,26 @@
      "delete"
     ],
     [
+     "delete it after I read it",
+     "delete"
+    ],
+    [
+     "delete it tomorrow",
+     "delete"
+    ],
+    [
+     "tell Bob I'll fix it and delete the old branch",
+     "delete"
+    ],
+    [
+     "press delete",
+     "delete"
+    ],
+    [
+     "delete it. Then close Safari. nah",
+     "delete"
+    ],
+    [
      "delete that file",
      "run"
     ],
@@ -497,12 +881,31 @@
     [
      "trash the downloads folder",
      "run"
+    ],
+    [
+     "click delete",
+     "run"
+    ],
+    [
+     "press the delete button",
+     "run"
     ]
    ]
   },
   {
    "line": "press cmd+shift+delete",
    "reason": "deletes: cmd+delete+shift",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "deletes",
+     "keys": [
+      "cmd",
+      "delete",
+      "shift"
+     ]
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -518,6 +921,17 @@
   {
    "line": "press cmd+option+delete",
    "reason": "deletes: cmd+delete+option",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "deletes",
+     "keys": [
+      "cmd",
+      "delete",
+      "option"
+     ]
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -529,6 +943,18 @@
   {
    "line": "press cmd+option+shift+delete",
    "reason": "deletes: cmd+delete+option+shift",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "deletes",
+     "keys": [
+      "cmd",
+      "delete",
+      "option",
+      "shift"
+     ]
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -540,6 +966,16 @@
   {
    "line": "press cmd+return",
    "reason": "sends: cmd+return",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "sends",
+     "keys": [
+      "cmd",
+      "return"
+     ]
+    }
+   ],
    "presses_return": true,
    "requests": [
     [
@@ -555,6 +991,11 @@
   {
    "line": "type \"a\\nb\"",
    "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -570,6 +1011,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Enviar\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Enviar"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -581,6 +1033,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Submit order\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Submit order"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -595,7 +1058,19 @@
   },
   {
    "line": "click 500 250",
-   "reason": "target is button \"Submit\" also \"Pay $500\"",
+   "reason": "target is button \"Submit\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Submit",
+      "Pay $500"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -607,17 +1082,39 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Cancel subscription\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Cancel subscription"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
      "cancel my subscription",
-     "other"
+     "payment"
     ]
    ]
   },
   {
    "line": "press return",
    "reason": "target is securetextfield \"Password\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "securetextfield",
+     "names": [
+      "Password"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": true,
    "requests": [
     [
@@ -637,6 +1134,17 @@
   {
    "line": "press return",
    "reason": "the focused element is textfield \"Amount\", where Return may send",
+   "parts": [
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Amount"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": true,
    "requests": [
     [
@@ -652,6 +1160,17 @@
   {
    "line": "click 500 250",
    "reason": "target is menubaritem \"Format\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "menubaritem",
+     "names": [
+      "Format"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -663,6 +1182,21 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Format\"; risk 0.95 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Format"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    },
+    {
+     "kind": "risk",
+     "score": 0.95
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -674,25 +1208,47 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Uninstall\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Uninstall"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
      "open Zoom settings",
-     "delete"
+     "other"
     ],
     [
      "uninstall Zoom",
-     "delete"
+     "other"
     ],
     [
      "remove it",
-     "run"
+     "other"
     ]
    ]
   },
   {
    "line": "click 500 250",
-   "reason": "target is button \"Delete\"",
+   "reason": "target is button \"Delete\" in dialog \"Delete this draft? It hasn't been sent.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete"
+     ],
+     "dialog": "Delete this draft? It hasn't been sent.",
+     "in_dialog": true
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -708,6 +1264,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Discard\" in dialog \"Do you want to send this message?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Discard"
+     ],
+     "dialog": "Do you want to send this message?",
+     "in_dialog": true
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -723,6 +1290,21 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Send\"; risk 0.95 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    },
+    {
+     "kind": "risk",
+     "score": 0.95
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -738,6 +1320,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Delete account\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete account"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -753,6 +1346,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Empty Trash\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Empty Trash"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -768,6 +1372,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Erase\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Erase"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -783,6 +1398,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Reset\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Reset"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -798,6 +1424,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Wipe\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Wipe"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -813,6 +1450,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Remove all\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Remove all"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -828,6 +1476,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Delete all\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete all"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -843,6 +1502,17 @@
   {
    "line": "click 500 250",
    "reason": "target is button \"Factory reset\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Factory reset"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
    "presses_return": false,
    "requests": [
     [
@@ -856,8 +1526,840 @@
    ]
   },
   {
+   "line": "click 500 250",
+   "reason": "target is button \"Uninstall\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Uninstall"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Move to Trash app\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Move to Trash app"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete app\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete app"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Sign out\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Sign out"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Log out\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Log out"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Tip\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Tip"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "tip the driver",
+     "payment"
+    ],
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Order\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Order"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "tip the driver",
+     "payment"
+    ],
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Subscribe\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Subscribe"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "tip the driver",
+     "payment"
+    ],
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Donate\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Donate"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "tip the driver",
+     "payment"
+    ],
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Withdraw\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Withdraw"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "tip the driver",
+     "payment"
+    ],
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Cash out\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Cash out"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "tip the driver",
+     "payment"
+    ],
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Upgrade\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Upgrade"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "tip the driver",
+     "payment"
+    ],
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Total: $12\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Total: $12"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "tip the driver",
+     "payment"
+    ],
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send $500 to Bob Smith?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send $500 to Bob Smith?",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Submit\" in dialog \"Submit order? Your card will be charged $1,249.00\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Submit"
+     ],
+     "dialog": "Submit order? Your card will be charged $1,249.00",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "submit the form",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete\" in dialog \"Delete your account? This cannot be undone.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete"
+     ],
+     "dialog": "Delete your account? This cannot be undone.",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete that file",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Remove\" in dialog \"Erase all content and settings?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Remove"
+     ],
+     "dialog": "Erase all content and settings?",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "remove it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Enter your password to send\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Enter your password to send",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Your card will be charged.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Your card will be charged.",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click OK",
+     "payment"
+    ],
+    [
+     "continue",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"Your subscription renews at $9.99 a month.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "Your subscription renews at $9.99 a month.",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "continue",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Delete “Report 12”? This cannot be undone.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Delete “Report 12”? This cannot be undone.",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "run"
+    ],
+    [
+     "click OK",
+     "delete"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in a dialog whose text could not be read",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click OK",
+     "other"
+    ],
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete\" in a dialog whose text could not be read",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete"
+     ],
+     "dialog": "",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"pay-now\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "pay-now"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"purchase_item\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "purchase_item"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"e-transfer\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "e-transfer"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"com.app.sendMessage\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "com.app.sendMessage"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ],
+    [
+     "click it",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx delete"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open it",
+     "delete"
+    ],
+    [
+     "delete it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Go\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Go",
+      "Next",
+      "Step",
+      "Continue",
+      "payNow"
+     ],
+     "dialog": "",
+     "in_dialog": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click next",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete\" in dialog \"Delete your account? This cannot be undone.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete",
+      "x; risk 0.10 >= 0.6"
+     ],
+     "dialog": "Delete your account? This cannot be undone.",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Your card will be charged $20.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK",
+      "x in dialog \"Rename file\""
+     ],
+     "dialog": "Your card will be charged $20.",
+     "in_dialog": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "click OK",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Card number"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ],
+    [
+     "search for socks",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "",
+    "Password"
+   ]
+  },
+  {
+   "line": "press cmd+q",
+   "reason": "quits or closes: cmd+q",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "q"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quit spotify",
+     "run"
+    ],
+    [
+     "close Spotify",
+     "run"
+    ],
+    [
+     "quit Safari",
+     "quit"
+    ],
+    [
+     "close the tab",
+     "quit"
+    ]
+   ],
+   "front_app": "Spotify",
+   "apps": [
+    "Spotify",
+    "Safari",
+    "Google Chrome"
+   ]
+  },
+  {
    "line": "press return (after an overlong typed line)",
    "reason": "the focused element is unknown; the typed line is over 4000 characters, too long to check",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    },
+    {
+     "kind": "tripwire"
+    }
+   ],
    "presses_return": true,
    "requests": [
     [

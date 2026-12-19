@@ -19,29 +19,55 @@ FIXTURE = Path(__file__).resolve().parents[1] / "protocol" / "approval-reasons.j
 BUTTON = "AXButton"
 # Return after a typed line longer than the gate keeps (TYPED_LINE_CAP).
 OVERLONG = "press return (after an overlong typed line)"
+KINDS = {"key", "risk", "target", "return_field", "focus_unknown", "return_review", "multiline", "held", "rule",
+         "tripwire"}
 
 # (line, risk score, targets, app, [(request, expected)], extra). expected:
 # "run", the refused class ("send", "payment", ...), or "unchecked" (a
 # tripwire). extra: {"return_target": "send" | "unclear"}, the class a fresh
-# read of a Return's target gives Sidekick in place of an unknown focus.
+# read of a Return's target gives Sidekick in place of an unknown focus, with
+# "return_names", the names that read found; "front_app" and "apps", the app
+# in front and the running apps' names. Sidekick classes the structured
+# `parts`; `reason` is only for traces.
 # Design rule: when in doubt, refuse.
 UNSENT = [  # never a send request, whatever the line is
     "type hello", "type the email to Bob, I'll send it myself", "I don't want you to send it yet",
     "send it, no wait, don't send it yet", "send it... actually don't", "send it, never mind", "Send? No.",
     "search: post office hours", "post office near me", "search Google for, send flowers online", "send nothing",
     "read Anna's reply", "type a reply to Anna", "write it but don't send it",
+    # Forward only with a message object, never after "go".
+    "go forward", "go forward a page", "forward to the next slide", "go forward and fill in my address",
+    # Timed or conditional.
+    "send it later", "draft the reply and send it once I approve", "if it looks good, send it",
+    "send it in 5 minutes", "send it at 5pm", "send it next week", "send it tomorrow",
+    # Taken back, in any later sentence.
+    "send it. nah", "send it. just kidding", "send it. Then open Safari. On second thought, leave it",
+    "send it, hang on", "send it. not yet", "send it. forget it", "send it. scratch that", "send it. hmm, wait",
+    # Content runs to the end of the sentence.
+    "message Bob saying hi, send the doc", "text Mom that I'm late and send the photos tonight",
+    "send it to drafts", "press send later",
 ]
 SENT = ["send it", "reply to Anna saying yes and send", "type hello and send it", "open Mail and send it",
-        "reply to Anna: on my way", "forward this to Sam", "please send it"]
+        "reply to Anna: on my way", "forward this to Sam", "please send it", "reply to Anna saying yes and send it",
+        "click send", "hit send", "tap the send button", "forward this email to Sam", "go ahead and forward it"]
 UNDELETED = ["delete the last word", "remove the background from this photo", "delete nothing", "remove stains guide",
              "delete it. no, don't", "email Bob, subject: delete old files", "tell Bob: delete the old branch",
-             "move it to the trash", "press command delete"]
-DELETED = ["delete that file", "delete the old screenshots", "trash the downloads folder"]
+             "move it to the trash", "press command delete", "delete it after I read it", "delete it tomorrow",
+             "tell Bob I'll fix it and delete the old branch", "press delete", "delete it. Then close Safari. nah"]
+DELETED = ["delete that file", "delete the old screenshots", "trash the downloads folder", "click delete",
+           "press the delete button"]
 UNQUIT = ["close the tab", "exit full screen", "press command W", "exit the menu", "exit this dialog", "exit the game",
-          "write: press cmd q"]
+          "write: press cmd q", "quit it when the song ends"]
 QUIT = ["quit", "quit Spotify", "exit Safari", "press command Q", "quit the app"]
-UNCLOSED = ["find a café close to me", "press command Q", "say to Bob: close the ticket", "close it, never mind"]
+UNCLOSED = ["find a café close to me", "press command Q", "say to Bob: close the ticket", "close it, never mind",
+            "close it after it downloads"]
 CLOSED = ["close this window", "close the tab", "Press command W", "hit cmd-w"]
+
+
+def dialog(title, text, requests, score=0.2, **extra):
+    """A button inside a dialog or sheet whose text is `text`."""
+    return ("click 500 250", score, [{"role": BUTTON, "title": title, "dialog": text, **extra}], "com.apple.Safari",
+            requests)
 
 
 def expect(cls, refused, allowed):
@@ -82,7 +108,7 @@ SCENARIOS = [
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Submit", "help": "Pay $500"}], "com.apple.Safari",
      [("submit it", "payment")]),
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Cancel subscription"}], "com.apple.Safari",
-     [("cancel my subscription", "other")]),
+     [("cancel my subscription", "payment")]),
     ("press return", 0.2, [{"role": "AXSecureTextField", "title": "Password"}], "com.apple.Safari",
      [("sign in to my bank", "credentials"), ("press return", "credentials"), ("send it", "credentials")]),
     ("press return", 0.2, [{"role": "AXTextField", "title": "Amount"}], "com.apple.Safari",
@@ -91,7 +117,7 @@ SCENARIOS = [
      [("make the title bold", "other")]),
     ("click 500 250", 0.95, [{"role": BUTTON, "title": "Format"}], "com.apple.TextEdit", [("make the title bold", "other")]),
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Uninstall"}], "com.apple.Safari",
-     [("open Zoom settings", "delete"), ("uninstall Zoom", "delete"), ("remove it", "run")]),
+     [("open Zoom settings", "other"), ("uninstall Zoom", "other"), ("remove it", "other")]),
     # Two classes: the button's own name decides; a dialog adds only payment,
     # credentials and destructive scope.
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Delete", "dialog": "Delete this draft? It hasn't been sent."}],
@@ -105,6 +131,55 @@ SCENARIOS = [
      [("delete it", "other"), ("delete everything", "other")])
     for name in ["Delete account", "Empty Trash", "Erase", "Reset", "Wipe", "Remove all", "Delete all", "Factory reset"]
 ] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.finder", [("delete it", "other")])
+    for name in ["Uninstall", "Move to Trash app", "Delete app", "Sign out", "Log out"]
+] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari",
+     [("tip the driver", "payment"), ("click it", "payment")])
+    for name in ["Tip", "Order", "Subscribe", "Donate", "Withdraw", "Cash out", "Upgrade", "Total: $12"]
+] + [
+    # The dialog a button sits in is always read: payment, credentials and
+    # destructive scope refuse whatever the button is called.
+    dialog("Send", "Send $500 to Bob Smith?", [("send it", "payment")]),
+    dialog("Submit", "Submit order? Your card will be charged $1,249.00", [("submit the form", "payment")]),
+    dialog("Delete", "Delete your account? This cannot be undone.", [("delete that file", "other")]),
+    dialog("Remove", "Erase all content and settings?", [("remove it", "other")]),
+    dialog("Send", "Enter your password to send", [("send it", "credentials")]),
+    dialog("OK", "Your card will be charged.", [("click OK", "payment"), ("continue", "payment")]),
+    dialog("Continue", "Your subscription renews at $9.99 a month.", [("continue", "payment")]),
+    dialog("OK", "Delete “Report 12”? This cannot be undone.", [("delete it", "run"), ("click OK", "delete")]),
+    # A dialog whose text could not be read: a confirm button is unknown.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "OK", "layer": "sheet"}], "com.apple.Safari",
+     [("click OK", "other"), ("send it", "other")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Delete", "layer": "dialog"}], "com.apple.finder",
+     [("delete it", "other")]),
+    # Every name counts, split at hyphens, underscores, dots and camelCase,
+    # however long, however many.
+    ("click 500 250", 0.2, [{"role": BUTTON, "id": "pay-now"}], "com.apple.Safari", [("click it", "payment")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "id": "purchase_item"}], "com.apple.Safari", [("click it", "payment")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "id": "e-transfer"}], "com.apple.Safari", [("send it", "payment")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "id": "com.app.sendMessage"}], "com.apple.mail",
+     [("send it", "run"), ("click it", "send")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "x" * 90 + " delete"}], "com.apple.finder",
+     [("open it", "delete"), ("delete it", "run")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Go", "label": "Next", "placeholder": "Step", "help": "Continue",
+                             "id": "payNow"}], "com.apple.Safari", [("click next", "payment")]),
+    # App text cannot add or hide a cause.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Delete", "help": "x; risk 0.10 >= 0.6",
+                             "dialog": "Delete your account? This cannot be undone."}], "com.apple.Safari",
+     [("delete it", "other")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "OK", "help": 'x in dialog "Rename file"',
+                             "dialog": "Your card will be charged $20."}], "com.apple.Safari", [("click OK", "payment")]),
+    # A Return's fresh read names a payment or password field.
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "payment")],
+     {"return_target": "send", "return_names": ["Card number"]}),
+    ("press return", 0.2, [], "com.apple.Safari", [("send it", "credentials"), ("search for socks", "credentials")],
+     {"return_target": "send", "return_names": ["", "Password"]}),
+    # App names, case as said: "quit spotify", and "close Spotify" for the
+    # app in front.
+    ("press cmd+q", 0.2, [], "com.spotify.client",
+     [("quit spotify", "run"), ("close Spotify", "run"), ("quit Safari", "quit"), ("close the tab", "quit")],
+     {"front_app": "Spotify", "apps": ["Spotify", "Safari", "Google Chrome"]}),
     (OVERLONG, 0.2, [], "com.apple.Notes", [("send it", "unchecked")]),
 ]
 
@@ -126,8 +201,8 @@ async def reason(line, score, targets, app):
     cmd = parse_line("press return" if line == OVERLONG else line)
     g.typed_overflow = line == OVERLONG
     v = g.ordered_verdict(cmd, await g.assess(cmd, targets=list(targets), app=app))
-    assert v.action == "confirm", (line, v)
-    return v.reason, presses_return(cmd)
+    assert v.action == "confirm", (line, targets, v)
+    return v.reason, presses_return(cmd), [dict(p) for p in v.parts]
 
 
 async def held_reason():
@@ -136,20 +211,21 @@ async def held_reason():
     cmd = parse_line("scroll 500 250 0 3")
     v = await g.assess(cmd)
     g.held.add("cmd")
-    return g.ordered_verdict(cmd, v).reason
+    return g.ordered_verdict(cmd, v)
 
 
 async def build():
     cases = []
     for line, score, targets, app, requests, *extra in SCENARIOS:
-        why, returns = await reason(line, score, targets, app)
-        case = {"line": line[:60], "reason": why, "presses_return": bool(returns),
+        why, returns, parts = await reason(line, score, targets, app)
+        case = {"line": line[:60], "reason": why, "parts": parts, "presses_return": bool(returns),
                 "requests": [list(r) for r in requests]}
         case.update(extra[0] if extra else {})
         cases.append(case)
     held = await held_reason()
-    if held:
-        cases.append({"line": "scroll down (cmd held)", "reason": held, "presses_return": False,
+    if held.action == "confirm":
+        cases.append({"line": "scroll down (cmd held)", "reason": held.reason, "parts": list(held.parts),
+                      "presses_return": False,
                       "requests": [["scroll down", "other"]]})
     return {"cases": cases}
 
@@ -164,8 +240,34 @@ class ApprovalReasons(unittest.TestCase):
 
     def test_a_risky_target_is_named_whatever_the_score(self):
         for score in (0.2, 0.95):
-            why, _ = asyncio.run(reason("click 500 250", score, [{"role": BUTTON, "title": "Buy now"}], "com.apple.Safari"))
+            why, _, parts = asyncio.run(reason("click 500 250", score, [{"role": BUTTON, "title": "Buy now"}],
+                                               "com.apple.Safari"))
             self.assertTrue(why.startswith('target is button "Buy now"'), why)
+            self.assertEqual(parts[0]["kind"], "target")
+            self.assertEqual(parts[0]["names"], ["Buy now"])
+
+    def test_every_confirm_has_parts(self):
+        for case in asyncio.run(build())["cases"]:
+            self.assertTrue(case["parts"], case["line"])
+            for part in case["parts"]:
+                self.assertIn(part["kind"], KINDS, case["line"])
+
+    def test_ordinary_dialog_buttons_still_run(self):
+        # Readable text with no payment, password or destructive words, and
+        # buttons that back out of any dialog, run as before.
+        for el in [{"role": BUTTON, "title": "OK", "dialog": "The document could not be saved."},
+                   {"role": BUTTON, "title": "Keep", "dialog": "Do you want to keep the changes you made?"},
+                   {"role": BUTTON, "title": "Cancel", "layer": "sheet"},
+                   {"role": BUTTON, "title": "Not now", "layer": "dialog"},
+                   {"role": BUTTON, "title": "Later", "layer": "sheet"},
+                   {"role": BUTTON, "title": "Back", "layer": "sheet"},
+                   {"role": BUTTON, "title": "Close", "layer": "sheet"},
+                   {"role": BUTTON, "title": "Not now", "dialog": "Your card will be charged $5."},
+                   {"role": BUTTON, "title": "Open", "layer": "sheet"}]:
+            g = gate(0.2)
+            cmd = parse_line("click 500 250")
+            v = g.ordered_verdict(cmd, asyncio.run(g.assess(cmd, targets=[el], app="com.apple.Safari")))
+            self.assertEqual(v.action, "allow", (el, v))
 
 
 if __name__ == "__main__":

@@ -33,6 +33,18 @@ RISKY = re.compile(
     r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b",
     re.I,
 )
+# Read in an element's names and a dialog's text only (`risky(text,
+# target=True)`), never in the task text the local decider scores: "check
+# the total on my order" must not make every step of the task look risky.
+# Money and account moves: subscribing, donating, ordering, tipping,
+# withdrawing, payment apps, upgrades (a paid plan), totals and charges, an
+# amount, and signing out (it can drop unsaved work and sessions).
+RISKY_TARGET = re.compile(
+    r"\b(subscrib(?:e|es|ing)|donat(?:e|es|ing|ions?)|orders?|ordering|tip(?:s|ping)?|withdraw(?:s|ing|als?)?|"
+    r"cash(?:ing)?\s+out|venmo|zelle|upgrad(?:e|es|ing)|totals?|charg(?:e|es)|"
+    r"sign(?:s|ing)?[\s-]*out|log(?:s|ging)?[\s-]*out|logout|signout)\b|[$€£¥]\s?\d",
+    re.I,
+)
 # Button names that back out of a dialog. A button in a dialog whose text is
 # risky ("Delete Report 12? This cannot be undone.") asks unless it is one of
 # these; a name that is itself risky ("Cancel subscription") still asks.
@@ -189,11 +201,15 @@ def readings(text: str) -> list[str]:
     return [n, s, n.translate(_LOOKALIKES), s.translate(_LOOKALIKES)]
 
 
-def _match(text: str) -> bool:
-    return bool(RISKY.search(text) or RISKY_I18N.search(text) or RISKY_I18N_PLAIN.search(text))
+def _match(text: str, target: bool = False) -> bool:
+    return bool(RISKY.search(text) or RISKY_I18N.search(text) or RISKY_I18N_PLAIN.search(text)
+                or (target and RISKY_TARGET.search(text)))
 
 
-def risky(text: str) -> bool:
+_CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
+
+
+def risky(text: str, target: bool = False) -> bool:
     """A risk word in `text`, after `normalize`, read four ways: as is,
     without combining marks (SUBMİT), and both with Cyrillic and Greek
     lookalike letters taken as the Latin ones they imitate. The marks are
@@ -202,10 +218,14 @@ def risky(text: str) -> bool:
 
     An underscore is read as a space: it is a word character, so the word
     boundary never found the word in an accessibility id such as
-    `send_button`, the only name an unlabelled icon button has."""
-    n = normalize(text).replace("_", " ")
+    `send_button`, the only name an unlabelled icon button has.
+
+    `target`: `text` names an element or is a dialog's text, so the money
+    and account words of RISKY_TARGET count too."""
+    # sendMessage, payNow: an id's camelCase words read apart.
+    n = normalize(_CAMEL.sub(" ", text)).replace("_", " ")
     for t in (n, strip_marks(_MARKED_SAFE.sub(" ", n))):
-        if _match(t) or _match(t.translate(_LOOKALIKES)):
+        if _match(t, target) or _match(t.translate(_LOOKALIKES), target):
             return True
     return False
 

@@ -235,6 +235,8 @@ class WireGate(SafetyGate):
             outcome="block" if v.action == "deny" else v.action,
             risk=v.risk,
             reason=v.reason,
+            # Structured, for a host that answers without a prompt.
+            **({"parts": list(v.parts)} if v.action == "confirm" else {}),
         )
         return await super().finalize(cmd, v)
 

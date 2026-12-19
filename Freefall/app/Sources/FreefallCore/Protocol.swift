@@ -592,6 +592,22 @@ public struct SafetyEvent: Codable, Equatable, Sendable {
     /// A second `computer.safety.finished` for a line that showed a target
     /// but was not sent after all (stale target, repeat guard, declined).
     public var withdrawn: Bool?
+    /// On a confirm: what the gate asks about, structured (`reason` is the
+    /// same in words, for traces).
+    public var parts: [SafetyPart]?
+}
+
+/// One cause of a safety confirm: `kind` says which, the rest what it is
+/// about (see the protocol's `parts`).
+public struct SafetyPart: Codable, Equatable, Sendable {
+    public var kind: String
+    public var rule: String?
+    public var keys: [String]?
+    public var score: Double?
+    public var role: String?
+    public var names: [String]?
+    public var dialog: String?
+    public var in_dialog: Bool?
 }
 
 public struct ConfirmRequest: Codable, Equatable, Sendable {
