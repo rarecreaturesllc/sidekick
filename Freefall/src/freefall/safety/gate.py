@@ -1389,6 +1389,15 @@ def leaves_field_at(text: str) -> int:
     return -1
 
 
+def typed_spaces_only(cmd: Command) -> bool:
+    """A plain `type` line whose only focus press is a space: no line break,
+    no Tab, Escape or other control character, no element."""
+    if cmd.verb != "type":
+        return False
+    text = cmd.args["text"]
+    return " " in text and not has_line_break(text) and leaves_field_at(text) < 0
+
+
 def _tab_then_press(text: str) -> bool:
     i = leaves_field_at(text)
     return i >= 0 and (" " in text[i:] or has_line_break(text[i:]))
@@ -2006,6 +2015,10 @@ class SafetyGate:
             part = {k: v for k, v in target.items() if k != "text"} if target else None
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
                 floor, part = "the focused element is unknown", {"kind": "focus_unknown"}
+                if typed_spaces_only(cmd):
+                    # Text whose only press is a space: into a text input it
+                    # is text. A host may check the focus afresh.
+                    part["rule"] = "typed"
             if not floor and presses_return(cmd):
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let

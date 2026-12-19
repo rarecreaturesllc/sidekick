@@ -1480,6 +1480,14 @@ public final class ClientSession {
     private var reviewing: (id: String, bundle: String?)?
     private var returnCheck: ((Command) -> Bool)?
 
+    /// A line a manual focus review may let through: a Return, or typed
+    /// text (the brain asks for that review only when its one press is a
+    /// space).
+    static func reviewable(_ command: Command) -> Bool {
+        if case .type = command { return true }
+        return pressesReturn(command)
+    }
+
     private static func pressesReturn(_ command: Command) -> Bool {
         switch command {
         case .press(let keys): return keys.contains("return")
@@ -1532,7 +1540,7 @@ public final class ClientSession {
                 guard let verify, !self.stopped, !self.takeoverPending, !self.inputUnfinished,
                       self.framesHeld == nil, self.clock.now() < expiry else { reply(false); return }
                 self.returnCheck = { [clock = self.clock] command in
-                    (!automatic || command == .press(keys: ["return"])) &&
+                    (automatic ? command == .press(keys: ["return"]) : Self.reviewable(command)) &&
                         clock.now() < expiry && verify() && clock.now() < expiry
                 }
                 reply(true)
@@ -2071,7 +2079,11 @@ public final class ClientSession {
         // A later Return cannot borrow an earlier review. Ordinary newer
         // commands can still run once that review has been invalidated.
         if !returnID.isEmpty && (cmd.cmd_id <= returnID || (overlap && Self.pressesReturn(command))) {
-            guard cmd.cmd_id == returnID, backend.mode == .drive, Self.pressesReturn(command),
+            // Typed text whose only press is a space is reviewed the same
+            // way (never as routine): focus checked again before it posts.
+            let typed: Bool
+            if case .type = command { typed = true } else { typed = false }
+            guard cmd.cmd_id == returnID, backend.mode == .drive, Self.pressesReturn(command) || typed,
                   let pending, framesHeld == nil, !takeoverPending else {
                 finish(cmd, staleOutcome(cmd, "return_review"))
                 return

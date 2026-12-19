@@ -19,6 +19,9 @@ FIXTURE = Path(__file__).resolve().parents[1] / "protocol" / "approval-reasons.j
 BUTTON = "AXButton"
 # Return after a typed line longer than the gate keeps (TYPED_LINE_CAP).
 OVERLONG = "press return (after an overlong typed line)"
+# `press w` while an earlier `hold cmd` line still holds cmd.
+HELD_W = "press w (cmd held)"
+TYPED = 'type "hello hello hello"'
 KINDS = {"key", "risk", "target", "return_field", "focus_unknown", "return_review", "multiline", "held", "rule",
          "tripwire"}
 
@@ -181,6 +184,19 @@ SCENARIOS = [
     ("press cmd+q", 0.2, [], "com.spotify.client",
      [("quit spotify", "run"), ("close Spotify", "run"), ("quit Safari", "quit"), ("close the tab", "quit")],
      {"front_app": "Spotify", "apps": ["Spotify", "Safari", "Google Chrome"]}),
+    # Typing on an unknown focus (a report not yet current after a click):
+    # text once a fresh read finds a text input in focus, unclear otherwise.
+    (TYPED, 0.2, [], "com.apple.TextEdit", [("In Scratch A, write the word hello forty times", "run"),
+                                            ("send it", "run")], {"return_target": "send"}),
+    (TYPED, 0.2, [], "com.apple.TextEdit", [("write the word hello forty times", "unclear")],
+     {"return_target": "unclear"}),
+    (TYPED, 0.2, [], "com.apple.TextEdit", [("write the word hello forty times", "unclear")]),
+    (TYPED, 0.2, [], "com.apple.Safari", [("type my card number", "payment")],
+     {"return_target": "send", "return_names": ["Card number"]}),
+    # `hold cmd` then `press w` is cmd+w, as the client's key guard reads it.
+    (HELD_W, 0.2, [], "com.apple.TextEdit",
+     [("In Scratch A press command W", "run"), ("In Scratch A, press command W", "run"), ("press command W", "run"),
+      ("close the window", "run"), ("In Scratch A type hello", "close"), ("press command W. scratch that", "close")]),
     (OVERLONG, 0.2, [], "com.apple.Notes", [("send it", "unchecked")]),
 ]
 
@@ -199,8 +215,10 @@ def gate(score):
 
 async def reason(line, score, targets, app):
     g = gate(score)
-    cmd = parse_line("press return" if line == OVERLONG else line)
+    cmd = parse_line({OVERLONG: "press return", HELD_W: "press w"}.get(line, line))
     g.typed_overflow = line == OVERLONG
+    if line == HELD_W:
+        g.held.add("cmd")
     v = g.ordered_verdict(cmd, await g.assess(cmd, targets=list(targets), app=app))
     assert v.action == "confirm", (line, targets, v)
     return v.reason, presses_return(cmd), [dict(p) for p in v.parts]

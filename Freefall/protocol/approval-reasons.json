@@ -2374,6 +2374,125 @@
    ]
   },
   {
+   "line": "type \"hello hello hello\"",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown",
+     "rule": "typed"
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "In Scratch A, write the word hello forty times",
+     "run"
+    ],
+    [
+     "send it",
+     "run"
+    ]
+   ],
+   "return_target": "send"
+  },
+  {
+   "line": "type \"hello hello hello\"",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown",
+     "rule": "typed"
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "write the word hello forty times",
+     "unclear"
+    ]
+   ],
+   "return_target": "unclear"
+  },
+  {
+   "line": "type \"hello hello hello\"",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown",
+     "rule": "typed"
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "write the word hello forty times",
+     "unclear"
+    ]
+   ]
+  },
+  {
+   "line": "type \"hello hello hello\"",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown",
+     "rule": "typed"
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type my card number",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Card number"
+   ]
+  },
+  {
+   "line": "press w (cmd held)",
+   "reason": "quits or closes: cmd+w",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "w"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "In Scratch A press command W",
+     "run"
+    ],
+    [
+     "In Scratch A, press command W",
+     "run"
+    ],
+    [
+     "press command W",
+     "run"
+    ],
+    [
+     "close the window",
+     "run"
+    ],
+    [
+     "In Scratch A type hello",
+     "close"
+    ],
+    [
+     "press command W. scratch that",
+     "close"
+    ]
+   ]
+  },
+  {
    "line": "press return (after an overlong typed line)",
    "reason": "the focused element is unknown; the typed line is over 4000 characters, too long to check",
    "parts": [

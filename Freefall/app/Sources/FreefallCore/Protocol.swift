@@ -595,6 +595,9 @@ public struct SafetyEvent: Codable, Equatable, Sendable {
     /// On a confirm: what the gate asks about, structured (`reason` is the
     /// same in words, for traces).
     public var parts: [SafetyPart]?
+    /// On a confirm: the line with nothing typed and no coordinates (verb,
+    /// keys, element number), for diagnostics.
+    public var command: String?
 }
 
 /// One cause of a safety confirm: `kind` says which, the rest what it is

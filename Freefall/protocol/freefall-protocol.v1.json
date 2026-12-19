@@ -443,6 +443,8 @@
         "frame_seq": {"type": "integer", "minimum": 0},
         "withdrawn": {"description": "Only on a second `computer.safety.finished` for a line that sent a `target` but was not sent after all (blocked, declined, stale target, repeat guard, stopped): the overlay goes back from that target.",
                       "type": "boolean"},
+        "command": {"description": "Only on `computer.safety.finished` with outcome `confirm`: the line for a host's diagnostics with nothing typed and no coordinates: its verb, keys, element number (`press cmd+w`, `type`, `el_click #12`).",
+                    "type": "string", "maxLength": 80},
         "parts": {"description": "Only on `computer.safety.finished` with outcome `confirm`: what the gate asks about, structured, one object per cause, for a host that answers without a prompt. `reason` is the same in words, for traces. kind: key (rule deletes|closes|sends|system, keys), risk (score), target (role, every name it goes by, the full text of the dialog or sheet it sits in, in_dialog), return_field (the same for the focused field), focus_unknown, return_review, multiline, held, rule, tripwire. A host refuses a confirm whose parts are missing, empty or of a kind it does not know.",
                   "type": "array", "items": {"type": "object", "required": ["kind"], "additionalProperties": false,
                     "properties": {"kind": {"type": "string"}, "rule": {"type": "string"},

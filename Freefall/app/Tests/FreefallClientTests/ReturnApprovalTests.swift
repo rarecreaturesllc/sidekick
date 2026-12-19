@@ -69,6 +69,22 @@ import FreefallCore
         }
     }
 
+    /// Typed text on an unknown focus: a manual review lets it post while
+    /// the focus check holds; never an automatic (routine) one, a drifted
+    /// focus, or a second use.
+    @Test func reviewedTypingPostsOnlyWhileFocusHolds() async throws {
+        for (refresh, holds) in [(false, true), (false, false), (true, true)] {
+            let (session, poster) = fixture()
+            let reply = try request(session, 1, refresh: refresh)
+            reply { holds }
+            try await deliver(session, 1, "type \"hello hello\"")
+            let posted = poster.log.count
+            #expect((posted > 0) == (!refresh && holds), "refresh \(refresh) holds \(holds) posted \(posted)")
+            try await deliver(session, 1, "type \"hello hello\"")
+            #expect(poster.log.count == posted)
+        }
+    }
+
     @Test func oneShotRequiresStableTargetAndCurrentApproval() async throws {
         for refresh in [false, true] {
             for change in ["none", "drift", "decline", "stop", "wrong ID", "wrong line", "chord"] {

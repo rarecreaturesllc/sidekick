@@ -55,7 +55,7 @@ enum LiveIntent {
   /// it. Then open Safari. On second thought, leave it").
   static let negations: Set<String> = ["dont", "don't", "not", "never", "no", "nope", "without", "avoid", "nor",
                                        "won't", "wont", "can't", "cant", "shouldn't", "cannot", "isn't", "doesn't",
-                                       "wait", "actually", "nevermind", "cancel", "scratch", "hold", "stop", "undo",
+                                       "wait", "actually", "nevermind", "cancel", "hold", "stop", "undo",
                                        "instead", "rather", "nah", "kidding"]
   static let retractions = ["just kidding", "forget it", "forget that", "on second thought", "leave it",
                             "scratch that", "undo that", "hold on", "hang on", "not yet", "hmm wait"]
@@ -148,11 +148,13 @@ enum LiveIntent {
     let timed: Bool
   }
 
-  /// Taken back in this sentence or any later one.
+  /// Taken back in this sentence or any later one. A name is not a
+  /// negation: "In Scratch A press command W".
   static func retracted(_ later: ArraySlice<[Word]>) -> Bool {
     later.contains { sentence in
       let plain = " " + sentence.filter { $0.text != "," }.map(\.text).joined(separator: " ") + " "
-      return sentence.contains { negations.contains($0.text) } || retractions.contains { plain.contains(" \($0) ") }
+      return sentence.contains { !$0.name && negations.contains($0.text) }
+        || retractions.contains { plain.contains(" \($0) ") }
     }
   }
 
@@ -208,7 +210,13 @@ enum LiveIntent {
         .map(\.element.text)
       let waiting = waits(outside)
       var start = true, leading: [String] = []
+      // "In Scratch A press command W": the app it names leads in.
+      var place = sentence.first?.text == "in" && sentence.count > 1 && sentence[1].name
       for (i, word) in sentence.enumerated() {
+        if place {
+          if i == 0 || word.name { continue }
+          place = false
+        }
         if i >= contentAt && i < (tail ?? sentence.count) {
           if i == contentAt, start, !leads.contains(word.text) {
             found.append(Command(verb: word.text, rest: [], leads: leading, timed: waiting))
@@ -470,9 +478,18 @@ enum LiveIntent {
       return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone)
     }
     if routine { return .run }
-    var classed = (parts ?? []).map(classify)
-    if let returnTarget {
-      classed = classed.map { $0.effects == [.unclear] ? ([returnTarget], ["return"]) : $0 }
+    var classed: [(effects: Set<LiveEffect>, chord: Set<String>?)] = []
+    for part in parts ?? [] {
+      let found = classify(part)
+      if part.kind == "focus_unknown", part.rule == "typed" {
+        // Text whose only press is a space: typing, once a fresh read finds
+        // a text input in focus (returnTarget send); unclear otherwise.
+        classed.append(returnTarget == .send ? ([], nil) : ([.unclear], nil))
+      } else if let returnTarget, found.effects == [.unclear] {
+        classed.append(([returnTarget], ["return"]))
+      } else {
+        classed.append(found)
+      }
     }
     // The score speaks unless another part names the target.
     if classed.contains(where: { $0.effects != [.risk] }) { classed.removeAll { $0.effects == [.risk] } }

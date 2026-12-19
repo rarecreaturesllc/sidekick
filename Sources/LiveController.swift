@@ -270,7 +270,7 @@ import SwiftUI
   var approval: NSAlert?
   /// The safety gate's causes for the line it is asking about (by cmd_id):
   /// structured `parts` LiveIntent classes; `reason` is for traces.
-  private var asked: (id: String, parts: [LiveIntent.Part]?)?
+  private var asked: (id: String, parts: [LiveIntent.Part]?, why: String)?
   /// The owner's own words for the request the planner works on: a line
   /// with an effect he must ask for runs only if they name it (LiveIntent).
   private var ownerWords = ""
@@ -1204,7 +1204,11 @@ import SwiftUI
     session.events.safety = { [weak self] event, finished in
       guard let self, self.generation == id, finished else { return }
       // Sent just before the gate asks about the same line.
-      if event.outcome == "confirm" { self.asked = (event.cmd_id, event.parts.map(Self.intentParts)) }
+      if event.outcome == "confirm" {
+        // For the trace: the line without its text, and the gate's reason.
+        let why = [event.command ?? "?", event.reason ?? "no reason"].joined(separator: " · ")
+        self.asked = (event.cmd_id, event.parts.map(Self.intentParts), String(why.prefix(240)))
+      }
       if event.withdrawn == true { self.trace("Action withdrawn", "Planner did not send the action", suspected: true) }
     }
     session.events.commandStarting = { [weak self] command in
@@ -1246,7 +1250,7 @@ import SwiftUI
         self.guardrail.desktopAvailable && self.approval == nil
       let ok = decision == .run && acting
       if case .refuse(let outcome, _) = decision {
-        self.trace("Approval", "Declined · " + outcome, suspected: true)
+        self.trace("Approval", "Declined · " + outcome + self.askedAbout(request), suspected: true)
       } else {
         self.trace("Approval", ok ? "Allowed · no prompt" : "Declined · Live is not acting", suspected: !ok)
       }
@@ -1564,13 +1568,20 @@ import SwiftUI
                              front: front == .current ? nil : front?.localizedName, apps: apps)
   }
 
+  /// " · press cmd+w · quits or closes: cmd+w": what the gate asked about,
+  /// with nothing typed, for a Declined trace.
+  private func askedAbout(_ request: ConfirmRequest) -> String {
+    guard let asked, asked.id == request.cmd_id else { return " · no gate detail" }
+    return " · " + asked.why
+  }
+
   private func reviewReturn(_ request: ConfirmRequest, generation id: UUID,
     reply: @escaping ((() -> Bool)?) -> Void) {
     // Tripwire lines and Background stop before anything is read.
     if case .refuse(let outcome, let message) = decide(request, routine: true) {
       reply(nil)
       if generation == id, processing {
-        trace("Return", "Declined · " + outcome, suspected: true)
+        trace("Return", "Declined · " + outcome + askedAbout(request), suspected: true)
         end(message, outcome: outcome)
       }
       return
@@ -1599,7 +1610,7 @@ import SwiftUI
                                                          returnTarget: textInput ? .send : .unclear,
                                                          returnNames: target.names) {
         reply(nil)
-        trace("Return", "Declined · " + outcome, suspected: true)
+        trace("Return", "Declined · " + outcome + askedAbout(request), suspected: true)
         if processing { end(message, outcome: outcome) }
         return
       }

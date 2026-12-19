@@ -103,6 +103,33 @@ class ReturnChecks(unittest.IsolatedAsyncioTestCase):
         gate.s.mode = "background"
         self.assertFalse(gate.recheck_return(cmd, unknown))
 
+    async def test_typed_spaces_on_unknown_focus_get_a_manual_recheck(self):
+        # "write the word hello forty times" right after a click: no focus
+        # report yet. The host may check afresh that a text input has focus.
+        gate = self.gate
+        typed = parse_line('type "hello hello"')
+        unknown = await gate.assess(typed)
+        self.assertEqual([dict(p) for p in unknown.parts], [{"kind": "focus_unknown", "rule": "typed"}])
+        self.assertTrue(gate.recheck_typing(typed, unknown))
+        self.assertFalse(gate.recheck_return(typed, unknown))
+        await gate.finalize(typed, unknown)
+        self.assertIs(gate.s.request.await_args.kwargs["recheck_return"], False)  # never routine
+        # A line break, a Tab before a space, a press of Space, or
+        # anything held: no recheck.
+        for line in [r'type "a\nb"', r'type "a\tb c"', "press space"]:
+            cmd = parse_line(line)
+            v = await gate.assess(cmd)
+            self.assertFalse(gate.recheck_typing(cmd, v), line)
+        for state in [{"held": ["cmd"]}, {"held": [], "ax_focus": {"role": "AXButton"}}]:
+            gate.s.state = state
+            self.assertFalse(gate.recheck_typing(typed, unknown))
+        gate.s.state = {"held": []}
+        gate.held.add("cmd")
+        self.assertFalse(gate.recheck_typing(typed, await gate.assess(typed)))
+        gate.held.clear()
+        gate.s.mode = "background"
+        self.assertFalse(gate.recheck_typing(typed, unknown))
+
     async def test_unverified_targets_keep_manual_review(self):
         gate = self.gate
         search = {"role": "AXSearchField", "title": "Search"}
@@ -144,6 +171,15 @@ class ReturnChecks(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((args[0], kw["outcome"], kw["cmd_id"]), ("computer.safety.finished", "confirm", rkw["cmd_id"]))
         self.assertTrue(kw["reason"].startswith("quits or closes"))
         self.assertEqual(rargs[1], "confirm.request")
+        # Structured parts, and the line for diagnostics without its text.
+        self.assertEqual(kw["parts"], [{"kind": "key", "rule": "closes", "keys": ["cmd", "w"]}])
+        self.assertEqual(kw["command"], "press cmd+w")
+        order.clear()
+        typed = parse_line('type "my secret note"')
+        await gate.finalize(typed, await gate.assess(typed))
+        kw = order[0][2]
+        self.assertEqual(kw["command"], "type")
+        self.assertNotIn("secret", str(kw["parts"]) + kw["command"])
 
     async def test_a_typed_line_tripwire_is_not_masked_by_a_return_that_asks(self):
         gate, cmd = self.gate, self.cmd
