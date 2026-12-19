@@ -8,6 +8,10 @@ extension LiveController {
   /// worker answers then. The 90 s deadline counts the wait for the brain.
   func askBrain(_ question: LiveReason.Question) async throws -> (String, LiveReason.Sample) {
     let start = ContinuousClock.now
+    // Asking cancelled the idle stop (prepareBrain): every way out, a
+    // refusal, the deadline or a cancelled question included, starts it
+    // again. After `unavailable` the brain stops anyway.
+    defer { brainAnswered() }
     guard let owner = await answerBrain(for: question.directory),
       var parts = URLComponents(url: owner.url, resolvingAgainstBaseURL: false) else {
       try Task.checkCancellation()
@@ -20,15 +24,29 @@ extension LiveController {
     let result: BrainAnswer.Result
     do {
       result = try await BrainAnswer.ask(request, url: url, token: owner.token,
-                                         deadline: .seconds(90) - start.duration(to: .now))
+                                         deadline: .seconds(90) - start.duration(to: .now), socket: brainHooks?.socket())
     } catch let failure as BrainAnswer.Failure {
       throw Self.reasonFailure(failure)
     }
-    brainAnswered()
     return (result.text, LiveReason.Sample(inputTokens: result.inputTokens, outputTokens: result.outputTokens,
       peakMiB: result.peakMiB, queueMS: result.queueMS, firstMS: result.firstMS,
       totalMS: result.totalMS ?? Int(start.duration(to: .now) / .milliseconds(1))))
   }
+
+  /// `process.ensure` for the current provider and key.
+  func ensureBrain(_ process: BrainProcess, _ url: URL, _ args: [String],
+                   done: @escaping (BrainProcess.Outcome) -> Void) {
+    if let brainHooks { brainHooks.ensure(process, done); return }
+    let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
+    process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }, done: done)
+  }
+
+  func brainOwner(_ process: BrainProcess, _ url: URL) -> (url: URL, token: String)? {
+    if let brainHooks { return brainHooks.owner(url) }
+    return process.ownerConnection(for: url)
+  }
+
+  var localModelReady: Bool { brainHooks?.modelInstalled ?? models.isReady }
 
   /// What a brain refusal means for the question. `unavailable` (no
   /// connection, an unproven listener, or another model) falls back to the worker.
@@ -42,6 +60,15 @@ extension LiveController {
     case .refused, .malformed: .inference
     }
   }
+}
+
+/// Stand-ins for the brain process and its answer socket in the offline
+/// checks, which never start a process or load a model.
+struct BrainHooks {
+  var modelInstalled = true
+  var ensure: (BrainProcess, @escaping (BrainProcess.Outcome) -> Void) -> Void
+  var owner: (URL) -> (url: URL, token: String)?
+  var socket: () -> BrainAnswer.Socket
 }
 
 /// Hands one Bool to one waiter, whichever of `finish` and `wait` comes first.

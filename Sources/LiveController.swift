@@ -260,6 +260,8 @@ import SwiftUI
   private var brainConfig: URL?
   private var brainIdle: Task<Void, Never>?
   nonisolated static let brainIdleSeconds = 600
+  /// Stand-ins for the brain process in the offline checks; nil in the app.
+  var brainHooks: BrainHooks?
   private var plannerLogs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Logs/Sidekick")
   private var client: ClientSession?
@@ -878,17 +880,15 @@ import SwiftUI
         }
       }
     }
-    let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
     timeout = Task { [weak self] in
       try? await Task.sleep(for: .seconds(40))
       guard !Task.isCancelled, self?.generation == id else { return }
       self?.end("Live timed out waiting for the first frame.")
     }
-    process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }) {
-      [weak self] outcome in
+    ensureBrain(process, url, args) { [weak self] outcome in
       guard let self, self.generation == id else { return }
       if case .failed(let reason) = outcome { self.stopBrain(); self.end(reason); return }
-      guard case .started = outcome, let owner = process.ownerConnection(for: url) else {
+      guard case .started = outcome, let owner = self.brainOwner(process, url) else {
         self.stopBrain()
         self.end("Could not verify the local Live service.")
         return
@@ -971,12 +971,10 @@ import SwiftUI
   /// listening, so the first task does not wait for it. Failures are left
   /// for that task to report.
   func prewarmBrain() {
-    guard !demo, !working, client == nil, !requiresKey || !apiKey.isEmpty, !builtIn || models.isReady,
+    guard !demo, !working, client == nil, !requiresKey || !apiKey.isEmpty, !builtIn || localModelReady,
       let (process, url, args) = prepareBrain(quiet: true) else { return }
     if builtIn { reason.stop() }  // one copy of the local model at a time
-    let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
-    process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }) {
-      [weak self] outcome in
+    ensureBrain(process, url, args) { [weak self] outcome in
       guard let self, self.brain === process else { return }
       if case .started = outcome { self.scheduleBrainStop() }
       // A task waiting on this brain reports the failure itself.
@@ -1003,18 +1001,15 @@ import SwiftUI
   /// instead of loading a second copy of the model. nil when this brain
   /// cannot answer (another provider or model, or it did not start).
   func answerBrain(for directory: URL) async -> (url: URL, token: String)? {
-    guard builtIn, models.isReady, providerSpec == "mlx:" + directory.path,
+    guard builtIn, localModelReady, providerSpec == "mlx:" + directory.path,
       let (process, url, args) = prepareBrain(quiet: true) else { return nil }
-    let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
     // `ensure` runs one call at a time: behind a warm-up, this one reuses its brain.
     let started = Handoff()
-    process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }) {
-      started.finish($0 == .started)
-    }
+    ensureBrain(process, url, args) { started.finish($0 == .started) }
     await withTaskCancellationHandler {
       await withCheckedContinuation { started.wait($0) }
     } onCancel: { started.finish(false) }
-    guard !Task.isCancelled, started.value, brain === process, let owner = process.ownerConnection(for: url)
+    guard !Task.isCancelled, started.value, brain === process, let owner = brainOwner(process, url)
     else { return nil }
     return owner
   }
@@ -1677,6 +1672,7 @@ import SwiftUI
     checkRequestApp()
     checkFrameCounters()
     checkBrainLifetime()
+    checkBrainAnswers()
     let name = UUID().uuidString
     let dir = URL.temporaryDirectory.appending(path: name)
     let prefs = UserDefaults(suiteName: name)!
@@ -2105,6 +2101,167 @@ private struct SoundStatus: View {
 }
 
 extension LiveController {
+  /// Local questions through the brain that holds the model, with stand-ins
+  /// for the brain process and its socket (never a process or a model): a
+  /// question during warm-up waits for that brain, every way out of an
+  /// answer starts the idle stop again, and a planner request closes an
+  /// answer in flight.
+  static func checkBrainAnswers() {
+    /// Plays the brain on /v1/answer: proves the token, then sends `after`
+    /// once the request is in. A pending receive wakes on close.
+    final class Socket: BrainAnswer.Socket, @unchecked Sendable {
+      static let token = String(repeating: "t", count: 64)
+      private let lock = NSLock()
+      private var inbox: [BrainAnswer.Message] = []
+      private var waiter: CheckedContinuation<BrainAnswer.Message, Error>?
+      private(set) var sent = 0
+      private(set) var closed = false
+      let after: [BrainAnswer.Message]
+      init(_ after: [BrainAnswer.Message]) { self.after = after }
+
+      static func event(_ type: String, _ data: [String: Any]) -> BrainAnswer.Message {
+        .text(String(decoding: try! JSONSerialization.data(withJSONObject: ["type": type, "data": data]), as: UTF8.self))
+      }
+
+      func send(_ message: BrainAnswer.Message) async throws {
+        let count: Int? = lock.withLock {
+          if closed { return nil }
+          sent += 1
+          return sent
+        }
+        guard let count else { throw URLError(.networkConnectionLost) }
+        if count == 1, case .text(let text) = message,
+          let hello = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+          let nonce = (hello["data"] as? [String: Any])?["owner_nonce"] as? String {
+          push(Self.event("answer.ready", ["owner_proof": BrainLaunch.ownerProof(token: Self.token, role: .brain, nonce: nonce)]))
+        } else if count == 2 {
+          after.forEach(push)
+        }
+      }
+
+      private func push(_ message: BrainAnswer.Message) {
+        lock.lock()
+        if let waiting = waiter { waiter = nil; lock.unlock(); waiting.resume(returning: message); return }
+        inbox.append(message)
+        lock.unlock()
+      }
+
+      func receive() async throws -> BrainAnswer.Message {
+        try await withCheckedThrowingContinuation { continuation in
+          lock.lock()
+          if !inbox.isEmpty { let message = inbox.removeFirst(); lock.unlock(); continuation.resume(returning: message); return }
+          if closed { lock.unlock(); continuation.resume(throwing: URLError(.networkConnectionLost)); return }
+          waiter = continuation
+          lock.unlock()
+        }
+      }
+
+      func close() {
+        lock.lock()
+        closed = true
+        let waiting = waiter
+        waiter = nil
+        lock.unlock()
+        waiting?.resume(throwing: URLError(.networkConnectionLost))
+      }
+    }
+    final class Fake {
+      var ensured: [BrainProcess] = []
+      var waiting: [(BrainProcess.Outcome) -> Void] = []
+      var warm = false
+      var next: [BrainAnswer.Message] = []
+      var sockets: [Socket] = []
+      var answer: Result<String, Error>?
+    }
+    let fake = Fake()
+    let live = LiveController(diagnostics: Diagnostics(directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
+                                                       defaults: UserDefaults(suiteName: UUID().uuidString)!))
+    live.plannerLogs = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    live.brainHooks = BrainHooks(
+      ensure: { process, done in
+        fake.ensured.append(process)
+        if fake.warm { done(.started) } else { fake.waiting.append(done) }
+      },
+      owner: { ($0, Socket.token) },
+      socket: {
+        let socket = Socket(fake.next)
+        fake.sockets.append(socket)
+        return socket
+      })
+    live.reason.brain = { try await live.askBrain($0) }
+    // The worker would load the real model: no question here may reach it.
+    live.reason.releaseBrain = { preconditionFailure("A question fell back to the worker") }
+    func wait(_ what: String, _ done: () -> Bool) {
+      let by = Date().addingTimeInterval(5)
+      while !done() {
+        precondition(Date() < by, what)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+      }
+    }
+    func ask(_ after: [BrainAnswer.Message]) -> Task<String, Error> {
+      fake.next = after
+      return Task { @MainActor in try await live.reason.generate(directory: live.models.directory, system: "", prompt: "What is open?") }
+    }
+    func answer(_ task: Task<String, Error>) -> Result<String, Error> {
+      fake.answer = nil
+      Task { @MainActor in fake.answer = await task.result }
+      wait("No answer") { fake.answer != nil }
+      return fake.answer!
+    }
+    func cancelled(_ result: Result<String, Error>) -> Bool {
+      if case .failure(let error) = result { return error is CancellationError }
+      return false
+    }
+
+    live.listening = true  // the session's warm-up
+    guard let brain = live.brain, fake.ensured.count == 1 else {
+      print("Skipped the brain answer checks: no bundled runtime")
+      live.listening = false
+      return
+    }
+    // A question during warm-up waits for that brain: no second process, no answer yet.
+    let first = ask([Socket.event("answer.done", ["text": "Two windows.", "totalMS": 90])])
+    wait("The question did not wait on the warming brain") { fake.ensured.count == 2 }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    precondition(fake.ensured.allSatisfy { $0 === brain } && fake.sockets.isEmpty, "A question started a second brain")
+    fake.warm = true
+    fake.waiting.forEach { $0(.started) }
+    fake.waiting = []
+    precondition((try? answer(first).get()) == "Two windows." && live.reason.answeredByBrain && live.brain === brain)
+    precondition(live.brainIdle != nil, "An answer left the brain without its idle stop")
+
+    // A refusal, or a cancelled question, still starts the idle stop again.
+    let failed = answer(ask([Socket.event("answer.error", ["code": "inference"])]))
+    guard case .failure(LiveReason.Failure.inference) = failed else { preconditionFailure("The refusal changed") }
+    precondition(live.brain === brain && live.brainIdle != nil, "A refused answer left the brain without its idle stop")
+    let hung = ask([])
+    wait("The request was not sent") { fake.sockets.count == 3 && fake.sockets[2].sent == 2 }
+    hung.cancel()
+    precondition(cancelled(answer(hung)) && fake.sockets[2].closed, "Cancelling left the answer's socket open")
+    precondition(live.brain === brain && live.brainIdle != nil, "A cancelled answer left the brain without its idle stop")
+
+    // Another model, or another directory, is not this brain's to answer.
+    let other = Task { @MainActor in await live.answerBrain(for: URL(fileURLWithPath: "/tmp/another-model")) == nil }
+    fake.answer = nil
+    Task { @MainActor in fake.answer = .success(String(await other.value)) }
+    wait("No answer") { fake.answer != nil }
+    precondition((try? fake.answer?.get()) == "true" && fake.ensured.count == 4, "Asked the brain about another model")
+
+    // A planner request closes the answer in flight and plans with the same brain.
+    let inflight = ask([])
+    wait("The request was not sent") { fake.sockets.count == 4 && fake.sockets[3].sent == 2 }
+    fake.warm = false  // the planner's session never opens here
+    live.beginPlanner("Open the notes")
+    precondition(cancelled(answer(inflight)) && fake.sockets[3].closed, "A planner request left the answer open")
+    precondition(fake.ensured.count == 6 && fake.ensured.allSatisfy { $0 === brain } && live.brain === brain,
+                 "The planner started a second brain")
+    live.closePlanner(rearm: false)
+    live.listening = false
+    precondition(live.brain == nil && live.brainIdle == nil)
+    live.reason.stop()
+    print("Live brain answer checks passed")
+  }
+
   /// A client session closing leaves the brain (and its model) running while
   /// Live listens; the session's end, or a close outside Live, stops it.
   /// Never starts a process: the brain here is one that never ran.
