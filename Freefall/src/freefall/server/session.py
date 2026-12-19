@@ -752,6 +752,11 @@ class Session:
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
+                        # The app in front when the client sent the frame: the
+                        # turn planned on it names it (untrusted app text).
+                        front = d.get("front_app")
+                        if isinstance(front, str) and len(front) <= 256:
+                            f.meta["front_app"] = front
                         # When the pixels were captured (client clock). Only a
                         # real time at or before the frame's own `ts` counts:
                         # _settle trusts it to place the frame after an input.

@@ -503,12 +503,9 @@ import SwiftUI
       return LiveAppCatalog.protectedApps.contains(app?.bundleIdentifier ?? "") ? (app?.localizedName ?? "this app") : nil
     }
     guard !points.isEmpty else {
-      var focused: AnyObject?
-      var pid: pid_t = 0
-      if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString,
-                                       &focused) == .success, let focused,
-         CFGetTypeID(focused) == AXUIElementGetTypeID(),
-         AXUIElementGetPid(focused as! AXUIElement, &pid) == .success, let app = name(pid) { return app }
+      // Waits at most 0.1 s and sets no timeout on the system-wide element
+      // (one there would apply to every Accessibility call Sidekick makes).
+      if let pid = FrontApp.focusedPID(), let app = name(pid) { return app }
       return NSWorkspace.shared.frontmostApplication.flatMap { name($0.processIdentifier) }
     }
     guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
@@ -1248,41 +1245,54 @@ import SwiftUI
     timeout?.cancel()
     self.pending = nil
     plannerRequest = pending
-    // Destructive keys from the planner post only while the app this request names is in front.
+    // Destructive keys from the planner post only while an app this request names is in front.
     client.requestApp = Self.namedApp(in: pending, running: NSWorkspace.shared.runningApplications.compactMap {
       guard $0.activationPolicy == .regular, let id = $0.bundleIdentifier else { return nil }
       return ($0.localizedName ?? "", id)
     })
+    if let named = client.requestApp { trace("Request names", named.description) }
     processing = true
     status = "Thinking"
     submit(pending, to: client)
   }
 
-  /// The app a request names ("close the Finder window", "quit Safari",
-  /// "in Notes"): known apps and running apps, by whole name in such a
-  /// phrase, longest name first. Destructive keys from the planner post only
-  /// while it is in front.
+  /// The apps a request names ("close the Finder window", "go to Spotify and
+  /// search for an artist", "copy the title from Safari and paste it in
+  /// Notes"): by a spoken name the router knows ("chrome", "vs code", "spot
+  /// ify"), a catalog key or a running app's name, in one of the phrases
+  /// below. Longest name first; a name matched is not read again as a
+  /// shorter name inside it. Several apps: all of them. Destructive keys
+  /// from the planner post only while one of them is in front.
   nonisolated static func namedApp(in text: String, running: [(name: String, bundle: String)]) -> RequestApp? {
-    let words = " " + text.lowercased().map { $0.isLetter || $0.isNumber || $0 == "'" || $0 == "’" ? String($0) : " " }
-      .joined().split(separator: " ").joined(separator: " ") + " "
-    var names: [String: (name: String, bundles: Set<String>)] = [:]
-    for (key, ids) in LiveAppCatalog.identifiers {
-      let shown = running.first { ids.contains($0.bundle) }?.name ?? key.capitalized
-      names[key] = (shown, Set(ids))
+    let norm = RequestApp.normalized
+    var words = " " + norm(text) + " "
+    // Normalized name -> display names it can mean.
+    var spoken: [String: Set<String>] = [:]
+    for (name, shown) in LiveRouter.applications { spoken[norm(name), default: []].insert(shown) }
+    for key in LiveAppCatalog.identifiers.keys where spoken[norm(key)] == nil {
+      spoken[norm(key)] = [running.first { LiveAppCatalog.identifiers[key]!.contains($0.bundle) }?.name ?? key.capitalized]
     }
-    for app in running where !app.name.isEmpty {
-      let key = app.name.lowercased()
-      names[key, default: (app.name, [])].bundles.insert(app.bundle)
-    }
-    for key in names.keys.sorted(by: { $0.count > $1.count }) {
+    for app in running where !norm(app.name).isEmpty { spoken[norm(app.name), default: []].insert(app.name) }
+    var shown: Set<String> = [], bundles: Set<String> = [], names: Set<String> = []
+    for key in spoken.keys.sorted(by: { ($0.count, $1) > ($1.count, $0) }) {
       let phrases = [" \(key) window", " \(key) tab", " \(key) app ", " \(key) document",
-                     " in \(key) ", " in the \(key) ", " from \(key) ", " of \(key) ",
-                     " \(key)'s ", " \(key)’s ", " quit \(key) ", " close \(key) "]
-      if phrases.contains(where: words.contains), let found = names[key] {
-        return RequestApp(name: found.name, bundles: found.bundles)
+                     " in \(key) ", " in the \(key) ", " from \(key) ", " of \(key) ", " \(key)'s ", " \(key)’s ",
+                     " quit \(key) ", " close \(key) ", " open \(key) ", " reopen \(key) ", " launch \(key) ",
+                     " start \(key) ", " go to \(key) ", " switch to \(key) ", " bring up \(key) ",
+                     " search \(key) for ", " on \(key) and "]
+      guard phrases.contains(where: words.contains) || words.hasSuffix(" on \(key) ") else { continue }
+      words = words.replacingOccurrences(of: " \(key) ", with: " \u{1} ")
+        .replacingOccurrences(of: " \(key)'", with: " \u{1}'").replacingOccurrences(of: " \(key)’", with: " \u{1}’")
+      for app in spoken[key] ?? [] {
+        let n = norm(app)
+        var ids = Set(LiveAppCatalog.identifiers[n] ?? [])
+        ids.formUnion(running.filter { norm($0.name) == n }.map(\.bundle))
+        shown.insert(running.first { norm($0.name) == n }?.name ?? app)
+        if ids.isEmpty { names.insert(n) } else { bundles.formUnion(ids) }
       }
     }
-    return nil
+    guard !shown.isEmpty else { return nil }
+    return RequestApp(name: shown.sorted().joined(separator: ", "), bundles: bundles, names: names)
   }
 
   private func submit(_ text: String, to client: ClientSession) {
@@ -2106,6 +2116,37 @@ extension LiveController {
     precondition(namedApp(in: "close the active tab in Safari", running: running)?.bundles == ["com.apple.Safari"])
     precondition(namedApp(in: "close this window", running: running) == nil)
     precondition(namedApp(in: "play some music", running: running) == nil)
+    // Spoken spellings the router knows, catalog keys, running names.
+    let spotify: Set<String> = ["com.spotify.client"]
+    for (request, bundles) in [("close the chrome window", ["com.google.Chrome"]),
+                               ("close the tab in vs code", ["com.microsoft.VSCode"]),
+                               ("delete the line in text edit", ["com.apple.TextEdit"]),
+                               ("close the spot ify window", ["com.spotify.client"]),
+                               ("quit Google Chrome", ["com.google.Chrome"])] {
+      precondition(namedApp(in: request, running: running)?.bundles == Set(bundles), request)
+    }
+    // Opening phrases, "on X" at the end or before "and", "search X for".
+    for request in ["go to Spotify and search for an artist", "reopen Spotify and find another artist",
+                    "open Spotify and search for Daft Punk", "launch spotify", "start Spotify now",
+                    "switch to Spotify", "bring up Spotify", "play Daft Punk on Spotify",
+                    "play Daft Punk on Spotify and turn it up", "search Spotify for Daft Punk"] {
+      precondition(namedApp(in: request, running: running)?.bundles == spotify, request)
+    }
+    precondition(namedApp(in: "turn on spotify radio", running: running) == nil)
+    // A running app's name, normalized like the text.
+    let busy = running + [(name: "Zoom.us", bundle: "us.zoom.xos")]
+    precondition(namedApp(in: "close the zoom us window", running: busy)?.bundles == ["us.zoom.xos"])
+    // Installed but not running, outside the catalog: by its display name.
+    let slack = namedApp(in: "open Slack and close the thread", running: running)
+    precondition(slack?.bundles == [] && slack?.names == ["slack"])
+    precondition(slack?.accepts(FrontApp(pid: 9, bundle: "com.tinyspeck.slackmacgap", name: "Slack")) == true)
+    precondition(slack?.accepts(FrontApp(pid: 9, bundle: "dev.zed.Zed", name: "Zed")) == false)
+    // A longer name is not read again as a shorter one inside it.
+    precondition(namedApp(in: "close the Safari Technology Preview window", running: running)?.name
+      == "Safari Technology Preview")
+    // Several apps: all of them.
+    let both = namedApp(in: "copy the title from Safari and paste it in Notes", running: running)
+    precondition(both?.bundles == ["com.apple.Safari", "com.apple.Notes"] && both?.name == "Notes, Safari")
     print("Live request app checks passed")
   }
 

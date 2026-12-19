@@ -29,6 +29,9 @@ public struct ExecOutcome: Sendable {
     /// `point #N`: the element's frame now (global points), for the overlay.
     /// Local only, never sent.
     public var area: CGRect?
+    /// Drive `open`: the process it brought forward (the app, or the app
+    /// that handles the link or folder) when known. Local only, never sent.
+    public var openedPID: pid_t?
 
     public init(ok: Bool, error: String? = nil, via: String, postedAt: Double? = nil, observed: [String: String] = [:],
                 planned: [OSEvent] = [], cursor: CGPoint? = nil)
@@ -226,10 +229,16 @@ public final class Executor {
             && driveWindows(target.points) == target.windows
     }
 
-    func stillAt(_ target: DriveTarget) -> Bool {
-        guard held.isEmpty, sameWindows(target) else { return false }
+    func stillAt(_ target: DriveTarget) -> Bool { notStillAt(target) == nil }
+
+    /// Why the pointer is no longer where an approach left it, for
+    /// diagnostics: keys_held, window_changed or pointer_off_<N>pt; nil while it is.
+    func notStillAt(_ target: DriveTarget) -> String? {
+        guard held.isEmpty else { return "keys_held" }
+        guard sameWindows(target) else { return "window_changed" }
         let p = pointerLocation()
-        return hypot(p.x - target.point.x, p.y - target.point.y) <= 1.5
+        let off = hypot(p.x - target.point.x, p.y - target.point.y)
+        return off <= 1.5 ? nil : "pointer_off_\(Int(off.rounded()))pt"
     }
 
     /// The frontmost app's pid: where drive-mode key events land.
@@ -982,13 +991,24 @@ public final class Executor {
             case .folder: break
             }
         }
+        var opened: pid_t?
+        if mode == .drive {
+            switch target {
+            case .app(let path): opened = runningPID(path)
+            case .link(let url, let browser): opened = (browser ?? defaultHandler(url)).flatMap { runningPID($0.path) }
+            case .folder:
+                opened = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder").flatMap { runningPID($0.path) }
+            }
+        }
         var observed = ["open": kind]
         if mode == .drive, case .app(let path) = target, let pid = runningPID(path),
            let app = NSRunningApplication(processIdentifier: pid), let bundle = app.bundleURL,
            ApplicationNames.sameBundle(bundle, URL(fileURLWithPath: path)) {
             observed["opened_app"] = app.localizedName
         }
-        return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
+        var out = ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
+        out.openedPID = opened
+        return out
     }
 
     // MARK: - copy X Y W H

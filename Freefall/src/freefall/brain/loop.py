@@ -81,6 +81,12 @@ STOPPED_BEFORE_SEND = "stopped_before_send"
 # A keyboard line after a terminal confirmation whose target app could not be
 # brought back to the front (issue #236): refused, nothing typed.
 TARGET_NOT_IN_FRONT = "target app is not in front; nothing was typed"
+# The client refused keys because the app they were planned for is no longer
+# the one in front (ExecResult.detail "front_changed").
+FRONT_CHANGED_NOTE = (
+    "another app came to the front, or the last click or open changed what this key acts on. "
+    "Look at the new screenshot before sending keys."
+)
 # After an approved click while a refocus is due: how long to wait for the
 # app it brings forward to read back as frontmost (_retarget).
 RETARGET_WAIT_S = 0.5
@@ -311,6 +317,12 @@ def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
         return False
     keys = chord_keys(cmd.args["keys"])
     return keys in GLOBAL_COMBOS[resolve_platform(platform)]
+
+
+def frame_front_app(frame: Frame) -> str | None:
+    """The app in front when the client sent `frame` (its metadata), or None."""
+    name = frame.meta.get("front_app") if frame is not None else None
+    return name if isinstance(name, str) else None
 
 
 def same_app(opened: str, front: str) -> bool:
@@ -1548,7 +1560,10 @@ class Brain:
             self._not_run(cmd)
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
-            self.feedback.append(f"{cmd.as_written} failed: {res.error}")
+            if res.detail == "front_changed":
+                self.feedback.append(f"{cmd.as_written} did not run: {FRONT_CHANGED_NOTE}")
+            else:
+                self.feedback.append(f"{cmd.as_written} failed: {res.error}")
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         self._finish_timing(timing)
 
@@ -1806,7 +1821,7 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
-            front_app=self.frontmost_app(),
+            front_app=frame_front_app(frame),
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.

@@ -76,7 +76,7 @@ enum LiveRouter {
   }()
 
   /// Build once. Deliberate aliases only: never edit-distance match an application.
-  private static let applications: [String: String] = {
+  static let applications: [String: String] = {
     let names = [
       "Safari", "Spotify", "ChatGPT", "Codex", "Finder", "System Settings", "FaceTime", "Mail",
       "Messages", "Maps", "Notes", "Books", "Calendar", "Reminders", "Photos", "Music", "Podcasts",

@@ -352,9 +352,10 @@ def build_context(
     if grid:
         screen += "; write every X Y on the 0-1000 grid"
     lines.append(screen)
-    if front_app:
-        # Where keys and text go. App names are app text: untrusted.
-        lines.append(f"Frontmost app: {front_app[:80]}")
+    front = plain_note(front_app)[:80] if front_app else ""
+    if front:
+        # Where keys and text go, when this frame was taken. App names are app text: untrusted.
+        lines.append(f"Frontmost app: {front}")
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:

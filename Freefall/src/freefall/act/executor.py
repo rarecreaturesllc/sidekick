@@ -39,6 +39,9 @@ class ExecResult:
     injected: bool = False
     error: str | None = None
     opened_app: str | None = None
+    # Why the client refused the line, when it says (observed.detail):
+    # "front_changed" when the app its keys were planned for is not in front.
+    detail: str | None = None
 
 
 class Executor:

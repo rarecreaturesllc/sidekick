@@ -369,7 +369,13 @@ class WireSink(Executor):
         s.sent_cmd_id = s.cmd_id
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if not reply or reply.get("ok") is not True:
-            return ExecResult(cmd, error=(reply or {}).get("error") or "no acknowledgement")
+            observed = (reply or {}).get("observed")
+            detail = observed.get("detail") if isinstance(observed, dict) else None
+            return ExecResult(
+                cmd,
+                error=(reply or {}).get("error") or "no acknowledgement",
+                detail=detail if detail in CLIENT_DETAILS else None,
+            )
         if cmd.verb in MUTATING:
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))
@@ -418,8 +424,11 @@ RECOVERY_HINTS = {
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
     "wrong_app": "that key closes, quits, deletes or submits, and the app the task names is not in front. Bring "
-    'it forward with open "App name" (never a click), then press the key again.',
+    'it forward with open "App name" (never a click), then press the key on the next turn, when you can see '
+    "that app in front.",
 }
+# observed.detail codes a client refusal may carry (ExecResult.detail).
+CLIENT_DETAILS = {"front_changed"}
 # Refusals the planner can recover from in Drive too: the client posted nothing.
 DRIVE_RECOVERABLE = {"wrong_app"}
 MAX_RECOVERIES = 2  # refusals in a row before the task stops

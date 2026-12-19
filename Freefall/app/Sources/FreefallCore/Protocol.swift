@@ -466,6 +466,10 @@ public struct FrameMeta: Codable, Equatable, Sendable {
     /// ts). The brain counts a frame captured after a command's `at` as
     /// showing it, even when the frame arrives before the acknowledgement.
     public var captured: Double?
+    /// The app in front when the frame was sent (display name, under the
+    /// rule `ClientState.frontmost_app` follows): the brain names it for the
+    /// turn planned on this frame, and the frame's keys go only to it.
+    public var front_app: String? = nil
     public init(seq: UInt32, width: Int, height: Int, display: UInt32, scale: Double, changedRect: [Int]?, region: [Double]? = nil,
                 windows: Int? = nil, captured: Double? = nil) {
         self.seq = seq

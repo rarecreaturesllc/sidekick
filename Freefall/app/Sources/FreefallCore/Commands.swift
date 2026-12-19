@@ -128,18 +128,52 @@ public enum Command: Equatable, Sendable {
         }
     }
 
-    /// A key that closes, quits, deletes or submits: cmd+w, cmd+q (with any
-    /// other modifiers), delete, forward delete, Return, or text with a line break.
-    public var isDestructiveKey: Bool {
+    /// A key that closes, quits, deletes or submits (`closesOrDeletes` or
+    /// `submits`), with the keys already held (`hold cmd` then `press w` is
+    /// cmd+w). Freefall/protocol/destructive-keys.json is the table both this
+    /// and the brain's gate are tested against.
+    public func isDestructiveKey(held: [String] = []) -> Bool {
+        closesOrDeletes(held: held) || submits(held: held)
+    }
+
+    /// cmd+w or cmd+q (with any other modifiers), delete or forward delete
+    /// (with any modifiers), as a press or a key hold.
+    public func closesOrDeletes(held: [String] = []) -> Bool {
+        let keys = keysDown(held: held)
+        return !keys.isDisjoint(with: ["delete", "forwarddelete"]) || (keys.contains("cmd") && !keys.isDisjoint(with: ["w", "q"]))
+    }
+
+    /// Runs or sends a line: Return, control+m or control+j (a carriage
+    /// return and a line feed in a terminal), cmd+shift+d (Mail's Send), or
+    /// text (also `type #N`) with a line break or, under a held control, an m or j.
+    public func submits(held: [String] = []) -> Bool {
         switch self {
-        case .press(let keys):
-            let k = Set(keys)
-            let cmd = k.contains("cmd") || k.contains("rightcmd")
-            return !k.isDisjoint(with: ["return", "delete", "forwarddelete"]) || (cmd && !k.isDisjoint(with: ["w", "q"]))
-        case .hold(let key): return ["return", "delete", "forwarddelete"].contains(key)
-        case .type(let text): return text.contains("\n") || text.contains("\r")
-        default: return false
+        case .type(let text), .typeElement(_, let text):
+            if Self.unsided(held).contains("control"), text.contains(where: { "mjMJ".contains($0) }) { return true }
+            return text.unicodeScalars.contains { Self.lineBreaks.contains($0) }
+        default:
+            let keys = keysDown(held: held)
+            return keys.contains("return") || keys.isSuperset(of: ["control", "m"]) || keys.isSuperset(of: ["control", "j"])
+                || keys.isSuperset(of: ["cmd", "shift", "d"])
         }
+    }
+
+    /// The characters the brain's gate counts as line breaks (gate.py LINE_BREAKS).
+    public static let lineBreaks: Set<Unicode.Scalar> = ["\n", "\r", "\u{03}", "\u{0B}", "\u{0C}", "\u{1C}", "\u{1D}",
+                                                          "\u{1E}", "\u{85}", "\u{2028}", "\u{2029}"]
+
+    /// The keys a press or key hold puts down together, with the keys already held.
+    func keysDown(held: [String]) -> Set<String> {
+        switch self {
+        case .press(let keys): return Self.unsided(keys + held)
+        case .hold(let key): return Self.unsided([key] + held)
+        default: return []
+        }
+    }
+
+    /// Key names with right-hand modifiers as left (rightcmd is cmd).
+    static func unsided(_ keys: [String]) -> Set<String> {
+        Set(keys.map { $0.hasPrefix("right") && $0 != "right" ? String($0.dropFirst(5)) : $0 })
     }
 
     /// Commands that change the outside world.

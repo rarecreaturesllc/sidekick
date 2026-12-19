@@ -78,6 +78,7 @@ import Testing
         // A fixed app in front, Accessibility silent: keys stay bound (KeyBindingTests).
         s.frontApp = { FrontApp(pid: 4242, bundle: "test.front") }
         s.focusedPID = { nil }
+        s.focusedWindow = { _ in nil }
         return Fixture(s: s, source: source, sent: sent, poster: poster, done: done, capturer: capturer)
     }
 
