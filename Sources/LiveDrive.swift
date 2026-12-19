@@ -141,6 +141,14 @@ extension LiveController {
     return false
   }
 
+  /// A request whose first action is sensitive and acts on the app in front
+  /// was said with another app in front (`heardIn`; nil: unknown, or Sidekick).
+  nonisolated static func heardElsewhere(_ actions: [LiveAction], heardIn: pid_t?, front: pid_t?) -> Bool {
+    guard let heardIn, let first = actions.first, first.needsForeground, first.descriptor.risk == .sensitive
+    else { return false }
+    return heardIn != front
+  }
+
   /// A native result that posted nothing because the user was active: the
   /// action may run in the next pause.
   static func stoppedForUser(_ result: LiveNativeResult) -> Bool {
@@ -257,7 +265,7 @@ extension LiveController {
   /// Returns true if an inert response, a native execution or a bounded
   /// objective owns the request. A planner handoff happens only before input.
   func routeLive(_ value: String, route: LiveRoute, request selected: LiveObjectiveRequest?,
-                 routeMS: Double, allowChatChoice: Bool = false) -> Bool {
+                 routeMS: Double, heardIn: pid_t? = nil, allowChatChoice: Bool = false) -> Bool {
     let request = selected ?? LivePlanBuilder.detect(value, route: route)
     let id = UUID()
     operationID = id
@@ -303,6 +311,11 @@ extension LiveController {
       if connected { closePlanner() }
       guard actions.allSatisfy(\.isValid), !actions.isEmpty else {
         completeTurn(id, outcome: "Unclear", message: "Please specify the target and action.")
+        return true
+      }
+      // A queued "close this tab" belongs to the app that was in front when it was said.
+      if Self.heardElsewhere(actions, heardIn: heardIn, front: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
+        completeTurn(id, outcome: "Target changed", message: "The app in front changed while that waited. Say it again.")
         return true
       }
       guard validDrive(id), guardrail.start() else {

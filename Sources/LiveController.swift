@@ -271,7 +271,11 @@ import SwiftUI
   private var pending: String?
   private var pendingAfter: Double?
   private static let screenWait: Double = 4
-  private var queue: [(text: String, id: UUID, spoken: Bool)] = []
+  /// `front`: the app in front when the request arrived (never Sidekick).
+  private var queue: [(text: String, id: UUID, spoken: Bool, front: pid_t?)] = []
+  /// The app in front when the request the planner works on arrived: the
+  /// app its destructive keys are bound to when it names none.
+  private var requestFront: pid_t?
   var onFailedTurn: ((UUID) -> Void)?
   func markFailedTurn() {
     if let turnID { onFailedTurn?(turnID) }
@@ -401,7 +405,8 @@ import SwiftUI
     let request = queue.removeFirst()
     // Echo classification belongs to arrival. A later reply may
     // repeat an instruction already waiting in the queue.
-    submit(request.text, diagnosticID: request.id, spoken: request.spoken, settingsCheck: nil, queued: true)
+    submit(request.text, diagnosticID: request.id, spoken: request.spoken, settingsCheck: nil, queued: true,
+           heardIn: request.front)
   }
 
   private var processing = false
@@ -644,8 +649,11 @@ import SwiftUI
   }
 
   private func submit(_ text: String, diagnosticID: UUID?, spoken: Bool?, settingsCheck: LiveObjectiveRequest?,
-                      localAction: LiveAction? = nil, queued: Bool = false, capturedReplies: [[Int]]? = nil) {
+                      localAction: LiveAction? = nil, queued: Bool = false, capturedReplies: [[Int]]? = nil,
+                      heardIn: pid_t? = nil) {
     let start = LivePerformance.now()
+    // What "this tab" meant: the app in front when the request arrived.
+    let arrival = queued ? heardIn : Self.frontOtherThanSidekick()
     let fromSpeech = spoken ?? (diagnosticID != nil)
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !value.isEmpty else { return }
@@ -743,7 +751,7 @@ import SwiftUI
         log.finish(requestID, "Busy")
         return
       }
-      queue.append((value, requestID, fromSpeech))
+      queue.append((value, requestID, fromSpeech, arrival))
       consumeDraft()
       log.event("Queued behind current action", id: requestID)
       return
@@ -832,7 +840,8 @@ import SwiftUI
       else if let settingsCheck { beginObjective(settingsCheck, id: id, routeMS: routeMS) }
       return
     }
-    if !demo && routeLive(value, route: route, request: request, routeMS: routeMS,
+    requestFront = arrival
+    if !demo && routeLive(value, route: route, request: request, routeMS: routeMS, heardIn: arrival,
                           allowChatChoice: builtIn && fromSpeech && !queued) { return }
     beginPlanner(value)
   }
@@ -1270,11 +1279,12 @@ import SwiftUI
     pendingAfter = nil
     timeout?.cancel()
     self.pending = nil
-    // Destructive keys from the planner post only while an app this request names is in front.
+    // Destructive keys from the planner post only while an app this request
+    // names is in front; when it names none, the app it was said in.
     client.requestApp = Self.namedApp(in: pending, running: NSWorkspace.shared.runningApplications.compactMap {
       guard $0.activationPolicy == .regular, let id = $0.bundleIdentifier else { return nil }
       return ($0.localizedName ?? "", id)
-    })
+    }) ?? requestFront.flatMap(Self.requestApp(pid:))
     if let named = client.requestApp { trace("Request names", named.description) }
     processing = true
     status = "Thinking"
@@ -1318,6 +1328,20 @@ import SwiftUI
     }
     guard !shown.isEmpty else { return nil }
     return RequestApp(name: shown.sorted().joined(separator: ", "), bundles: bundles, names: names)
+  }
+
+  /// The frontmost app's pid, unless it is Sidekick.
+  static func frontOtherThanSidekick() -> pid_t? {
+    let front = NSWorkspace.shared.frontmostApplication
+    return front == .current ? nil : front?.processIdentifier
+  }
+
+  /// A running app as the app a request was said in.
+  static func requestApp(pid: pid_t) -> RequestApp? {
+    guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
+    let name = app.localizedName ?? ""
+    if let bundle = app.bundleIdentifier { return RequestApp(name: name, bundles: [bundle]) }
+    return name.isEmpty ? nil : RequestApp(name: name, bundles: [], names: [RequestApp.normalized(name)])
   }
 
   private func submit(_ text: String, to client: ClientSession) {
@@ -2321,6 +2345,13 @@ extension LiveController {
 
   /// The request names the app destructive keys need in front.
   static func checkRequestApp() {
+    // A waiting sensitive action runs only in the app it was said in.
+    let close = [LiveAction.browser(.closeTab)], open = [LiveAction.openApp("Safari"), .window(.closeWindow)]
+    precondition(heardElsewhere(close, heardIn: 10, front: 11) && !heardElsewhere(close, heardIn: 10, front: 10))
+    precondition(!heardElsewhere(close, heardIn: nil, front: 11))
+    precondition(!heardElsewhere(open, heardIn: 10, front: 11))  // names and opens its app first
+    precondition(!heardElsewhere([.browser(.back)], heardIn: 10, front: 11))  // not sensitive
+    precondition(heardElsewhere([.edit(.paste)], heardIn: 10, front: nil))
     let running = [(name: "Zed", bundle: "dev.zed.Zed"), (name: "Finder", bundle: "com.apple.finder")]
     precondition(namedApp(in: "Close the Finder window", running: running)
       == RequestApp(name: "Finder", bundles: ["com.apple.finder"]))
@@ -2439,7 +2470,7 @@ extension LiveController {
       test.working = true
       test.draft = manual
       let ids = (0..<depth).map { _ in UUID() }
-      test.queue = ids.enumerated().map { ("", $0.element, $0.offset.isMultiple(of: 2)) }
+      test.queue = ids.enumerated().map { ("", $0.element, $0.offset.isMultiple(of: 2), nil) }
       let spoken = test.queue.filter { $0.spoken }.map { $0.id }
       test.completeTurn(UUID(), outcome: "Stale", message: "")
       precondition(test.working && test.queue.map({ $0.id }) == ids && failures.isEmpty)
