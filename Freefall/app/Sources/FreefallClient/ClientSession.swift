@@ -2069,17 +2069,14 @@ public final class ClientSession {
             }
             return
         }
-        if let check = events.protectedTarget, Self.drivesInput(command) {
+        if events.protectedTarget != nil, Self.drivesInput(command) {
             var points: [CGPoint] = entry?.snapshot.center.map { [CGPoint(x: $0.x, y: $0.y)] } ?? []
             if points.isEmpty, let m = mapping {
                 var shot: [(x: Int, y: Int)] = command.point.map { [$0] } ?? []
                 if case .drag(_, _, let x2, let y2) = command { shot.append((x2, y2)) }
                 points = shot.map { let g = m.toGlobal(Double($0.x), Double($0.y)); return CGPoint(x: g.x, y: g.y) }
             }
-            if let app = check(command, points) {
-                var out = ExecOutcome(ok: false, error: "protected_app", via: "none")
-                out.localNote = "\(app) is protected"
-                out.diagnostic = "protected_app"
+            if let out = protectedOutcome(command, points: points) {
                 finish(cmd, out)
                 return
             }
@@ -2184,6 +2181,10 @@ public final class ClientSession {
             let ages = self.frameAges(cmd.frame_seq)
             if verdict.check != .valid {
                 out = self.staleOutcome(cmd, verdict.why)
+            } else if let target, let refused = self.protectedOutcome(command, points: target.points) {
+                // The pointer flew here after dispatchInput's check: a protected
+                // window may have come under it meanwhile. Nothing posted.
+                out = refused
             } else if !keysBound(), let why = notes.key {
                 // Nothing posted.
                 out = why == Self.wrongApp ? ExecOutcome(ok: false, error: Self.wrongApp, via: "none")
@@ -2263,6 +2264,18 @@ public final class ClientSession {
                 }
             }
         }
+    }
+
+    /// `protected_app` when the host keeps the planner out of where `command`
+    /// lands (`points`, Quartz global; empty for keys and text); nil to run.
+    func protectedOutcome(_ command: Command, points: [CGPoint]) -> ExecOutcome? {
+        guard let check = events.protectedTarget, Self.drivesInput(command), let app = check(command, points) else {
+            return nil
+        }
+        var out = ExecOutcome(ok: false, error: "protected_app", via: "none")
+        out.localNote = "\(app) is protected"
+        out.diagnostic = "protected_app"
+        return out
     }
 
     func commandResult(_ cmd: WireCommand, _ out: ExecOutcome) -> CommandResult {
