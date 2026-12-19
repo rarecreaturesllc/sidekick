@@ -53,7 +53,7 @@ Sidekick selects from three pinned 4-bit MLX models using GPU and memory headroo
 
 Real screen sessions require Screen Recording and Accessibility (called System & App Protection Override on newer systems) for password masking. Drive also requires Input Monitoring. The selected provider receives finalized requests, screen images and accessibility context. Local transcription keeps microphone audio out of the planner. Screen sharing continues between turns until stopped. A display indicator shows when sharing is on.
 
-Switch to **Live** and approve screen control when prompted. Sidekick listens continuously, including while an action runs. Pause between commands. Follow-ups wait their turn. If an action fails, repeat any queued instructions after checking the screen. Edited drafts require explicit confirmation. Background noise and spoken replies can trigger the microphone. Pause or stop to end listening, or switch to Dictation. Resume manually after sleep.
+Switch to **Live** and approve screen control when prompted. Sidekick listens continuously, including while an action runs. Pause between commands. Follow-ups wait their turn. If an action fails, repeat any queued instructions after checking the screen. Edited drafts require explicit confirmation. Live does not ask before doing what you said. It closes, quits, deletes or sends only when your request says so, and never buys, pays or enters passwords. When it skips a step, it says so. Background noise and spoken replies can trigger the microphone. Pause or stop to end listening, or switch to Dictation. Resume manually after sleep.
 
 Right-click Orb or Pip to open Settings or switch characters. Hover to reveal the Live controls.
 
