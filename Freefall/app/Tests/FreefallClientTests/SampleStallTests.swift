@@ -1,4 +1,6 @@
+import CoreVideo
 import Foundation
+import ScreenCaptureKit
 import Testing
 @testable import FreefallClient
 @testable import FreefallCore
@@ -325,6 +327,51 @@ import Testing
     }
     @Test func aPastDisplayTimeIsUnchanged() {
         #expect(ScreenCapturer.clampLead(9.5, now: 10) == 9.5)
+    }
+
+    /// Host ticks for a display time `ahead` seconds from now.
+    static func ticks(ahead: Double) -> UInt64 {
+        var tb = mach_timebase_info_data_t()
+        mach_timebase_info(&tb)
+        let nanos = Double(DispatchTime.now().uptimeNanoseconds) + ahead * 1e9
+        return UInt64((nanos * Double(tb.denom) / Double(tb.numer)).rounded())
+    }
+
+    /// Through the stream callback's own checks: a lead within the clamp is
+    /// processed, a longer one is dropped, and neither loses the screen;
+    /// blank and suspended frames still do.
+    @Test func framesAheadOfTheCallbackNeverLoseTheScreen() throws {
+        let (c, _) = try QuietStreamTests().capturer(quiet: 0)
+        var gaps: [String] = [], logs: [String] = []
+        c.onGap = { gaps.append(c.gapReason) }
+        c.onLog = { logs.append($0) }
+        let image = try SecureFieldMaskTests.white()
+        func feed(ahead: Double, status: SCFrameStatus? = .complete) {
+            var info: [SCStreamFrameInfo: Any] = [.displayTime: NSNumber(value: Self.ticks(ahead: ahead))]
+            if let status { info[.status] = status.rawValue }
+            c.sample(info, image: image)
+        }
+        feed(ahead: 0.001)
+        #expect(c.framesSeen == 1 && gaps.isEmpty)
+        feed(ahead: 0.06)
+        #expect(c.framesSeen == 2 && gaps.isEmpty)
+        #expect(c.leadSeen.max > 0.05 && c.leadSeen.max < ScreenCapturer.displayLead && c.leadSeen.drops == 0)
+        for _ in 0..<2 {
+            feed(ahead: 0.3)
+            feed(ahead: 0.3, status: nil)
+        }
+        #expect(c.framesSeen == 2 && gaps.isEmpty, "\(gaps)")
+        #expect(c.leadSeen.drops == 4 && c.leadSeen.max > 0.25)
+        #expect(logs.filter { $0.hasPrefix("capture: dropped a frame") }.count == 1, "\(logs)")
+        // Blank and suspended frames still lose the screen, ahead or not.
+        feed(ahead: 0.3, status: .blank)
+        #expect(gaps == ["lost_screen:status:\(SCFrameStatus.blank.rawValue)"], "\(gaps)")
+        let (d, _) = try QuietStreamTests().capturer(quiet: 0)
+        var lost = 0
+        d.onGap = { lost += 1 }
+        d.sample([.displayTime: NSNumber(value: Self.ticks(ahead: 0.001)), .status: SCFrameStatus.suspended.rawValue],
+                 image: nil)
+        #expect(lost == 1 && d.gapReason == "lost_screen:status:\(SCFrameStatus.suspended.rawValue)")
     }
 
 }

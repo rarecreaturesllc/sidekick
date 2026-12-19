@@ -568,6 +568,7 @@ import SwiftUI
     // Which frame check failed and the frame ages: local codes and seconds only.
     if let note = result.diagnostic?.prefix(160), !note.isEmpty { detail += " · \(note)" }
     performance.frameCheck(error: result.error, diagnostic: result.diagnostic)
+    if let client { performance.displayLead(client.displayLead) }
     if !result.ok { actionFailed = true }
     let failureCode = String(result.error?.prefix { $0.isLowercase || $0 == "_" }.prefix(48) ?? "")
     if result.ok {
@@ -2456,6 +2457,11 @@ extension LiveController {
     performance.frameCheck(error: "stale_target", diagnostic: nil)
     precondition(performance.summary.contains(
       "Frame checks · region_cells_passed 1 · stale:front_changed 1 · stale:region_changed 1"), performance.summary)
+    precondition(!performance.summary.contains("display lead"))
+    performance.displayLead((max: 0.012, drops: 0))
+    performance.displayLead((max: 0.004, drops: 2))
+    precondition(performance.summary.contains(
+      "Capture · largest display lead 12.0 ms · up to 2 frames dropped ahead in one session"), performance.summary)
     print("Live frame check counters passed")
   }
 

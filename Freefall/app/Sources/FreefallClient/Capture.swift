@@ -664,6 +664,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, !stopped, sb.isValid else { return }
         let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
+        sample(info, image: sb.imageBuffer)
+    }
+
+    /// Frames dropped because their display time led the callback by more
+    /// than `displayLead`, and the largest lead of any frame (seconds).
+    public var leadSeen: (max: Double, drops: Int) { leadLock.withLock { (leadMax, leadDrops) } }
+    private let leadLock = NSLock()
+    private var leadMax = 0.0, leadDrops = 0
+
+    /// One stream callback: its frame info and picture (split from the
+    /// sample buffer so tests can feed the metadata checks).
+    func sample(_ info: [SCStreamFrameInfo: Any]?, image: CVPixelBuffer?) {
         let screen = options.mode == .screen
         let tick = info?[.displayTime] as? NSNumber
         let displayTime = screen ? (tick as? UInt64) : tick?.uint64Value
@@ -671,8 +683,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         // The display time is when the frame is scheduled for the screen, which
         // can run a few milliseconds ahead of this callback. Within two
         // refreshes that is the current picture, not a frame from the future.
-        let captured = displayTime.flatMap { clock.at(hostTicks: $0) }.map { Self.clampLead($0, now: now) }
+        let scheduled = displayTime.flatMap { clock.at(hostTicks: $0) }
+        let captured = scheduled.map { Self.clampLead($0, now: now) }
         let status = (info?[.status] as? Int).flatMap { SCFrameStatus(rawValue: $0) }
+        if let lead = scheduled.map({ $0 - now }), lead > 0 { leadLock.withLock { leadMax = max(leadMax, lead) } }
         if screen {
             let prior = max(newestScreenSample, lastDeliveredCapture ?? -1)
             if let t = captured, t < prior { return }
@@ -680,6 +694,15 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             if let status, [SCFrameStatus.blank, .suspended, .stopped, .started].contains(status) {
                 lastCallback = now
                 loseScreen(at: now, interruption: true, reason: "status:\(status.rawValue)")
+                return
+            }
+            // A complete picture scheduled further ahead than the clamp is not
+            // evidence of a lost screen either: drop it like a late one,
+            // without invalidating, and say so once per session.
+            if let tick, CFGetTypeID(tick) != CFBooleanGetTypeID(), let t = captured, t - now > Self.displayLead,
+               status == .complete || info?[.status] == nil, image != nil {
+                let first = leadLock.withLock { leadDrops += 1; return leadDrops == 1 }
+                if first { onLog?(String(format: "capture: dropped a frame %.0f ms ahead of its callback", (t - now) * 1000)) }
                 return
             }
             if let t = captured, t == prior || t <= screenGap { return }
@@ -696,17 +719,17 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // instead, and the next frame's change rect, diffed against the
             // last frame that went out, still shows whatever changed meanwhile.
             if let tick, CFGetTypeID(tick) != CFBooleanGetTypeID(), let t = captured, t >= 0, t <= now,
-               now - t > 2.5, status == .complete || info?[.status] == nil, sb.imageBuffer != nil { return }
+               now - t > 2.5, status == .complete || info?[.status] == nil, image != nil { return }
             guard let tick, CFGetTypeID(tick) != CFBooleanGetTypeID(),
                   let t = captured, t >= 0, t <= now, now - t <= (status == .idle ? options.heartbeat : 2.5),
-                  status == .complete || status == .idle || info?[.status] == nil, let pb = sb.imageBuffer else {
-                if status != .idle { loseScreen(at: now, reason: "metadata:" + Self.metadataProblem(tick: tick, captured: captured, now: now, status: status, raw: info?[.status], image: sb.imageBuffer != nil)) }
+                  status == .complete || status == .idle || info?[.status] == nil, let pb = image else {
+                if status != .idle { loseScreen(at: now, reason: "metadata:" + Self.metadataProblem(tick: tick, captured: captured, now: now, status: status, raw: info?[.status], image: image != nil)) }
                 return
             }
             process(pb, status: status, displayTime: displayTime, captured: t, screenCallback: now)
             return
         }
-        guard let pb = sb.imageBuffer else { return }
+        guard let pb = image else { return }
         if let captured, let prior = lastDeliveredCapture, captured < prior { return }
         // A repeated idle timestamp must not starve the quiet-stream watchdog.
         if status == .idle {

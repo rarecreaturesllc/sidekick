@@ -30,6 +30,10 @@ struct LivePerformance: Codable, Sendable {
   /// Planner frame checks: stale_target reasons and commands that ran only
   /// because of changed cells (codes only).
   private(set) var frameChecks: [String: Int] = [:]
+  /// The largest display-time lead of a screen frame (ms), and the most
+  /// frames one session dropped for leading by more than the clamp.
+  private(set) var displayLeadMS = 0.0
+  private(set) var displayLeadDrops = 0
   var fallbacks = 0
   var verified = 0
   var unverified = 0
@@ -47,6 +51,12 @@ struct LivePerformance: Codable, Sendable {
     if error == "stale_target", let reason = parts.first?.prefix(while: { $0 != ":" }), !reason.isEmpty {
       frameChecks["stale:" + reason.prefix(40), default: 0] += 1
     }
+  }
+
+  /// Keeps the largest display lead a session reported (seconds, drops).
+  mutating func displayLead(_ lead: (max: Double, drops: Int)) {
+    displayLeadMS = max(displayLeadMS, lead.max * 1000)
+    displayLeadDrops = max(displayLeadDrops, lead.drops)
   }
 
   mutating func measure(_ stage: String, _ ms: Double) {
@@ -77,6 +87,10 @@ struct LivePerformance: Codable, Sendable {
     if !frameChecks.isEmpty {
       rows.append("Frame checks · " + frameChecks.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
         .joined(separator: " · "))
+    }
+    if displayLeadMS > 0 {
+      rows.append(String(format: "Capture · largest display lead %.1f ms", displayLeadMS)
+        + (displayLeadDrops > 0 ? " · up to \(displayLeadDrops) frames dropped ahead in one session" : ""))
     }
     if !unsupported.isEmpty {
       rows.append("Unsupported · " + unsupported.sorted { $0.value > $1.value }.prefix(6)

@@ -300,6 +300,9 @@ public final class ClientSession {
             (planning || busy || !executor.held.isEmpty)
     }
     var capturer: ScreenCapturer?
+    /// The largest display-time lead the screen stream has shown (seconds)
+    /// and the frames it dropped for leading by more than the clamp.
+    public var displayLead: (max: Double, drops: Int) { capturer?.leadSeen ?? (0, 0) }
     var tap: UserInputTap?
     var history: FrameHistory
     var frames: [UInt32: Mapping] = [:]
