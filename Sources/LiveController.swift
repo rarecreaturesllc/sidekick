@@ -2374,9 +2374,21 @@ extension LiveController {
     precondition(says("target is button \"Sign in\"", "log in", LiveEffect.credentials.notDone))
     // Ordinary steps of the task run, with no prompt.
     for reason in ["risk 0.72 >= 0.6", "the focused element is unknown", "Return target needs review",
-                   "a key or mouse button is held (fast path withdrawn)", "target is button \"Next\""] {
+                   "a key or mouse button is held (fast path withdrawn)"] {
       precondition(runs(reason, "fill in the form"), reason)
     }
+    // The gate's other risk words keep their class; a risky target in no
+    // class (another language, a subscription) never runs unasked.
+    precondition(runs("target is button \"Forward\"", "forward this to Sam"))
+    precondition(says("target is button \"Forward\"", "open the email from Sam", LiveEffect.send.notDone))
+    precondition(says("target is button \"Transfer\"", "transfer $50 to Sam", LiveEffect.payment.notDone))
+    precondition(says("target is button \"Uninstall\"", "open Zoom settings", LiveEffect.delete.notDone))
+    precondition(says("target is button \"Enviar\"", "send it", LiveEffect.other.notDone))
+    precondition(says("target is button \"Cancel subscription\"", "cancel my subscription", LiveEffect.other.notDone))
+    precondition(says("the focused element is secure text field \"Password\", where Return may send", "send it",
+                      LiveEffect.credentials.notDone))
+    precondition(runs("target is menu bar item \"Format\"", "make the title bold"))
+    precondition(says("target is button \"Format\" in dialog \"Erase disk?\"", "make it bold", LiveEffect.delete.notDone))
     // Typed text is never read as an effect: only the gate's rule or target.
     precondition(runs("risk 0.81 >= 0.6", "type please send me the report"))
     // Tripwires and missing reasons stop, in Drive and Background.

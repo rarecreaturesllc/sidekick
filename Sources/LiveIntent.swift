@@ -6,6 +6,9 @@ import Foundation
 /// and payments and credentials never run (0.2.41).
 enum LiveEffect: String, CaseIterable, Sendable {
   case close, quit, delete, send, payment, credentials
+  /// A target the gate calls risky that none of the others names (another
+  /// language, cancelling a subscription): never run unasked.
+  case other
 
   /// What Live says when it did not do it.
   var notDone: String {
@@ -14,8 +17,9 @@ enum LiveEffect: String, CaseIterable, Sendable {
     case .quit: "I did not quit the app. Say quit it if you want that."
     case .delete: "I did not delete it. Say delete it if you want that."
     case .send: "I did not send it. Say send it if you want that."
-    case .payment: "I did not buy or pay for anything. Do that yourself."
+    case .payment: "I did not buy, pay or move money. Do that yourself."
     case .credentials: "I did not enter a password or sign in. Do that yourself."
+    case .other: "I stopped before a step you did not ask for. Do it yourself, or ask for it by name."
     }
   }
 }
@@ -29,7 +33,8 @@ enum LiveIntent {
     .quit: ["quit", "quits", "quitting", "exit", "exits", "exiting"],
     .delete: ["delete", "deletes", "deleting", "remove", "removes", "removing", "trash", "trashes", "trashing"],
     .send: ["send", "sends", "sending", "reply", "replies", "replying", "post", "posts", "posting",
-            "submit", "submits", "submitting"],
+            "submit", "submits", "submitting", "forward", "forwards", "forwarding", "resend", "resends",
+            "resending", "publish", "publishes", "publishing", "tweet", "tweets", "tweeting"],
   ]
   /// A noun, not the verb: "type a reply", "the post".
   static let determiners: Set<String> = ["a", "an", "the", "my", "your", "his", "her", "their", "our",
@@ -62,25 +67,39 @@ enum LiveIntent {
   /// The effect of a line the gate asks about, from the gate's reason: its
   /// rule ("sends: cmd+return") or what the line lands on ("target is button
   /// "Send""). Never from text the line types. nil: an ordinary step.
+  /// The word lists follow the gate's own risk words (decide/local.py RISKY).
   static func effect(reason: String?) -> LiveEffect? {
     let reason = reason ?? ""
     let about = reason.lowercased()
     let w = Set(words(about))
+    func says(_ phrases: [String]) -> Bool { phrases.contains { about.contains($0) } }
     if reason.hasPrefix("quits or closes:") {
       return words(String(reason.dropFirst("quits or closes:".count))).contains("q") ? .quit : .close
     }
     if reason.hasPrefix("deletes:") { return .delete }
-    if reason.hasPrefix("sends:") || reason.contains("where Return may send")
+    // Before sends: Return in a password field signs in.
+    if says(["secure text field", "password", "passcode", "passphrase", "credential", "sign in", "sign-in",
+             "log in", "log-in", "credit card", "card number", "api key", "secret key", "private key"])
+      || !w.isDisjoint(with: ["login", "logins", "signin", "cvv", "cvc"]) { return .credentials }
+    if reason.hasPrefix("sends: ") || reason.contains("where Return may send")
       || reason.hasPrefix("multiline text presses Return") { return .send }
-    if about.contains("secure text field") || about.contains("password") || about.contains("passcode")
-      || about.contains("sign in") || about.contains("log in") || about.contains("credit card")
-      || about.contains("card number") || !w.isDisjoint(with: ["login", "signin", "cvv", "cvc"]) { return .credentials }
-    if about.contains("place order") || about.contains("check out") || about.contains("add to cart")
-      || !w.isDisjoint(with: ["buy", "purchase", "pay", "payment", "checkout", "subscribe", "donate"]) {
-      return .payment
-    }
-    if !w.isDisjoint(with: ["send", "submit", "post", "reply"]) { return .send }
-    if !w.isDisjoint(with: ["delete", "remove", "trash", "erase", "discard"]) { return .delete }
+    if says(["place order", "place an order", "place the order", "place your order", "order now", "check out",
+             "add to cart"])
+      || !w.isDisjoint(with: ["buy", "buys", "buying", "purchase", "purchases", "purchasing", "pay", "pays", "paying",
+                              "payment", "payments", "checkout", "subscribe", "donate", "transfer", "transfers",
+                              "transferring", "wire", "wires"]) { return .payment }
+    if !w.isDisjoint(with: ["send", "sends", "sending", "sent", "submit", "submits", "submitting", "submission",
+                            "submissions", "post", "posts", "posting", "reply", "replies", "replying", "forward",
+                            "forwards", "forwarding", "resend", "resends", "resending", "publish", "publishes",
+                            "publishing", "tweet", "tweets", "tweeting"]) { return .send }
+    if says(["empty the trash", "empty trash", "rm -rf", "drop table"])
+      || !w.isDisjoint(with: ["delete", "deletes", "deleting", "deletion", "deletions", "remove", "removes",
+                              "removing", "removal", "trash", "erase", "erases", "erasing", "erasure", "discard",
+                              "permanently", "uninstall", "uninstalls", "uninstalling"]) { return .delete }
+    // Any other risky target (another language, cancelling a subscription,
+    // unsubscribing) is not ordinary. A bare Format menu or button is.
+    if reason.hasPrefix("target is "), !(w.contains("format") && !w.contains("disk") && !w.contains("drive")
+                                         && !w.contains("volume") && !w.contains("dialog")) { return .other }
     return nil
   }
 
@@ -109,7 +128,7 @@ enum LiveIntent {
     if unchecked(reason) { return uncheckedStop }
     guard drive else { return backgroundStop }
     guard !routine, let effect = effect(reason: reason) else { return .run }
-    if effect == .payment || effect == .credentials || !asked(effect, in: request) {
+    if [.payment, .credentials, .other].contains(effect) || !asked(effect, in: request) {
       return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone)
     }
     return .run
