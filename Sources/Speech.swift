@@ -229,10 +229,10 @@ final class Resampler {
       // A 100 ms tap at 48 kHz can exceed a single 4,096-frame request. Supplying
       // it all at once can leave the converter reading a reused tap buffer later.
       let frames = min(remaining, requested)
-      if (scratch?.frameCapacity ?? 0) < frames {
-        scratch = AVAudioPCMBuffer(pcmFormat: input.format, frameCapacity: frames)
+      if (self.scratch?.frameCapacity ?? 0) < frames {
+        self.scratch = AVAudioPCMBuffer(pcmFormat: input.format, frameCapacity: frames)
       }
-      guard let scratch else {
+      guard let scratch = self.scratch else {
         flag.pointee = .noDataNow
         return nil
       }

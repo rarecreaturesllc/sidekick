@@ -183,6 +183,11 @@ extension LiveNative {
     }
     private var message: Message? = nil
 
+    static func selection(node: AXNode, bounds: CGRect) -> Control {
+      Control(node: node, bounds: bounds, role: node.role, web: nil,
+              origin: nil, destination: nil, expanded: nil)
+    }
+
     func revalidated(with current: Control) throws -> Control {
       let changed = Failure.denied("The original control changed")
       guard CFEqual(current.node.element, node.element) else { throw changed }
@@ -667,8 +672,7 @@ extension LiveNative {
       guard matches(), node.pid == target.app.processIdentifier, !node.isSecure,
             let rect = node.frame, rect.width > 1, rect.height > 1,
             target.window.frame?.contains(CGPoint(x: rect.midX, y: rect.midY)) == true else { return nil }
-      let selection = Control(node: node, bounds: rect, role: node.role, web: nil,
-                              origin: nil, destination: nil, expanded: nil)
+      let selection = Control.selection(node: node, bounds: rect)
       guard let p = try? selection.probe(in: target, focus: true),
             (try? selection.verifyVisible(at: p, in: target, focus: true)) != nil else { return nil }
       return (selection, p)

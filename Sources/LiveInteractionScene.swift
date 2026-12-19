@@ -632,7 +632,7 @@ struct LiveConversationScene: Sendable {
   func newAction(project name: String) throws -> Int {
     let key = Node.normal(name)
     let root = try project(name)
-    let aliases = Set(Self.newNames.flatMap { verb in
+    let aliases = Set<String>(Self.newNames.flatMap { verb -> [String] in
       [verb + " in " + key, verb + " in project " + key, verb + " for " + key]
     })
     let candidates = actions.filter { i in

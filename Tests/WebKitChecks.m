@@ -13,7 +13,7 @@ static void runLoop(void) {
 // itself goes through the WebKit first responder and the real input bridge.
 @interface BrowserClient : NSObject
 @property(nonatomic, strong) WKWebView *webView;
-@property(nonatomic, strong) id<NSTextInputClient> editor;
+@property(nonatomic, strong) id<NSObject, NSTextInputClient> editor;
 @property(nonatomic) NSUInteger commits;
 @end
 

@@ -82,7 +82,10 @@ extension App {
     session.phase = .listening
     session.preview = "Save my trip notes."
     session.startedAt = Date().addingTimeInterval(-8)
-    session.meter.levels = (0..<28).map { abs(sin(Double($0) * 0.75) * cos(Double($0) * 0.24)) }
+    session.meter.levels = (0..<28).map { index in
+      let x = Double(index)
+      return abs(sin(x * 0.75) * cos(x * 0.24))
+    }
     save(
       Overlay(session: session, interactive: false).environment(\.colorScheme, .light),
       "docs/recorder.png")
