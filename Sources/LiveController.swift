@@ -886,7 +886,6 @@ import SwiftUI
     }
     process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }) {
       [weak self] outcome in
-      if self?.brain === process { self?.removeBrainConfig() }
       guard let self, self.generation == id else { return }
       if case .failed(let reason) = outcome { self.stopBrain(); self.end(reason); return }
       guard case .started = outcome, let owner = process.ownerConnection(for: url) else {
@@ -948,12 +947,14 @@ import SwiftUI
       brain = process
       brainSignature = signature
       brainURL = URL(string: "ws://127.0.0.1:\(Int.random(in: 49152...65535))/v1/session")!
-      brainConfig = FileManager.default.temporaryDirectory.appendingPathComponent("sidekick-\(brainID).toml")
+      // Created once per brain, never over an existing file, and read again
+      // if `ensure` restarts the process: kept until `stopBrain`.
+      let config = FileManager.default.temporaryDirectory.appendingPathComponent("sidekick-\(brainID).toml")
+      do { try Data().write(to: config, options: .withoutOverwriting) }
+      catch { stopBrain(); if !quiet { end(error.localizedDescription) }; return nil }
+      brainConfig = config
     }
     guard let url = brainURL, let config = brainConfig else { return nil }
-    // Read only when the process starts; removed once `ensure` answers.
-    do { try Data().write(to: config) }
-    catch { stopBrain(); if !quiet { end(error.localizedDescription) }; return nil }
     // The local decider abstains on step_done, so every Drive task would end "unverified".
     // Judge completion with the same in-process vision model (weights are shared by path).
     let decider = builtIn && !demo ? "local+verify:\(spec)" : "local"
@@ -977,7 +978,6 @@ import SwiftUI
     process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }) {
       [weak self] outcome in
       guard let self, self.brain === process else { return }
-      self.removeBrainConfig()
       if case .started = outcome { self.scheduleBrainStop() }
       // A task waiting on this brain reports the failure itself.
       else if self.client == nil && !self.working { self.stopBrain() }
@@ -995,6 +995,42 @@ import SwiftUI
       do { try await Task.sleep(for: .seconds(Self.brainIdleSeconds)) } catch { return }
       guard let self, !self.working, self.client == nil else { return }
       self.stopBrain()
+    }
+  }
+
+  /// The running brain for a local question about the model in `directory`,
+  /// started if needed. A question during warm-up waits for that same brain
+  /// instead of loading a second copy of the model. nil when this brain
+  /// cannot answer (another provider or model, or it did not start).
+  func answerBrain(for directory: URL) async -> (url: URL, token: String)? {
+    guard builtIn, models.isReady, providerSpec == "mlx:" + directory.path,
+      let (process, url, args) = prepareBrain(quiet: true) else { return nil }
+    let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
+    // `ensure` runs one call at a time: behind a warm-up, this one reuses its brain.
+    let started = Handoff()
+    process.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: args, keys: { key }) {
+      started.finish($0 == .started)
+    }
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { started.wait($0) }
+    } onCancel: { started.finish(false) }
+    guard !Task.isCancelled, started.value, brain === process, let owner = process.ownerConnection(for: url)
+    else { return nil }
+    return owner
+  }
+
+  /// A local question or objective step the brain answered counts as brain
+  /// activity: the idle stop starts again (`brainIdleSeconds` while Live
+  /// listens, a minute otherwise, as for the question worker).
+  func brainAnswered() {
+    brainIdle?.cancel()
+    brainIdle = nil
+    guard brain != nil, client == nil else { return }
+    let seconds = listening ? Self.brainIdleSeconds : 60
+    brainIdle = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+      guard let self, self.client == nil else { return }
+      if self.working { self.brainAnswered() } else { self.stopBrain() }
     }
   }
 
@@ -2093,6 +2129,32 @@ extension LiveController {
     fake()
     live.closePlanner()  // outside Live: the brain goes with the client session, as before
     precondition(live.brain == nil)
+    // A local answer counts as brain activity: the idle stop starts again.
+    fake()
+    live.listening = true
+    live.brainAnswered()
+    precondition(live.brain != nil && live.brainIdle != nil)
+    live.listening = false
+    precondition(live.brain == nil && live.brainIdle == nil)
+    // Only "model" and a lost or unproven connection send a question to the worker.
+    precondition([BrainAnswer.Failure.unreachable, .unverified, .refused("model")].allSatisfy {
+      reasonFailure($0) == .unavailable
+    })
+    precondition(reasonFailure(.refused("invalid")) == .invalid && reasonFailure(.refused("busy")) == .busy
+      && reasonFailure(.refused("length")) == .truncated && reasonFailure(.refused("empty")) == .inference
+      && reasonFailure(.refused("inference")) == .inference && reasonFailure(.malformed) == .inference
+      && reasonFailure(.timeout) == .timeout)
+    // The config is created once per brain (never over a file) and kept until stopBrain.
+    live.plannerLogs = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    if let (_, _, arguments) = live.prepareBrain(quiet: true), let config = live.brainConfig {
+      precondition(FileManager.default.fileExists(atPath: config.path))
+      precondition(live.prepareBrain(quiet: true)?.2 == arguments && live.brainConfig == config)
+      precondition(FileManager.default.fileExists(atPath: config.path))
+      live.stopBrain()
+      precondition(!FileManager.default.fileExists(atPath: config.path))
+    } else {
+      print("Skipped the brain config check: no bundled runtime")
+    }
     fake()
     live.stopBrain()
     precondition(live.brain == nil && live.audioFolder == nil)

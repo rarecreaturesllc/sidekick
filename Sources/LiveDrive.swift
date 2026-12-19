@@ -32,6 +32,13 @@ extension LiveController {
       return self.driveInProgress && self.approval == nil && NSApp.modalWindow == nil
     }
     wireUserActivity()
+    // Local questions go to the brain that already holds the model; the
+    // worker answers only after that brain has stopped.
+    reason.brain = { [weak self] question in
+      guard let self else { throw LiveReason.Failure.unavailable }
+      return try await self.askBrain(question)
+    }
+    reason.releaseBrain = { [weak self] in self?.stopBrain() }
     guardrail.onInterruption = { [weak self] why in
       guard let self else { return }
       if self.active || self.consent {
@@ -177,7 +184,8 @@ extension LiveController {
       completeTurn(id, outcome: "Objective unavailable", message: "Choose On this Mac and Drive, with app audio off, for an objective.")
       return
     }
-    stopBrain()  // the objective's local worker loads its own copy of the model
+    // The brain answers the objective's local steps with the model it holds.
+    if connected { closePlanner(rearm: false) }
     status = "Preparing plan"
     execution = Task { [weak self] in await self?.runObjective(request, id: id) }
   }
@@ -280,8 +288,8 @@ extension LiveController {
     case .clarify(let note):
       if builtIn && LivePlanBuilder.isQuestion(value) {
         performance.routed(.localAnswer, ms: routeMS)
-        // The question worker loads its own copy of the local model: one at a time.
-        stopBrain()
+        // The brain answers with the model it holds (LiveReason.brain).
+        if connected { closePlanner(rearm: false) }
         status = "Thinking"
         execution = Task { [weak self] in await self?.answerQuestion(value, id: id) }
       } else {
@@ -349,7 +357,7 @@ extension LiveController {
       // A read-only request gets the same screenshot answer as a question,
       // without starting the planner and its pointer controls.
       performance.routed(.localAnswer, ms: routeMS)
-      stopBrain()
+      if connected { closePlanner(rearm: false) }
       status = "Thinking"
       execution = Task { [weak self] in await self?.answerQuestion(value, id: id) }
       return true
