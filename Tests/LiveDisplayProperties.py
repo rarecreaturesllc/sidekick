@@ -129,7 +129,10 @@ let CVPixelBufferIsPlanar = { (p: Pixel) in p.planar }, CVPixelBufferGetPixelFor
 struct Sample { let imageBuffer: Pixel? }
 struct Gate { func reset() {} }
 final class Stream {
-    let options = (mode: Mode.screen, heartbeat: 1.0), clock = Clock(), gate = Gate()
+    var options = (mode: Mode.screen, heartbeat: 1.0, adaptive: false)
+    let clock = Clock(), gate = Gate()
+    var secure = false, idle = false, requestingFresh = false, lastSent = 9.9
+    func IsSecureEventInputEnabled() -> Bool { secure }
     var newestScreenSample = 9.0, lastDeliveredCapture: Double? = 8, screenGap = -Double.infinity
     var onGap: (() -> Void)?, reads = 0
     // GAP
@@ -142,6 +145,20 @@ final class Stream {
     }
 }
 let good = Sample(imageBuffer: Pixel(w: 1, h: 1, stride: 4, length: 4, format: 1, planar: false))
+for secure in [true, false] {
+    for refresh in [true, false] {
+        let stream = Stream()
+        stream.options.adaptive = true
+        stream.idle = true
+        stream.secure = secure
+        stream.requestingFresh = refresh
+        var gaps = 0
+        stream.onGap = { gaps += 1 }
+        stream.receive([.displayTime: NSNumber(value: 999)], good)
+        precondition(stream.reads == (!secure && refresh ? 1 : 0))
+        precondition(gaps == (secure ? 1 : 0))
+    }
+}
 for tick in [800, 850, 899, 900, 901, 999, 1000, 1001] {
     let stream = Stream()
     stream.receive([.displayTime: NSNumber(value: tick)], good)

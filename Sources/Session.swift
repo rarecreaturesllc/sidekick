@@ -577,6 +577,7 @@ struct DictationDraft {
               let speaking = self.endpoint?.hasVoice == true
               if speaking != self.hearingVoice {
                 if speaking {
+                  self.onLiveVoiceOnset?()
                   self.voiceEpoch = self.liveActionEpoch
                   self.voiceOwner = self.liveFailureOwner?()
                 }
@@ -633,6 +634,8 @@ struct DictationDraft {
   private var lastDecode: Task<Void, Never>?
   private(set) var liveTurnID: UUID?
   var liveFailureOwner: (() -> LiveEndpoint.LiveOwner?)?
+  var onLiveVoiceOnset: (() -> Void)?
+  var onLivePreview: ((String) -> Void)?
   // The decoder may finish well after playback. Keep only the process-local
   // reply fingerprints active at voice onset or at the end of this segment.
   var liveReplySnapshot: (() -> [[Int]])?
@@ -982,7 +985,10 @@ struct DictationDraft {
           guard let self, token == self.generation, part == self.segment,
             self.phase == .listening
           else { return }
-          if self.liveMode && !self.editingTurn { self.endpoint?.cue(text, final: final) }
+          if self.liveMode && !self.editingTurn {
+            self.endpoint?.cue(text, final: final)
+            if self.hearingVoice { self.onLivePreview?(text) }
+          }
           self.receivePreview(text)
         }
       }

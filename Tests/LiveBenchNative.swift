@@ -140,9 +140,9 @@ private struct Prediction: Encodable {
     switch route {
     case .control: return "control"
     case .actions(let actions): return actions.contains { $0.descriptor.isContextual } ? "contextual" : "native"
-    case .clarify: return LivePlanBuilder.isQuestion(value) ? "localAnswer" : "clarification"
+    case .clarify: return LivePlanBuilder.localQuestion(value) ? "localAnswer" : "clarification"
     case .lookup: return "installedLookup"
-    case .planner: return "screenPlanner"
+    case .planner: return LivePlanBuilder.localQuestion(value) ? "localAnswer" : "screenPlanner"
     }
   }
 
@@ -174,6 +174,8 @@ private struct Prediction: Encodable {
     }
     // Separate, untimed pass. Keep legacy router timing directly comparable.
     for (example, expected) in [
+      ("What does this mean?", "localAnswer"), ("Read the text.", "localAnswer"),
+      ("What just changed?", "localAnswer"), ("What does this button say?", "localAnswer"),
       ("How do I open Safari?", "localAnswer"), ("Don't open Safari", "clarification"),
       ("Plan: open Safari", "directPlan"), ("Plan: compare these designs", "localPlan"),
       ("Show Live report", "objectiveReview"), ("Stop", "control"),

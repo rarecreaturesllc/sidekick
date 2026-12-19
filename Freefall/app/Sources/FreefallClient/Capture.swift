@@ -1,3 +1,5 @@
+import AppKit
+import Carbon.HIToolbox
 import CoreImage
 import CoreMedia
 import Foundation
@@ -34,6 +36,11 @@ public struct CapturedFrame: Sendable {
 }
 
 public struct CaptureOptions: Sendable {
+    /// Opt in to low idle encode rate with a short full-rate burst on interaction.
+    public var adaptive = false
+    /// Use an inclusion filter when exclusions are requested. New processes
+    /// cannot appear in captures until their identity has been checked.
+    public var excludedBundles: Set<String> = []
     public var maxFPS: Double = 4
     public var maxEdge: Int = 1280
     public var jpegQuality: Double = 0.7
@@ -156,7 +163,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         case .targetApp:
             // Bind to this process instance (pid + start time) for the whole
             // capture; a later owner of the same pid is never captured.
-            guard let app = targetApp, let id = ProcessIdentity.of(app.processID) else { throw Self.stoppedError }
+            guard let app = targetApp, !options.excludedBundles.contains(app.bundleIdentifier), let id = ProcessIdentity.of(app.processID) else { throw Self.stoppedError }
             filter = Self.appFilter(scDisplay, app: app)
             bound = id
             // Crop only here, to the process matched and bound above.
@@ -168,7 +175,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         case .display:
             // Whole display: only in screen mode, never in Private mode.
             guard options.mode == .screen else { throw Self.stoppedError }
-            filter = Self.displayFilter(scDisplay, content: content, includeOwn: options.includeOwnWindows, me: me)
+            filter = Self.displayFilter(scDisplay, content: content, includeOwn: options.includeOwnWindows, me: me, excluded: options.excludedBundles)
             followDrawLayer(scDisplay)
         case .refuse:
             throw Self.stoppedError  // handled above; never capture on refuse
@@ -226,10 +233,13 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         stopLock.lock()
         guard case .live(let s) = lifetime else { stopLock.unlock(); return }
         lifetime = failed ? .failed : .stopped
+        let launch = launchObserver
+        launchObserver = nil
         let observer = drawObserver
         drawObserver = nil
         stopLock.unlock()
         onGap?()
+        if let launch { NSWorkspace.shared.notificationCenter.removeObserver(launch) }
         if let observer { NotificationCenter.default.removeObserver(observer) }
         queue.async { [self] in
             watchdog?.cancel()
@@ -453,7 +463,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var newestScreenSample = -1.0
     private var screenGap = -Double.infinity
     // Invalidate command evidence synchronously, independent of hold notification debounce.
-    var onGap: (() -> Void)?
+    public var onGap: (() -> Void)?
     var regionPending = false { didSet { if regionPending { onGap?() } } }
     var regionSince: UInt64 = 0
     private var resizing = false
@@ -508,7 +518,13 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// The whole display, with Freefall's own windows left out except the
     /// drawing layer while the model may see its drawings (OwnWindowFilter).
-    static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t) -> SCContentFilter {
+    static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t, excluded: Set<String> = []) -> SCContentFilter {
+        if !excluded.isEmpty {
+            let allowed = content.applications.filter {
+                $0.processID != me && !$0.bundleIdentifier.isEmpty && !excluded.contains($0.bundleIdentifier)
+            }
+            return SCContentFilter(display: d, including: allowed, exceptingWindows: [])
+        }
         let layer = OwnWindows.drawLayer()
         let choice = OwnWindowFilter.choose(includeOwn: includeOwn, drawVisible: layer.visible, drawWindows: layer.ids)
         switch choice {
@@ -522,6 +538,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     var drawObserver: NSObjectProtocol?
+    var launchObserver: NSObjectProtocol?
 
     /// The drawing panels were rebuilt or the user hid or showed them to the
     /// model: rebuild the filter of a running full-display capture.
@@ -529,17 +546,23 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         stopLock.lock(); defer { stopLock.unlock() }
         guard case .live = lifetime, drawObserver == nil else { return }
         let includeOwn = options.includeOwnWindows
-        drawObserver = NotificationCenter.default.addObserver(forName: DrawOverlayController.windowsChanged, object: nil,
-                                                              queue: .main) { [weak self] _ in
+        let excluded = options.excludedBundles
+        let refresh: @Sendable (Notification) -> Void = { [weak self] _ in
             guard let self, let s = self.stream else { return }
             self.changeDrawFilter {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 let me = ProcessInfo.processInfo.processIdentifier
-                let filter = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: me)
+                let filter = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: me, excluded: excluded)
                 try await s.updateContentFilter(filter)
                 return filter
             }
         }
+        if !excluded.isEmpty {
+            launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: refresh)
+        }
+        drawObserver = NotificationCenter.default.addObserver(forName: DrawOverlayController.windowsChanged,
+                                                               object: nil, queue: .main, using: refresh)
     }
 
     // Serialize filter applications. Keep only the newest pending request and
@@ -728,10 +751,29 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// with the same filter and configuration and handle it like a stream
     /// frame: same geometry check, Private-mode binding and password mask.
     /// New pixels, never an old frame with a new time. Runs on the capture queue.
-    func quietTick() {
+    // Capture-queue only. Keep the SCStream configuration stable across
+    // interactions so rate changes cannot race region/display updates.
+    var fastUntil = -1.0
+    var idle: Bool { options.adaptive && clock.now() >= fastUntil }
+    var heartbeat: Double { idle ? max(1, options.heartbeat) : options.heartbeat }
+    var quality: Double { idle ? min(options.jpegQuality, 0.7) : options.jpegQuality }
+    var requestingFresh = false
+
+    public func interact(refresh: Bool = false) {
+        queue.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.fastUntil = self.clock.now() + 4
+            if refresh {
+                self.requestingFresh = true
+                self.quietTick(force: true)
+            }
+        }
+    }
+
+    func quietTick(force: Bool = false) {
         guard !stopped, !snapshotPending, !regionPending, !resizing else { return }
         let asked = clock.now()
-        guard asked - lastCallback >= options.heartbeat, asked - lastSent >= options.heartbeat else { return }
+        guard force || (asked - lastCallback >= heartbeat && asked - lastSent >= heartbeat) else { return }
         snapshotPending = true
         let generation = filterGeneration
         snapshot(configuration(for: display)) { [weak self] pb in
@@ -779,6 +821,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
               w > 0, h > 0, w <= pitch / 4, bytes >= w * 4, h - 1 <= (bytes - w * 4) / pitch else {
             return unusable()
         }
+        if options.adaptive && IsSecureEventInputEnabled() {
+            gate.reset()
+            onGap?()
+            return
+        }
+        // At rest inspect at most four samples/sec. Drop before advancing
+        // the change baseline; the next sample still sees the full delta.
+        if idle && !requestingFresh && clock.now() - lastSent < 0.25 { return }
         var grid: [UInt8]?
         if status != .idle {
             guard status == nil || status == .complete else { return }
@@ -797,7 +847,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             framesSeen += 1
             changed = gate.feed(grid, width: w, height: h)
         }
-        if changed != nil || clock.now() - lastSent >= options.heartbeat {
+        if changed != nil || requestingFresh || clock.now() - lastSent >= heartbeat {
             // Idle before the first sample needs a full rect. Later heartbeats use an empty one.
             let rect = changed ?? (gate.last == nil ? [0, 0, w, h] : [])
             emit(pb, width: w, height: h, changed: rect, area: area, captured: captured)
@@ -815,7 +865,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             guard let id = bound, boundAlive(id), let fields = maskFields(.app(id.pid)) else { return }
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields, width: width, height: height, area: area)
             guard let out = Self.maskedJPEG(image, windows: appWindows(id.pid),
-                                            width: width, height: height, area: area, quality: options.jpegQuality, context: ci)
+                                            width: width, height: height, area: area, quality: quality, context: ci)
             else { return }
             windows = out.windows
             jpeg = out.jpeg
@@ -824,7 +874,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         } else {
             guard let fields = maskFields(.screen(front: Apps.frontmost?.processIdentifier)) else { return }
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields, width: width, height: height, area: area)
-            jpeg = Self.jpeg(image, quality: options.jpegQuality, context: ci)
+            jpeg = Self.jpeg(image, quality: quality, context: ci)
         }
         guard let jpeg, !stopped else { return }
         send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured)
@@ -900,6 +950,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         seq += 1
         let ts = clock.now()
         if let captured { lastDeliveredCapture = min(captured, ts) }
+        requestingFresh = false
         lastSent = ts
         framesSent += 1
         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,

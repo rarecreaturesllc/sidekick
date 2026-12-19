@@ -32,8 +32,18 @@ import Synchronization
   private static var active: ReasonWorker?
   private static var idle: Task<Void, Never>?
 
+  /// Start the worker before speech ends. It can accept a request while it
+  /// warms up without consuming a model turn or occupying the busy slot.
+  func prepare(directory: URL) {
+    guard directory.isFileURL, Self.worker == nil, Self.active == nil,
+          let worker = try? ReasonWorker(directory: directory, warm: true) else { return }
+    Self.worker = worker
+    Self.owner = id
+    DispatchQueue.global(qos: .userInitiated).async { try? worker.start() }
+  }
+
   func generate(directory: URL, system: String, prompt: String, image: Data? = nil,
-    maxTokens: Int = 256) async throws -> String {
+    maxTokens: Int = 256, keepWarm: Bool = false, onPartial: (@MainActor (String) -> Void)? = nil) async throws -> String {
     try Task.checkCancellation()
     guard directory.isFileURL, !prompt.isEmpty, system.utf8.count + prompt.utf8.count <= 32_768,
       image.map({ (1...6_291_456).contains($0.count) }) ?? true, (1...1024).contains(maxTokens)
@@ -48,11 +58,17 @@ import Synchronization
     lastSample = nil
     defer { if Self.active === current { Self.active = nil } }
     do {
-      let request = ReasonWorker.Request(system: system, prompt: prompt, image: image, maxTokens: maxTokens)
-      let (text, stats) = try await current.generate(request)
+      let request = ReasonWorker.Request(system: system, prompt: prompt, image: image,
+        maxTokens: maxTokens, stream: onPartial != nil)
+      let (text, stats) = try await current.generate(request) { partial in
+        guard !Task.isCancelled, Self.worker === current else { return }
+        onPartial?(partial)
+      }
       try Task.checkCancellation()
       guard Self.worker === current else { throw CancellationError() }
       lastSample = stats
+      // A listening session releases its warm worker on stop or memory pressure.
+      if keepWarm { Self.idle = nil; return text }
       Self.idle = Task { @MainActor [weak current] in
         do { try await Task.sleep(for: .seconds(60), tolerance: .milliseconds(100)) } catch { return }
         if !Task.isCancelled && Self.worker === current && Self.active == nil { Self.release() }
@@ -122,9 +138,10 @@ struct OfflineModelPipe: Sendable {
 
   // Recheck the caller's deadline after poll so delayed wakes cannot admit late replies.
   func exchange(_ payload: Data, limit: Int, failure: Error, closed: Error? = nil,
-                cancelFD: Int32 = -1, remaining: () throws -> Int32) throws -> Data {
+                cancelFD: Int32 = -1, consume: (Data) throws -> Bool = { _ in false },
+                remaining: () throws -> Int32) throws -> Data {
     var fds = [pollfd(), pollfd(fd: cancelFD, events: Int16(POLLIN), revents: 0)]
-    return try exchange(payload, limit: limit, failure: failure) { fd, events in
+    return try exchange(payload, limit: limit, failure: failure, consume: consume) { fd, events in
       fds[0] = pollfd(fd: fd, events: Int16(events), revents: 0)
       while true {
         let ready = poll(&fds, cancelFD < 0 ? 1 : 2, try remaining())
@@ -139,7 +156,7 @@ struct OfflineModelPipe: Sendable {
   }
 
   func exchange(_ payload: Data, limit: Int, failure: Error,
-                wait: (Int32, Int32) throws -> Void) throws -> Data {
+                consume: (Data) throws -> Bool = { _ in false }, wait: (Int32, Int32) throws -> Void) throws -> Data {
     let writer = input.fileHandleForWriting.fileDescriptor
     let reader = output.fileHandleForReading.fileDescriptor
     try payload.withUnsafeBytes { bytes in
@@ -158,8 +175,18 @@ struct OfflineModelPipe: Sendable {
         let count = Darwin.read(reader, buffer.baseAddress!, min(buffer.count, limit - line.count))
         if count < 0 && (errno == EAGAIN || errno == EINTR) { continue }
         guard count > 0 else { throw failure }
-        line.append(buffer.baseAddress!, count: count)
-        if line.last == 10 { return line }
+        // A read can contain several deltas and part or all of the final record.
+        var start = 0
+        for i in 0..<count where buffer[i] == 10 {
+          line.append(buffer.baseAddress!.advanced(by: start), count: i + 1 - start)
+          if try !consume(line) {
+            guard i + 1 == count else { throw failure }
+            return line
+          }
+          line.removeAll(keepingCapacity: true)
+          start = i + 1
+        }
+        line.append(buffer.baseAddress!.advanced(by: start), count: count - start)
       }
       throw failure
     }
@@ -173,8 +200,10 @@ private final class ReasonWorker: Sendable {
     let prompt: String
     let image: Data?
     let maxTokens: Int
+    let stream: Bool
   }
   private struct Reply: Decodable {
+    let delta: String?
     let text: String?
     let error: String?
   }
@@ -185,11 +214,24 @@ private final class ReasonWorker: Sendable {
   // the model's Metal allocations to wind down or a periodic poll to fire.
   private let cancellation = Pipe()
   private let stopped = Mutex(false)
-  var running: Bool { child.isRunning }
+  var running: Bool {
+    stopped.withLock { !$0 && (child.processIdentifier <= 0 || child.isRunning) }
+  }
 
-  init(directory: URL) throws {
+  init(directory: URL, warm: Bool = false) throws {
     self.directory = directory
     pipe = try OfflineModelPipe(script: "live-reason.py", directory: directory, failure: Failure.unavailable)
+    if warm { pipe.child.arguments?.append("--warm") }
+  }
+
+  func start() throws {
+    try stopped.withLock { flag in
+      if flag { throw CancellationError() }
+      if !child.isRunning {
+        guard child.processIdentifier <= 0 else { throw Failure.unavailable }
+        do { try child.run() } catch { throw Failure.unavailable }
+      }
+    }
   }
 
   deinit { stop() }
@@ -206,35 +248,54 @@ private final class ReasonWorker: Sendable {
     }
   }
 
-  func generate(_ request: Request) async throws -> (String, LiveReason.Sample) {
-    try await OfflineModelPipe.blocking({ try self.exchange(request) }, onCancel: { self.stop() })
+  @MainActor func generate(_ request: Request, onPartial: (String) -> Void) async throws -> (String, LiveReason.Sample) {
+    guard request.stream else { return try await run(request, updates: nil) }
+    // Only the newest cumulative preview matters if rendering falls behind.
+    let (updates, sink) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
+    async let result = run(request, updates: sink)
+    for await text in updates {
+      try Task.checkCancellation()
+      onPartial(text)
+    }
+    return try await result
+  }
+
+  private func run(_ request: Request, updates: AsyncStream<String>.Continuation?) async throws -> (String, LiveReason.Sample) {
+    defer { updates?.finish() }
+    return try await OfflineModelPipe.blocking({ try self.exchange(request, updates: updates) }, onCancel: { self.stop() })
   }
 
   /// Process startup, JSON/base64 conversion and all pipe waits stay off
   /// MainActor. Never pass prompts or images in command-line arguments.
-  private func exchange(_ request: Request) throws -> (String, LiveReason.Sample) {
+  private func exchange(_ request: Request, updates: AsyncStream<String>.Continuation?) throws -> (String, LiveReason.Sample) {
     let deadline = DispatchTime.now() + .seconds(90)
-    try stopped.withLock { flag in
-      if flag { throw CancellationError() }
-      if !child.isRunning {
-        guard child.processIdentifier <= 0 else { throw Failure.unavailable }
-        do { try child.run() } catch { throw Failure.unavailable }
-      }
-    }
+    try start()
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.withoutEscapingSlashes]
     var payload = try encoder.encode(request)
     payload.append(10)
+    let decoder = JSONDecoder()
+    var preview = ""
+    func consume(_ record: Data) throws -> Bool {
+      guard let updates else { return false }
+      guard let reply = try? decoder.decode(Reply.self, from: record) else { throw Failure.inference }
+      guard let delta = reply.delta else { return false }
+      guard !delta.isEmpty, reply.error == nil, reply.text == nil,
+            preview.utf8.count + delta.utf8.count <= 32_768 else { throw Failure.inference }
+      preview += delta
+      updates.yield(preview)
+      return true
+    }
     let line = try pipe.exchange(payload, limit: 128 * 1024, failure: Failure.inference,
-      closed: Failure.unavailable, cancelFD: cancellation.fileHandleForReading.fileDescriptor) {
+      closed: Failure.unavailable, cancelFD: cancellation.fileHandleForReading.fileDescriptor, consume: consume) {
       let now = DispatchTime.now()
       guard now < deadline else { throw Failure.timeout }
       return Int32((deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000) + 1
     }
-    let decoder = JSONDecoder()
     guard let reply = try? decoder.decode(Reply.self, from: line) else { throw Failure.inference }
     if reply.error == "length" { throw Failure.truncated }
-    guard reply.error == nil, let text = reply.text, !text.isEmpty,
+    guard reply.delta == nil, reply.error == nil, let text = reply.text, !text.isEmpty,
+      !request.stream || preview.trimmingCharacters(in: .whitespacesAndNewlines) == text,
       let sample = try? decoder.decode(LiveReason.Sample.self, from: line)
     else { throw Failure.inference }
     return (text, sample)

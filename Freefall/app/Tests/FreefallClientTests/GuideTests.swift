@@ -96,13 +96,17 @@ final class FakeSink: PCMSink {
     @MainActor @Test func guideSessionRefusesAClickLineFromTheWire() async {
         var cfg = SessionConfig()
         cfg.mode = .guide
+        cfg.captureMode = .app  // Synthetic geometry, independent of the test machine.
         let s = ClientSession(config: cfg)
-        s.latest = m
+        // A missing frame is rejected before the Guide policy can be exercised.
+        let now = s.clock.now()
+        s.remember(CapturedFrame(jpeg: Data(), seq: 1, ts: now, width: 1000, height: 500,
+                                 display: m.display, changedRect: [], captured: now))
         var done: [(String, ExecOutcome)] = []
         var marks: [GuideMark] = []
         s.events.commandDone = { c, out in done.append((c.line, out)) }
         s.events.guide = { marks.append($0) }
-        s.queue = [WireCommand(cmdID: "c1", line: "click 500 250", mode: "guide"),
+        s.queue = [WireCommand(cmdID: "c1", line: "click 500 250", frameSeq: 1, mode: "guide"),
                    WireCommand(cmdID: "c2", line: #"point 500 250 "Search""#, mode: "guide")]
         s.pump()  // the click runs on the executor queue; its refusal comes back on main
         await waitUntil { done.count == 2 }  // then the point line runs

@@ -25,6 +25,7 @@ production = (start + "        let filter = 1\n"
 swift = r'''
 import Foundation
 
+struct NSWorkspace { static let shared = Self(); let notificationCenter = NotificationCenter() }
 enum Mode { case app, screen }
 struct NSRunningApplication { let processIdentifier = 42 }
 struct SCRunningApplication {}
@@ -58,7 +59,7 @@ final class Capturer {
     var options = (mode: Mode.app, targetApp: Optional("Example"), targetWait: 60.0)
     let queue = Queue(), clock = Clock(), display = 1
     var lastRegionCheck = 0.0, lastCallback = 0.0
-    var drawObserver: NSObjectProtocol?, watchdog: DispatchSourceTimer?
+    var drawObserver: NSObjectProtocol?, launchObserver: NSObjectProtocol?, watchdog: DispatchSourceTimer?
     var snapshotFilter: Int?, nextDrawFilter: Int?, onGap: (() -> Void)?, onError: ((String) -> Void)?
     func configuration(for display: Int) -> Int { display }
     func wireMaskLog() { Schedule.record("mask") }

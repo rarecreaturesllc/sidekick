@@ -14,9 +14,15 @@ import Foundation
   }
   struct Sequence: Decodable { var steps: [Proposal] }
 
+  static func localQuestion(_ raw: String) -> Bool {
+    if isQuestion(raw) || readsScreen(raw) { return true }
+    guard raw.utf8.count <= 512 else { return false }
+    return LiveVisualRead.intent(LiveVisualRead.normalized(raw)) != .model
+  }
+
   static func isQuestion(_ raw: String) -> Bool {
     let text = String(raw.prefix(80)).lowercased()
-    return text.range(of: #"^(?:who|why|what|when|where|which|how|can i|could i|tell me how|explain|describe)\b"#,
+    return text.range(of: #"^(?:who|why|what|when|where|which|how|can i|could i|is this|is that|is there|does this|does that|should i|tell me how|explain|describe)\b"#,
                       options: .regularExpression) != nil
   }
 

@@ -53,6 +53,12 @@ Sidekick selects from three pinned 4-bit MLX models using GPU and memory headroo
 
 Real screen sessions require Screen Recording and Accessibility (called System & App Protection Override on newer systems) for password masking. Drive also requires Input Monitoring. The selected provider receives finalized requests, screen images and accessibility context. Local transcription keeps microphone audio out of the planner. Screen sharing continues between turns until stopped. A display indicator shows when sharing is on.
 
+With **On this Mac**, Live prepares the local model when listening starts on Macs with at least 16 GB of memory. Screen questions use the latest masked view, including follow-ups such as “What does this mean?” If a target app is selected, Live will refuse a missing view instead of sharing the whole display. With no target, the display follows the pointer when you interact. Pause or stop to clear the observation history.
+
+Try “Read the text”, “What does this button say?” or “Read the top right corner”. Live uses local text recognition and focused controls when possible. Other questions stream a local model answer. When spoken replies are enabled, a new request can interrupt playback.
+
+For “What just changed?”, Live compares the latest view with the preceding distinct view if both are available within five seconds. The two images stay in memory. Changes such as a pointer move can replace the earlier view. A capture interruption, monitor change or handoff to the action planner resets the comparison. Live can use one prior local question and answer for follow-ups for up to a minute. The answer currently displayed can remain visible longer.
+
 Switch to **Live** and approve screen control when prompted. Sidekick listens continuously, including while an action runs. Pause between commands. Follow-ups wait their turn. If an action fails, repeat any queued instructions after checking the screen. Edited drafts require explicit confirmation. Background noise and spoken replies can trigger the microphone. Pause or stop to end listening, or switch to Dictation. Resume manually after sleep.
 
 Right-click Orb or Pip to open Settings or switch characters. Hover to reveal the Live controls.
@@ -86,6 +92,19 @@ Use Xcode 26 or newer with Swift 6.2+, the macOS SDK, uv and a graphical login. 
 Use TEST_PARAKEET=1 ./check.sh to additionally test a locally cached Parakeet V3 model with synthesized speech. Run swift test --package-path Freefall/app --filter FreefallCoreTests for the upstream core tests. The development executable can use a local environment created with uv venv --python 3.13 Freefall/.venv and uv pip install --python Freefall/.venv/bin/python -e Freefall. The packaged app includes its own runtime.
 
 The automated checks exercise isolated input clients, synthetic audio, idle controls, draft preservation, and an offline planner session. They do not establish real cross-application compatibility. Verify input registration, normal and modified Return, drag and resize, recovery and both modes across your actual apps. Verify sharing boundaries and cancellation with a non-sensitive test document. The installer accepts the recognized previous build or a matching installation receipt. It refuses unknown copies. The MLX tests use synthetic input and mock generation. Verify full-model inference and approved app sound capture before release.
+
+### Live performance checks
+
+After building, run the following checks with an installed model directory. The window check needs Screen Recording permission and displays a temporary test window. It captures only that window with a synthetic mask. It measures changes through the capture, text recognition and model pipelines. It does not measure microphone latency, speech playback or Accessibility-based password detection.
+
+```sh
+./scripts/test-live-properties.sh
+./scripts/test-live-reason.sh --model "$MODEL_DIR"
+./scripts/test-live-window.sh "$MODEL_DIR"
+SIDEKICK_WINDOW_FIXTURE=1 swift test --package-path Freefall/app --filter Observation
+```
+
+In Live diagnostics, compare frame age, screen wait, first visible response and total latency separately. The first visible timing starts at request submission and ends when the answer is published to the UI.
 
 ## Sources
 

@@ -63,6 +63,8 @@ extension App {
     session.liveFailureOwner = { [weak self] in self?.live.speechOwner }
     live.pendingWaitSpeech = { [weak self] in self?.session.pendingWaitSpeech }
     live.onCancelPendingSpeech = { [weak self] in self?.session.revokePendingLiveActions() }
+    session.onLiveVoiceOnset = { [weak self] in self?.live.observation.interact() }
+    session.onLivePreview = { [weak self] in self?.live.interruptAnswer(for: $0) }
     session.liveReplySnapshot = { [weak self] in self?.live.activeSpokenReplies() ?? [] }
     session.onLiveTurn = { [weak self] text in
       guard let self, self.session.liveMode, self.continuous else { return }
@@ -197,7 +199,8 @@ extension App {
     if session.screenShared != live.sharing { session.screenShared = live.sharing }
     let standalone = panel?.standaloneLive == true
     let presentingLive = session.liveMode || standalone
-    if presentingLive && (live.working || !live.actionHint.isEmpty) { companion.hideReply() }
+    if presentingLive && live.streamingAnswer { companion.reply(live.answer) }
+    else if presentingLive && (live.working || !live.actionHint.isEmpty) { companion.hideReply() }
     let state: String
     switch session.phase {
     case .preparing, .listening:

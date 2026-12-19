@@ -10,6 +10,11 @@ run_checks() {
     swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
         Sources/LivePointer.swift Tests/LivePointerChecks.swift -o "$work/check-pointer"
     "$work/check-pointer"
+    ./scripts/test-live-reason.sh
+    swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
+        Sources/Live{NativeCatalog,VisualRead}.swift Tests/LiveVisualReadChecks.swift -o "$work/check-vision"
+    "$work/check-vision"
+    swift test --package-path Freefall/app --filter ObservationHistoryTests
 }
 if [[ "${1:-}" == "--ci" ]]; then
     swift build --disable-automatic-resolution

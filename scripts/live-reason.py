@@ -37,7 +37,7 @@ def image_frame(encoded):
         return Frame(raw, im.width, im.height, 0)
 
 
-async def generate(model, request):
+async def generate(model, request, responses=None):
     import mlx.core as mx
     from freefall.providers.base import Message
 
@@ -56,6 +56,8 @@ async def generate(model, request):
         if size > MAX_ANSWER:
             raise ValueError("model output too long")
         parts.append(token)
+        if token and responses is not None and request.get("stream") is True:
+            print(json.dumps({"delta": token}, ensure_ascii=False), file=responses, flush=True)
     timing = model.timing
     text = "".join(parts).strip()
     if timing.truncated:
@@ -76,12 +78,29 @@ async def serve(directory, requests, responses):
     from freefall.providers.mlx_local import MLXProvider
 
     model = MLXProvider(str(directory))
+    if "--warm" in sys.argv:
+        # Prime the vision path with generated pixels, never a desktop capture.
+        # If a request is already waiting, prefer it to a synthetic prefill.
+        import select
+        try:
+            await model.warm()
+            if not select.select([requests], [], [], 0)[0]:
+                from PIL import Image
+                from freefall.providers.base import Frame, Message
+                buf = io.BytesIO()
+                Image.new("RGB", (1280, 720), "gray").save(buf, "JPEG")
+                frame = Frame(buf.getvalue(), 1280, 720, 0)
+                async for _ in model.stream([Message("user", "Color?")], images=[frame], tools=(), max_tokens=1):
+                    pass
+        except Exception:
+            # A real request still gets the normal error and retry handling.
+            pass
     while True:
         line = requests.readline(MAX_LINE + 1)
         if not line or len(line) > MAX_LINE or not line.endswith(b"\n"):
             return
         try:
-            response = await generate(model, json.loads(line))
+            response = await generate(model, json.loads(line), responses)
         except Exception:
             # Exception strings can contain user data. Never send them to the
             # parent or write them to a log.

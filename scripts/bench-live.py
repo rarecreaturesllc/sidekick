@@ -191,7 +191,7 @@ def main():
     if not args.legacy_only:
         swift=sorted((ROOT/'Sources').glob('LiveGrammar*.swift'))
         swift += [ROOT/'Sources'/f'Live{part}.swift' for part in
-                  ('Route','NativeCatalog','Queue','Objective','PlanBuilder')]
+                  ('Route','NativeCatalog','Queue','Objective','PlanBuilder','VisualRead')]
         swift += [ROOT/'Tests/LiveBenchNative.swift',ROOT/'Tests/LiveBenchContext.swift']
         exe=BUILD/'bench-native'
         subprocess.run(['swiftc','-O','-whole-module-optimization','-swift-version','5',

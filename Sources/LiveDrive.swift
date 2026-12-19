@@ -278,7 +278,7 @@ extension LiveController {
     switch route {
     case .control: return true  // Immediate controls have already been handled.
     case .clarify(let note):
-      if builtIn && LivePlanBuilder.isQuestion(value) {
+      if builtIn && LivePlanBuilder.localQuestion(value) {
         performance.routed(.localAnswer, ms: routeMS)
         closePlanner()
         status = "Thinking"
@@ -344,7 +344,7 @@ extension LiveController {
         }
       }
       return true
-    case .planner where builtIn && LivePlanBuilder.readsScreen(value):
+    case .planner where builtIn && LivePlanBuilder.localQuestion(value):
       // A read-only request gets the same screenshot answer as a question,
       // without starting the planner and its pointer controls.
       performance.routed(.localAnswer, ms: routeMS)
@@ -651,6 +651,7 @@ extension LiveController {
     if !success { markFailedTurn() }
     finishTrace(outcome, suspected: suspected ?? !success)
     let hasCallout = !actionHint.isEmpty
+    streamingAnswer = false
     suppressReplies = quiet || success || hasCallout || wasCheck
     working = false
     if !listening { guardrail.stop() }

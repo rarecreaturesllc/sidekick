@@ -676,6 +676,13 @@ public final class ClientSession {
         ]
     }
 
+    /// A new turn can arrive between heartbeats on a completely still screen.
+    /// Request a fresh filtered sample without restarting or changing the stream.
+    @MainActor public func refreshScreen() {
+        guard config.captureEnabled, !stopped else { return }
+        capturer?.interact(refresh: true)
+    }
+
     func configCapture() -> CaptureOptions {
         var o = config.capture
         if o.targetApp == nil { o.targetApp = config.targetApp }

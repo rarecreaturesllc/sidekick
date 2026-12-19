@@ -14,7 +14,31 @@ case "$mode" in
 import json, os, subprocess, sys, time
 from pathlib import Path
 for line in sys.stdin:
-    prompt = json.loads(line)['prompt']
+    req = json.loads(line)
+    prompt = req['prompt']
+    if req.get('stream'):
+        print(json.dumps(dict(delta='First.')), flush=True)
+        if prompt == 'preview':
+            ack = Path(sys.argv[1]) / 'preview.ack'
+            for _ in range(300):
+                if ack.exists():
+                    break
+                time.sleep(0.01)
+            else:
+                os._exit(1)
+            # A fragmented multibyte record and multiple lines in one write.
+            packet = (json.dumps(dict(delta=' 🌍'), ensure_ascii=False) + chr(10)
+                      + json.dumps(dict(delta='!')) + chr(10)
+                      + json.dumps(dict(text='First. 🌍!', inputTokens=1, outputTokens=3,
+                                        peakMiB=20, firstMS=1, totalMS=2)) + chr(10)).encode()
+            split = packet.index('🌍'.encode()) + 1
+            os.write(1, packet[:split])
+            os.write(1, packet[split:])
+            continue
+        if prompt == 'cancel':
+            time.sleep(100)
+        if prompt == 'excess':
+            print(json.dumps(dict(delta='x'*32768)), flush=True)
     if prompt == 'abort':
         os._exit(1)
     if prompt == 'stall':
@@ -34,7 +58,8 @@ PY
     ;;
   --model)
     test -d "${2:?Provide an installed model directory}"
-    ln -s "$PWD/.build/Sidekick.app/Contents/Resources/brain" "$work/brain"
+    runtime=${SIDEKICK_TEST_BRAIN:-"$PWD/.build/Sidekick.app/Contents/Resources/brain"}
+    ln -s "$(cd "$runtime" && pwd)" "$work/brain"
     ln -s "$PWD/scripts/live-reason.py" "$work/live-reason.py"
     "$work/brain/python/bin/python3" -IB - "$work" <<'PY'
 import sys

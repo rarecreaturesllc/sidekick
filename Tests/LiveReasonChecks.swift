@@ -27,13 +27,35 @@ import Foundation
       try await runner.generate(directory: root, system: "", prompt: text)
     }
     try checkPipes(root)
+    runner.prepare(directory: root)
     let first = try await call("ping")
+    var previews: [String] = []
+    let streamed = try await runner.generate(directory: root, system: "", prompt: "preview", keepWarm: true) { text in
+      previews.append(text)
+      if text == "First." {
+        _ = FileManager.default.createFile(atPath: root.appending(path: "preview.ack").path, contents: nil)
+      }
+    }
+    try require(previews.first == "First." && previews.last == streamed && streamed == "First. 🌍!" &&
+      runner.lastSample?.firstMS == 1, "Streaming preview, UTF-8 or final stats missing")
     let large = try await runner.generate(directory: root, system: "", prompt: "large",
       image: Data(repeating: 0xA5, count: 1_048_576))
     try require(large == first, "Large request did not survive partial writes")
     for _ in 0..<30 {
       try require(try await call("again") == first, "Model process was not reused")
     }
+    for prompt in ["mismatch", "excess", "truncated"] {
+      do {
+        _ = try await runner.generate(directory: root, system: "", prompt: prompt) { _ in }
+        throw Failure(description: "Accepted invalid stream")
+      } catch LiveReason.Failure.truncated where prompt == "truncated" {
+      } catch LiveReason.Failure.inference where prompt != "truncated" {}
+    }
+    do {
+      _ = try await runner.generate(directory: root, system: "", prompt: "cancel") { _ in runner.stop() }
+      throw Failure(description: "Stream survived stop")
+    } catch is CancellationError {}
+    print("Early preview, multibyte deltas, warm reuse, malformed streams and stop passed.")
     for text in ["", "abort", "malformed", "truncated", "overflow"] {
       do {
         _ = try await call(text)
@@ -151,7 +173,7 @@ import Foundation
   }
 
   @MainActor static func reason(_ runner: LiveReason, model: URL, fixtures: URL) async throws {
-    let system = "You are an offline planner. Never use tools. Answer concisely in exactly the requested format."
+    let system = "You are an offline planner. Never use tools. Answer concisely in exactly the requested format. For JSON output, start with { and end with }. Never include Markdown or code fences."
     let ready = "Read the blue status box in the image. Return its text only."
     let plan = """
       Goal: open Safari and focus the current URL bar. Choose from these allowed actions: Open Safari, Focus URL bar, Open Finder. Return only JSON {"steps":["...","..."]} with the two selected action names in their execution order.
@@ -160,18 +182,38 @@ import Foundation
     for (label, prompt, image, expected) in [
       ("text", #"Return exactly this JSON object: {"next":"observe"}"#, nil, "nextobserve"),
       ("vision", ready, "fixture.jpeg", "readyorchid725"),
+      ("vision_warm", ready, "fixture.jpeg", "readyorchid725"),
       ("vision_png", ready, "fixture.png", "readyorchid725"),
       ("plan", plan, nil, "stepsopensafarifocusurlbar"),
       ("concise", "Does a pending request qualify as complete? Reply only YES or NO.", nil, "no")
     ] {
       let bytes = try image.map { try Data(contentsOf: fixtures.appending(path: $0)) }
       let start = ContinuousClock.now
-      let result = try await runner.generate(directory: model, system: system, prompt: prompt, image: bytes, maxTokens: 128)
+      var first: Duration?
+      var last = ""
+      var updates = 0
+      let result: String
+      if let bytes {
+        result = try await runner.generate(directory: model, system: system, prompt: prompt, image: bytes,
+          maxTokens: 128, keepWarm: true) { text in
+          if first == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            first = start.duration(to: .now)
+          }
+          last = text
+          updates += 1
+        }
+        guard let first else { throw Failure(description: "No visible model preview") }
+        try require(last.trimmingCharacters(in: .whitespacesAndNewlines) == result, "Preview differs from final")
+        print(label, "first visible preview", first, "updates", updates)
+      } else {
+        result = try await runner.generate(directory: model, system: system, prompt: prompt, maxTokens: 128)
+      }
       let correct = result.lowercased().filter({ $0.isLetter || $0.isNumber }) == expected
       guard let stats = runner.lastSample else { throw Failure(description: "No model measurements") }
       print(label, correct ? "matched" : "unmatched", start.duration(to: .now), stats)
       if correct { matched += 1 }
+      else { print("Synthetic response", result.debugDescription) }
     }
-    try require(matched == 5, "Failed one or more synthetic model prompts")
+    try require(matched == 6, "Failed one or more synthetic model prompts")
   }
 }

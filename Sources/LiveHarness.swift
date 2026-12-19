@@ -109,6 +109,8 @@ import Combine
     session.liveFailureOwner = { [weak self] in self?.live.speechOwner }
     live.pendingWaitSpeech = { [weak self] in self?.session.pendingWaitSpeech }
     live.onCancelPendingSpeech = { [weak self] in self?.session.revokePendingLiveActions() }
+    session.onLiveVoiceOnset = { [weak self] in self?.live.observation.interact() }
+    session.onLivePreview = { [weak self] in self?.live.interruptAnswer(for: $0) }
     session.liveReplySnapshot = { [weak self] in self?.live.activeSpokenReplies() ?? [] }
     session.onLiveTurn = { [weak self] text in
       guard let self, self.session.liveMode, self.continuous else { return }

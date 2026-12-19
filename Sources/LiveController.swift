@@ -82,10 +82,57 @@ import SwiftUI
   @Published var working = false
   @Published var listening = false {
     didSet {
-      if !listening && !working { guardrail.stop() }
+      guard listening != oldValue else { return }
+      if listening {
+        prepareObservation()
+        if observation.active && !working && models.mac.memory >= 16 {
+          reason.prepare(directory: models.directory)
+        }
+      } else {
+        stopObservation()
+        answerSpeech.stop()
+        reason.stop()
+        if !working { guardrail.stop() }
+      }
     }
   }
+  let observation = LiveObservation()
+  let answerSpeech = LiveAnswerSpeech()
+  private(set) var lastExchange: LiveExchange?
+  private var expireExchange: Task<Void, Never>?
+  func rememberExchange(_ exchange: LiveExchange?) {
+    expireExchange?.cancel()
+    lastExchange = exchange
+    guard exchange != nil else { expireExchange = nil; return }
+    expireExchange = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(60)) } catch { return }
+      self?.lastExchange = nil
+    }
+  }
+  @Published var streamingAnswer = false
   @Published var sharing = false
+
+  // One active capture owner. The planner needs its own sequence numbers,
+  // mappings and action validation. Hand capture back on disconnect.
+  func prepareObservation(forQuestion: Bool = false) {
+    guard builtIn, listening || (forQuestion && working && !checkingFromSettings), client == nil, consent, canListen, guardrail.desktopAvailable else { return }
+    observation.onStop = { [weak self] in
+      guard let self else { return }
+      self.rememberExchange(nil)
+      self.sharing = self.connected && !self.demo
+    }
+    observation.start(target: targetName)
+    sharing = observation.active
+  }
+
+  func stopObservation() {
+    rememberExchange(nil)
+    observation.stop()
+    sharing = connected && !demo
+  }
+
+  func stopPlannerSpeech() { client?.stopSpeaking() }
+
   @Published var connected = false
   @Published var answer = ""
   @Published var draft = ""
@@ -191,6 +238,7 @@ import SwiftUI
   @Published var speak = false {
     didSet {
       guard speak != oldValue else { return }
+      if !speak { answerSpeech.stop() }
       client?.setSpeech(SpeechSettings(enabled: speak), key: { nil })
     }
   }
@@ -283,7 +331,7 @@ import SwiftUI
     }
   }
 
-  private func rememberReply(_ text: String) {
+  func rememberReply(_ text: String) {
     let now = ProcessInfo.processInfo.systemUptime
     spokenReplies.removeAll { $0.until <= now }
     let tokens = Self.replyTokens(text)
@@ -312,7 +360,7 @@ import SwiftUI
     return (lines.count > 1 ? [lines.flatMap { $0 }] + lines : lines) + keys
   }
 
-  private func isSpokenReply(_ text: String, route: LiveRoute? = nil, captured: [[Int]]? = nil) -> Bool {
+  func isSpokenReply(_ text: String, route: LiveRoute? = nil, captured: [[Int]]? = nil) -> Bool {
     let replies = captured ?? activeSpokenReplies()
     guard !replies.isEmpty else { return false }
     let words = Self.replyTokens(text)
@@ -404,6 +452,7 @@ import SwiftUI
     let host = builtIn ? "Gemma on this Mac" : provider
     let control = mode == .drive ? "move my pointer and type" : "act in apps"
     return "Share \(area), accessibility context and requests with \(host) until stopped."
+      + (builtIn ? " While listening, Live keeps two masked frames for up to five seconds and the last question and answer for up to one minute in memory." : "")
       + (usesAudio ? (targetName.isEmpty ? " Include audio from all other apps." : " Include this app’s audio.") : "")
       + (controlEnabled ? " Allow Sidekick to \(control)." : " Simulate actions only.")
   }
@@ -609,6 +658,7 @@ import SwiftUI
       log.finish(requestID, "Ignored spoken reply")
       return
     }
+    if fromSpeech && !queued { interruptAnswer(for: value) }
     if fromSpeech && mode == .drive && !demo && !safetyControl {
       let overlap = !queued && mixedReply(value, route: route, replies: capturedReplies ?? [])
       // Only an explicit listening control after a known reply can win
@@ -747,6 +797,9 @@ import SwiftUI
       blocked("Allow Input Monitoring for Drive or choose Simulate")
       return
     }
+    answerSpeech.stop()
+    streamingAnswer = false
+    observation.interact()
     if localAction == nil { consumeDraft() }
     plannerIdle?.cancel()
     suppressReplies = false
@@ -777,10 +830,11 @@ import SwiftUI
     if let client, connected {
       let after = client.clock.now()
       // Reuse at most one normal capture interval, never across a gap.
-      pendingAfter = after - 0.25
+      pendingAfter = after - 0.125
       submitFirstTurn()
       if pending == nil { return }
       pendingAfter = after
+      client.refreshScreen()
       status = "Reading screen"
       timeout = Task { [weak self, id = generation] in
         do { try await Task.sleep(for: .seconds(Self.screenWait)) } catch { return }
@@ -871,6 +925,12 @@ import SwiftUI
     config.mode = demo ? .dryRun : mode
     config.driveConsent = !demo && mode == .drive && consent
     config.captureEnabled = !demo
+    if !demo {
+      stopObservation()
+      config.capture.maxFPS = 8
+      config.capture.heartbeat = 0.35
+      config.capture.excludedBundles = LiveAppCatalog.protectedApps
+    }
     config.inputTap = controlEnabled
     config.blankFrames = demo
     config.flyToTargets = false
@@ -1333,6 +1393,9 @@ import SwiftUI
     discardQueue(explicitStop ? message : "Previous action interrupted")
     if explicitStop || !listening { spokenReplies.removeAll() }
     let wasConnected = connected
+    if explicitStop || !listening { stopObservation() }
+    answerSpeech.stop()
+    if streamingAnswer { answer = ""; streamingAnswer = false }
     cancelExecution(message)
     closePlanner(rearm: !explicitStop)
     status = BrainLaunch.redact(message, secrets: [apiKey].filter { !$0.isEmpty })
@@ -1383,7 +1446,8 @@ import SwiftUI
     if let brain { DispatchQueue.global().async { brain.stop() } }
     brain = nil
     connected = false
-    sharing = false
+    sharing = observation.active
+    if rearm && listening && !observation.active { prepareObservation() }
     if rearm && listening && !ensureEmergencyStop() { onEndSession?() }
   }
 
@@ -1412,6 +1476,15 @@ import SwiftUI
   /// the microphone, capturing a screen, reading API keys or posting input.
   static func runOfflineChecks() -> Never {
     LiveScreen.checkEpoch()
+    LiveAnswerSpeech.check()
+    LiveExchange.check()
+    for question in ["What does this mean?", "What just popped up?", "Is this correct?",
+                     "What was that error?", "What app am I using?", "Read the text."] {
+      precondition(LivePlanBuilder.localQuestion(question))
+    }
+    for command in ["Click the blue button", "Open Finder", "Read the page then click Reply", "Stop"] {
+      precondition(!LivePlanBuilder.localQuestion(command))
+    }
     LiveNative.runOfflineChecks()
     LiveInteraction.check()
     precondition(DirectInsertion.allowsEditing(.attributeUnsupported, value: nil, role: "AXTextArea", canReplace: true))
@@ -1750,7 +1823,7 @@ struct LiveSettings: View {
         }
       }
       if controller.active && controller.usesAudio { SoundStatus(sound: controller.sound) }
-      Text(controller.status).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      Text(controller.streamingAnswer ? controller.answer : controller.status).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
       HStack {
         TextField("Ask Sidekick…", text: $controller.draft, axis: .vertical)
           .lineLimit(1...5)
