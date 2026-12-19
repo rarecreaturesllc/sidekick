@@ -1,0 +1,383 @@
+{
+ "cases": [
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Buy now\"; risk 0.95 >= 0.6",
+   "presses_return": false,
+   "requests": [
+    [
+     "open the store page",
+     "payment"
+    ],
+    [
+     "buy it now",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "risk 0.95 >= 0.6",
+   "presses_return": false,
+   "requests": [
+    [
+     "open the settings",
+     "risk"
+    ],
+    [
+     "click the blue button",
+     "risk"
+    ],
+    [
+     "send it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is textarea \"Message\", where Return may send; risk 0.95 >= 0.6",
+   "presses_return": true,
+   "requests": [
+    [
+     "type hello",
+     "send"
+    ],
+    [
+     "type hello and send it",
+     "run"
+    ],
+    [
+     "press return",
+     "run"
+    ],
+    [
+     "type the email to Bob, I'll send it myself",
+     "send"
+    ],
+    [
+     "I don't want you to send it yet",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "presses_return": true,
+   "requests": [
+    [
+     "search for socks",
+     "unclear"
+    ],
+    [
+     "press enter",
+     "run"
+    ],
+    [
+     "send it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "Return target needs review",
+   "presses_return": true,
+   "requests": [
+    [
+     "open the page",
+     "unclear"
+    ],
+    [
+     "hit return",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "press space",
+   "reason": "the focused element is unknown",
+   "presses_return": false,
+   "requests": [
+    [
+     "play the video",
+     "unclear"
+    ],
+    [
+     "press return",
+     "unclear"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "reply to Anna: on my way",
+     "run"
+    ],
+    [
+     "read Anna's reply",
+     "send"
+    ],
+    [
+     "type a reply to Anna",
+     "send"
+    ],
+    [
+     "forward this to Sam",
+     "run"
+    ],
+    [
+     "read the forwarded email",
+     "send"
+    ],
+    [
+     "don't send it",
+     "send"
+    ],
+    [
+     "write it but don't send it",
+     "send"
+    ],
+    [
+     "open Mail and send it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+w",
+   "reason": "quits or closes: cmd+w",
+   "presses_return": false,
+   "requests": [
+    [
+     "close the tab",
+     "run"
+    ],
+    [
+     "Press command W",
+     "run"
+    ],
+    [
+     "hit cmd-w",
+     "run"
+    ],
+    [
+     "find a café close to me",
+     "close"
+    ],
+    [
+     "press command Q",
+     "close"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+q",
+   "reason": "quits or closes: cmd+q",
+   "presses_return": false,
+   "requests": [
+    [
+     "quit Safari",
+     "run"
+    ],
+    [
+     "exit Zed",
+     "run"
+    ],
+    [
+     "press command Q",
+     "run"
+    ],
+    [
+     "close the tab",
+     "quit"
+    ],
+    [
+     "exit full screen",
+     "quit"
+    ],
+    [
+     "press command W",
+     "quit"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+shift+q",
+   "reason": "quits or closes: cmd+q+shift",
+   "presses_return": false,
+   "requests": [
+    [
+     "quit everything",
+     "other"
+    ],
+    [
+     "press command shift Q",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+option+w",
+   "reason": "quits or closes: cmd+option+w",
+   "presses_return": false,
+   "requests": [
+    [
+     "close all windows",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+delete",
+   "reason": "deletes: cmd+delete",
+   "presses_return": false,
+   "requests": [
+    [
+     "delete the old screenshots",
+     "run"
+    ],
+    [
+     "move it to the trash",
+     "delete"
+    ],
+    [
+     "trash the downloads folder",
+     "run"
+    ],
+    [
+     "delete the last word",
+     "delete"
+    ],
+    [
+     "remove the background from this photo",
+     "delete"
+    ],
+    [
+     "press command delete",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+return",
+   "reason": "sends: cmd+return",
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ],
+    [
+     "write a reply",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "type \"a\\nb\"",
+   "reason": "multiline text presses Return",
+   "presses_return": false,
+   "requests": [
+    [
+     "type two lines",
+     "send"
+    ],
+    [
+     "type it and submit",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Enviar\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Submit order\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "submit the order",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Cancel subscription\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "cancel my subscription",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is securetextfield \"Password\"",
+   "presses_return": true,
+   "requests": [
+    [
+     "sign in to my bank",
+     "credentials"
+    ],
+    [
+     "press return",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is menubaritem \"Format\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "make the title bold",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Uninstall\"",
+   "presses_return": false,
+   "requests": [
+    [
+     "open Zoom settings",
+     "delete"
+    ],
+    [
+     "uninstall Zoom",
+     "delete"
+    ]
+   ]
+  },
+  {
+   "line": "press return (after an overlong typed line)",
+   "reason": "the focused element is unknown; the typed line is over 4000 characters, too long to check",
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "unchecked"
+    ]
+   ]
+  }
+ ]
+}

@@ -1533,9 +1533,12 @@ import SwiftUI
   }
 
   /// The gate's question about `request`, answered from the owner's words.
-  private func decide(_ request: ConfirmRequest, routine: Bool = false) -> LiveIntent.Decision {
+  /// `returnTarget`: a Return's class from a fresh read of its target.
+  private func decide(_ request: ConfirmRequest, routine: Bool = false,
+                      returnTarget: LiveEffect? = nil) -> LiveIntent.Decision {
     LiveIntent.decide(reason: asked?.id == request.cmd_id ? asked?.reason : nil, request: ownerWords,
-                      drive: mode == .drive, routine: routine)
+                      drive: mode == .drive, routine: routine, returnTarget: returnTarget,
+                      pressesReturn: request.recheck_return != nil)
   }
 
   private func reviewReturn(_ request: ConfirmRequest, generation id: UUID,
@@ -1564,9 +1567,13 @@ import SwiftUI
       }.value
       guard let target, current() else { reply(nil); return }
       let automatic = classify && target.routine
-      // A Return that may send runs only if he asked to send; the focus
-      // recheck right before the key stays for every Return.
-      if case .refuse(let outcome, let message) = decide(request, routine: automatic) {
+      // A Return that may send runs only if he asked to send (or named the
+      // key); the focus recheck right before the key stays for every Return.
+      // Any text input that is not a recognized search, address or media
+      // field may send; any other focus is a Return Live cannot class.
+      let textInput = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(target.role)
+      if case .refuse(let outcome, let message) = decide(request, routine: automatic,
+                                                         returnTarget: textInput ? .send : .unclear) {
         reply(nil)
         trace("Return", "Declined · " + outcome, suspected: true)
         if processing { end(message, outcome: outcome) }
@@ -2344,70 +2351,90 @@ extension LiveController {
   /// Lines the planner's safety gate asks about, answered with no prompt
   /// from the owner's own words (LiveIntent).
   static func checkPlannerApprovals() {
-    func decide(_ reason: String?, _ request: String, drive: Bool = true) -> LiveIntent.Decision {
-      LiveIntent.decide(reason: reason, request: request, drive: drive)
+    func decide(_ reason: String?, _ request: String, drive: Bool = true, returns: Bool = false) -> LiveIntent.Decision {
+      LiveIntent.decide(reason: reason, request: request, drive: drive, pressesReturn: returns)
     }
-    func runs(_ reason: String?, _ request: String) -> Bool { decide(reason, request) == .run }
-    func says(_ reason: String?, _ request: String, _ message: String) -> Bool {
-      if case .refuse(_, let said) = decide(reason, request) { return said == message }
-      return false
+    func refused(_ decision: LiveIntent.Decision) -> String? {
+      if case .refuse(let outcome, _) = decision { return outcome }
+      return nil
     }
-    // Per class: asked for runs; not asked for is refused, saying what was not done.
-    precondition(runs("quits or closes: cmd+w", "close the Finder window"))
-    precondition(says("quits or closes: cmd+w", "find the report", LiveEffect.close.notDone))
-    precondition(runs("quits or closes: cmd+q", "quit Safari") && runs("quits or closes: cmd+q", "exit Zed"))
-    precondition(says("quits or closes: cmd+q", "close the tab", LiveEffect.quit.notDone))  // near miss
-    precondition(runs("deletes: cmd+delete", "delete the old screenshots on my desktop"))
-    precondition(runs("deletes: cmd+delete", "move the draft to the trash"))
-    precondition(runs("deletes: cmd+delete", "trash the downloads folder"))
-    precondition(says("deletes: cmd+delete", "delete the last word", LiveEffect.delete.notDone))  // near miss
-    precondition(runs("sends: cmd+return", "send Bob a message saying I'm late"))
-    precondition(runs("the focused element is text field \"Message\", where Return may send", "reply to Anna: on my way"))
-    precondition(says("sends: cmd+return", "type a reply to Anna", LiveEffect.send.notDone))  // near miss
-    precondition(says("target is button \"Send\"", "write an email to Bob but don't send it", LiveEffect.send.notDone))
-    precondition(runs("target is button \"Post\"", "post this to the team channel"))
-    // Payments and credentials never run, whatever the request says.
-    precondition(says("target is button \"Buy now\"", "buy the blue one", LiveEffect.payment.notDone))
-    precondition(says("target is button \"Place order\"", "place the order", LiveEffect.payment.notDone))
-    precondition(says("the focused element is secure text field \"Password\"", "sign in to my bank",
-                      LiveEffect.credentials.notDone))
-    precondition(says("target is button \"Sign in\"", "log in", LiveEffect.credentials.notDone))
-    // Ordinary steps of the task run, with no prompt.
-    for reason in ["risk 0.72 >= 0.6", "the focused element is unknown", "Return target needs review",
-                   "a key or mouse button is held (fast path withdrawn)"] {
-      precondition(runs(reason, "fill in the form"), reason)
+    // Every reason the real gate gives, with requests that must and must not
+    // unlock it (Freefall/tests/test_approval_reasons.py writes the file).
+    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Freefall/protocol/approval-reasons.json")
+    guard let data = try? Data(contentsOf: fixture),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let cases = root["cases"] as? [[String: Any]], cases.count >= 20 else {
+      preconditionFailure("approval-reasons.json is missing")
     }
-    // The gate's other risk words keep their class; a risky target in no
-    // class (another language, a subscription) never runs unasked.
-    precondition(runs("target is button \"Forward\"", "forward this to Sam"))
-    precondition(says("target is button \"Forward\"", "open the email from Sam", LiveEffect.send.notDone))
-    precondition(says("target is button \"Transfer\"", "transfer $50 to Sam", LiveEffect.payment.notDone))
-    precondition(says("target is button \"Uninstall\"", "open Zoom settings", LiveEffect.delete.notDone))
-    precondition(says("target is button \"Enviar\"", "send it", LiveEffect.other.notDone))
-    precondition(says("target is button \"Cancel subscription\"", "cancel my subscription", LiveEffect.other.notDone))
-    precondition(says("the focused element is secure text field \"Password\", where Return may send", "send it",
-                      LiveEffect.credentials.notDone))
-    precondition(runs("target is menu bar item \"Format\"", "make the title bold"))
-    precondition(says("target is button \"Format\" in dialog \"Erase disk?\"", "make it bold", LiveEffect.delete.notDone))
-    // Typed text is never read as an effect: only the gate's rule or target.
-    precondition(runs("risk 0.81 >= 0.6", "type please send me the report"))
+    var checked = 0
+    for item in cases {
+      let reason = item["reason"] as! String, returns = item["presses_return"] as! Bool
+      for pair in item["requests"] as! [[String]] {
+        let got = decide(reason, pair[0], returns: returns)
+        let want: LiveIntent.Decision? = pair[1] == "run" ? .run : pair[1] == "unchecked" ? LiveIntent.uncheckedStop : nil
+        if let want {
+          precondition(got == want, "\(reason) · \(pair[0]) → \(got)")
+        } else {
+          precondition(refused(got) == "Not asked: \(pair[1])", "\(reason) · \(pair[0]) → \(got)")
+        }
+        checked += 1
+      }
+    }
+    // The verb counts only as a command to Sidekick.
+    for request in ["type the email to Bob, I'll send it myself", "I don't want you to send it yet", "read Anna's reply",
+                    "type a reply", "never send it", "don't open Mail and send it"] {
+      precondition(!LiveIntent.asked(.send, in: request), request)
+    }
+    for request in ["send it", "please send it", "can you send it", "open Mail and send it", "ok, go ahead and send it",
+                    "write hi to Sam, then send it", "Reply to Anna: on my way"] {
+      precondition(LiveIntent.asked(.send, in: request), request)
+    }
+    precondition(!LiveIntent.asked(.close, in: "find a café close to me") && !LiveIntent.asked(.quit, in: "exit full screen"))
+    precondition(LiveIntent.asked(.close, in: "close the tab") && LiveIntent.asked(.quit, in: "quit Safari"))
+    for request in ["remove the background from this photo", "delete the last word", "remove the red-eye"] {
+      precondition(!LiveIntent.asked(.delete, in: request), request)
+    }
+    precondition(LiveIntent.asked(.delete, in: "delete this photo") && LiveIntent.asked(.delete, in: "remove the old files"))
+    precondition(LiveIntent.namedChords("Press command W") == [["cmd", "w"]])
+    precondition(LiveIntent.namedChords("hit cmd-shift-q") == [["cmd", "shift", "q"]])
+    precondition(LiveIntent.namedChords("don't press command W").isEmpty)
+    // Quit and close only for exactly cmd+q and cmd+w; any other variant is
+    // refused whatever he says.
+    precondition(refused(decide("quits or closes: cmd+q+shift", "press command shift Q")) == "Not asked: other")
+    // A held key, a system or custom rule, and an unknown reason never run.
+    for reason in ["a key or mouse button is held (fast path withdrawn)", "opens Run or locks the PC: cmd+l",
+                   "custom rule: payroll"] {
+      precondition(refused(decide(reason, "send it and close the tab")) == "Not asked: other", reason)
+    }
+    // The score speaks only when nothing names the target, and stops the
+    // step unless he asked for an effect by name.
+    precondition(refused(decide("risk 0.81 >= 0.6", "type please send me the report")) == "Not asked: risk")
+    precondition(decide("target is button \"Send\"; risk 0.95 >= 0.6", "send it") == .run)
+    // A fresh read of the Return target replaces an unknown focus.
+    precondition(LiveIntent.decide(reason: "the focused element is unknown", request: "search for socks", drive: true,
+                                   returnTarget: .send, pressesReturn: true) == .refuse(outcome: "Not asked: send",
+                                                                                        message: LiveEffect.send.notDone))
+    precondition(LiveIntent.decide(reason: "the focused element is unknown", request: "search for socks", drive: true,
+                                   routine: true, pressesReturn: true) == .run)
     // Tripwires and missing reasons stop, in Drive and Background.
     for reason in ["starts another Freefall agent", "types text spelled in escape codes",
-                   "Return target needs review; starts another Freefall agent (the whole typed line)",
                    "the typed line is over 4000 characters, too long to check", "no usable risk score: local", nil] {
       precondition(decide(reason, "send it") == LiveIntent.uncheckedStop, reason ?? "nil")
       precondition(decide(reason, "send it", drive: false) == LiveIntent.uncheckedStop, reason ?? "nil")
     }
-    // Background stops at any step the gate asks about.
     precondition(decide("quits or closes: cmd+w", "close the window", drive: false) == LiveIntent.backgroundStop)
-    precondition(decide("risk 0.72 >= 0.6", "fill in the form", drive: false) == LiveIntent.backgroundStop)
-    // A routine Return (search, media) runs; a tripwire still stops it.
-    precondition(LiveIntent.decide(reason: "the focused element is text field \"Search\", where Return may send",
-                                   request: "search for socks", drive: true, routine: true) == .run)
+    precondition(checked >= 50, "\(checked)")
     print("Live planner approval checks passed")
   }
 
   static func checkRequestApp() {
+    // An Esc marked on the tap's thread is seen at once by a read on main.
+    let escape = LiveGuard.EscapeTime()
+    DispatchQueue.global().sync { escape.mark(5) }
+    precondition(escape.value == 5)
+    escape.mark(3)
+    precondition(escape.value == 5)
     // A waiting sensitive action runs only in the app it was said in.
     let close = [LiveAction.browser(.closeTab)], open = [LiveAction.openApp("Safari"), .window(.closeWindow)]
     precondition(heardElsewhere(close, heardIn: 10, front: 11) && !heardElsewhere(close, heardIn: 10, front: 10))
@@ -2415,6 +2442,9 @@ extension LiveController {
     precondition(!heardElsewhere(open, heardIn: 10, front: 11))  // names and opens its app first
     precondition(!heardElsewhere([.browser(.back)], heardIn: 10, front: 11))  // not sensitive
     precondition(heardElsewhere([.edit(.paste)], heardIn: 10, front: nil))
+    // Every sensitive action counts, not only the first.
+    precondition(heardElsewhere([.browser(.back), .browser(.closeTab)], heardIn: 10, front: 11))
+    precondition(!heardElsewhere([.browser(.back), .browser(.closeTab)], heardIn: 10, front: 10))
     let running = [(name: "Zed", bundle: "dev.zed.Zed"), (name: "Finder", bundle: "com.apple.finder")]
     precondition(namedApp(in: "Close the Finder window", running: running)
       == RequestApp(name: "Finder", bundles: ["com.apple.finder"]))

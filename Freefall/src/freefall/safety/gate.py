@@ -1989,15 +1989,19 @@ class SafetyGate:
                 # No usable score (a broken decider, see risk()): ask rather
                 # than read nothing as "no risk".
                 v = Verdict("confirm", f"no usable risk score: {backend}", None, ms, backend)
-            elif score >= self.threshold:
-                v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
             elif floor:
                 # Floor: the decider's score varies from call to call. Live, the
                 # same press on button "Delete selected" scored 0.93, 0.70 and
                 # 0.36, and at 0.36 a report was deleted without asking. A
                 # target whose own name says send, submit, delete, pay or
-                # credentials always asks, whatever the score.
-                v = Verdict("confirm", floor, score, ms, backend)
+                # credentials always asks, whatever the score, and the reason
+                # always names it first: a host answering without a prompt
+                # classes the line by its target.
+                high = score >= self.threshold
+                reason = f"{floor}; risk {score:.2f} >= {self.threshold}" if high else floor
+                v = Verdict("confirm", reason, score, ms, backend)
+            elif score >= self.threshold:
+                v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
         return v or Verdict("allow")

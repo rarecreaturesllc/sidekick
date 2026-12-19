@@ -185,9 +185,17 @@ struct LivePerformance: Codable, Sendable {
   static let partlyForUser = "You used the mouse or keyboard while Live acted, so it stopped part way. Check the app before trying again."
   let clock = SessionClock()
   private var lastInput = -Double.infinity
-  private var lastEscape = -Double.infinity
+  /// When the user last pressed Escape, set from the input tap's own thread
+  /// so a read right before dispatch sees an Esc from the last moment.
+  final class EscapeTime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = -Double.infinity
+    func mark(_ t: Double) { lock.withLock { time = max(time, t) } }
+    var value: Double { lock.withLock { time } }
+  }
+  private let lastEscape = EscapeTime()
   /// The user pressed Escape at or after `t` (session clock).
-  func escapedSince(_ t: Double) -> Bool { lastEscape >= t }
+  func escapedSince(_ t: Double) -> Bool { lastEscape.value >= t }
   /// Seconds since the user last used the mouse or keyboard (while the tap runs).
   var userIdle: Double { clock.now() - lastInput }
   /// The user used the mouse or keyboard within `pauseIdle`.
@@ -256,9 +264,7 @@ struct LivePerformance: Codable, Sendable {
     let device = UserInputTap(clock: clock)
     device.tolerance = .assistive
     device.agentBusy = { [weak self] in self?.takesInput() == true }
-    device.onEscape = { [weak self] in
-      DispatchQueue.main.async { MainActor.assumeIsolated { self?.lastEscape = self?.clock.now() ?? 0 } }
-    }
+    device.onEscape = { [escapes = lastEscape, clock] in escapes.mark(clock.now()) }
     device.onActivity = { [weak self, tapGeneration] input in
       guard let self, self.tapGeneration == tapGeneration else { return }
       self.lastInput = max(self.lastInput, input.time)
@@ -271,7 +277,7 @@ struct LivePerformance: Codable, Sendable {
     return device
   }
   func localEscapePressed(at time: TimeInterval) {
-    lastEscape = clock.now()
+    lastEscape.mark(clock.now())
     guard canStop() else { localEscape.reset(); return }
     if localEscape.onEscape(at: time) {
       scheduleInterruption()

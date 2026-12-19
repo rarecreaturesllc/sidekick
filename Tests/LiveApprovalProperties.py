@@ -39,6 +39,7 @@ for marker in ["let approvedPaste = action == .edit(.paste) ? NSPasteboard.gener
                "binding = await native.bindFront()",
                "binding?.pid == target?.processIdentifier",
                "guard validDrive(id)",
+               "if let noticeShown, guardrail.escapedSince(noticeShown)",
                "pasteGeneration: approvedPaste"]:
     found = body.find(marker, pos)
     check(found >= 0, "in order in drive(): " + marker)

@@ -141,12 +141,16 @@ extension LiveController {
     return false
   }
 
-  /// A request whose first action is sensitive and acts on the app in front
-  /// was said with another app in front (`heardIn`; nil: unknown, or Sidekick).
+  /// A request with a sensitive action that acts on the app in front was
+  /// said with another app in front (`heardIn`; nil: unknown, or Sidekick).
+  /// Actions after one that brings an app forward act on that app instead.
   nonisolated static func heardElsewhere(_ actions: [LiveAction], heardIn: pid_t?, front: pid_t?) -> Bool {
-    guard let heardIn, let first = actions.first, first.needsForeground, first.descriptor.risk == .sensitive
-    else { return false }
-    return heardIn != front
+    guard let heardIn else { return false }
+    for action in actions {
+      guard action.needsForeground else { return false }
+      if action.descriptor.risk == .sensitive { return heardIn != front }
+    }
+    return false
   }
 
   /// A native result that posted nothing because the user was active: the
@@ -314,6 +318,9 @@ extension LiveController {
         return true
       }
       // A queued "close this tab" belongs to the app that was in front when it was said.
+      if heardIn == nil, actions.contains(where: { $0.needsForeground && $0.descriptor.risk == .sensitive }) {
+        trace("Arrival app", "Unknown (Sidekick was in front) · sensitive action checked against the app in front now")
+      }
       if Self.heardElsewhere(actions, heardIn: heardIn, front: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
         completeTurn(id, outcome: "Target changed", message: "The app in front changed while that waited. Say it again.")
         return true
@@ -533,9 +540,11 @@ extension LiveController {
       }
       // No prompt: the owner asked for it. An action with no spoken undo first
       // shows what it is about to do for a moment; "stop" or Esc cancels it.
+      var noticeShown: Double?
       if let notice = action.notice, LiveGuard.noticeSeconds > 0 {
         showAction(notice)
         let shown = guardrail.clock.now()
+        noticeShown = shown
         try? await Task.sleep(for: .seconds(LiveGuard.noticeSeconds))
         guard operationID == id, !Task.isCancelled else { return }
         if guardrail.escapedSince(shown) {
@@ -572,6 +581,11 @@ extension LiveController {
           }
         }
         guard validDrive(id) else { completeTurn(id, outcome: "Suspended", message: "Live paused."); return }
+        // Read again right before dispatch: an Esc in the notice's last moment.
+        if let noticeShown, guardrail.escapedSince(noticeShown) {
+          completeTurn(id, outcome: "Cancelled", message: "Cancelled", suspected: false)
+          return
+        }
         if status == LiveGuard.waitingForPause { status = "Working" }
         driveInProgress = true
         began = LivePerformance.now()
