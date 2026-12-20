@@ -130,7 +130,9 @@ import Testing
         ex.resolveOpen = { ApplicationNames.installed($0, directories: [dir.path]) }
         var opened: [OpenTarget] = []
         ex.performOpen = { target, _ in opened.append(target); return nil }
-        ex.runningPID = { _ in nil }
+        // Drive: the app it opened is running and has focus.
+        ex.runningPID = { _ in 9 }
+        ex.liveFrontPID = { 9 }
         return (ex, { opened })
     }
 
@@ -194,7 +196,8 @@ import Testing
             ex.resolveOpen = { ApplicationNames.installed($0, directories: [dir.path]) }
             var opened: [OpenTarget] = []
             ex.performOpen = { target, _ in opened.append(target); return nil }
-            ex.runningPID = { _ in nil }
+            ex.runningPID = { _ in 9 }
+            ex.liveFrontPID = { 9 }
             #expect(ex.open("Autre").ok)
             #expect(ex.targetApp == nil)
             #expect(opened.map(path) == (mode == .dryRun ? [] : [real(other)]))

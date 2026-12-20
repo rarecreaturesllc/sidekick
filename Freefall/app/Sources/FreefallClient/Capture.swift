@@ -26,6 +26,8 @@ public struct CapturedFrame: Sendable {
     /// When ScreenCaptureKit captured the pixels (session clock, at most `ts`);
     /// nil when unknown, e.g. the gray placeholder frame.
     public var captured: Double?
+    /// Local only, never sent: which cells of `changedRect` changed.
+    public var changeMask: ChangeMask? = nil
 
     public var mapping: Mapping { Mapping(shotW: width, shotH: height, display: display) }
     public var meta: FrameMeta {
@@ -238,6 +240,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         let observer = drawObserver
         drawObserver = nil
         stopLock.unlock()
+        gapReason = "lost_screen:retire"
         onGap?()
         if let launch { NSWorkspace.shared.notificationCenter.removeObserver(launch) }
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -464,7 +467,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var screenGap = -Double.infinity
     // Invalidate command evidence synchronously, independent of hold notification debounce.
     public var onGap: (() -> Void)?
-    var regionPending = false { didSet { if regionPending { onGap?() } } }
+    /// Why `onGap` was last called, for diagnostics (codes only).
+    var gapReason = "lost_screen"
+    /// Frames are held for a moment (the password check could not tell):
+    /// no new picture until it passes, but what was sent is still the
+    /// screen's. Unlike `onGap`, earlier frames stay usable once a newer
+    /// sample shows their target unchanged. Without it, `onGap`.
+    var onPause: ((SecureFieldMask.Hold) -> Void)?
+    var regionPending = false { didSet { if regionPending { gapReason = "lost_screen:region"; onGap?() } } }
     var regionSince: UInt64 = 0
     private var resizing = false
     private var retryResizeAt = 0.0
@@ -475,7 +485,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         let live = activeGeometry(fullDisplay.id)
         guard live != fullDisplay else { return true }
         let now = clock.now()
-        loseScreen(at: now, interruption: true)
+        loseScreen(at: now, interruption: true, reason: "display_layout")
         filterGeneration &+= 1
         guard let live, live.id == fullDisplay.id else { return false }
         let size = configuration(for: live, full: live)
@@ -491,7 +501,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.queue.async {
                     self.resizing = false
                     guard !self.stopped else { return }
-                    self.loseScreen(at: self.clock.now(), interruption: true)
+                    self.loseScreen(at: self.clock.now(), interruption: true, reason: "display_resize")
                     if error != nil {
                         self.retryResizeAt = self.clock.now() + 1
                         return
@@ -518,6 +528,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// The whole display, with Freefall's own windows left out except the
     /// drawing layer while the model may see its drawings (OwnWindowFilter).
+    /// How far a frame's display time may lead the callback (two refreshes at 30 Hz).
+    static let displayLead = 0.066
+    /// A display time up to `displayLead` ahead of `now` counts as now; one
+    /// further ahead stays in the future (and is refused as invalid).
+    static func clampLead(_ t: Double, now: Double) -> Double {
+        t > now && t - now <= displayLead ? now : t
+    }
+
     static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t, excluded: Set<String> = []) -> SCContentFilter {
         if !excluded.isEmpty {
             let allowed = content.applications.filter {
@@ -640,10 +658,13 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             holdReported = nil
             return fields
         case .hold(let why):
-            // Changes were measured against pixels the recipient never got.
-            gate.reset()
+            // Changes were measured against pixels the recipient never got:
+            // measure the next ones against the last published picture again.
+            unpublished()
             let now = clock.now()
-            if holdSince == nil { onGap?() }
+            if holdSince == nil {
+                if let onPause { onPause(why) } else { gapReason = "lost_screen:hold:\(why)"; onGap?() }
+            }
             let since = holdSince ?? now
             holdSince = since
             if now - since >= holdReportAfter, holdReported != why {
@@ -666,26 +687,52 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, !stopped, sb.isValid else { return }
         let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
+        sample(info, image: sb.imageBuffer)
+    }
+
+    /// Frames dropped because their display time led the callback by more
+    /// than `displayLead`, and the largest lead of any frame (seconds).
+    public var leadSeen: (max: Double, drops: Int) { leadLock.withLock { (leadMax, leadDrops) } }
+    private let leadLock = NSLock()
+    private var leadMax = 0.0, leadDrops = 0
+
+    /// One stream callback: its frame info and picture (split from the
+    /// sample buffer so tests can feed the metadata checks).
+    func sample(_ info: [SCStreamFrameInfo: Any]?, image: CVPixelBuffer?) {
         let screen = options.mode == .screen
         let tick = info?[.displayTime] as? NSNumber
         let displayTime = screen ? (tick as? UInt64) : tick?.uint64Value
-        let captured = displayTime.flatMap { clock.at(hostTicks: $0) }
-        let status = (info?[.status] as? Int).flatMap { SCFrameStatus(rawValue: $0) }
         let now = clock.now()
+        // The display time is when the frame is scheduled for the screen, which
+        // can run a few milliseconds ahead of this callback. Within two
+        // refreshes that is the current picture, not a frame from the future.
+        let scheduled = displayTime.flatMap { clock.at(hostTicks: $0) }
+        let captured = scheduled.map { Self.clampLead($0, now: now) }
+        let status = (info?[.status] as? Int).flatMap { SCFrameStatus(rawValue: $0) }
+        if let lead = scheduled.map({ $0 - now }), lead > 0 { leadLock.withLock { leadMax = max(leadMax, lead) } }
         if screen {
             let prior = max(newestScreenSample, lastDeliveredCapture ?? -1)
             if let t = captured, t < prior { return }
             // Known non-image statuses invalidate even without a pixel buffer.
             if let status, [SCFrameStatus.blank, .suspended, .stopped, .started].contains(status) {
                 lastCallback = now
-                loseScreen(at: now, interruption: true)
+                loseScreen(at: now, interruption: true, reason: "status:\(status.rawValue)")
+                return
+            }
+            // A complete picture scheduled further ahead than the clamp is not
+            // evidence of a lost screen either: drop it like a late one,
+            // without invalidating, and say so once per session.
+            if let tick, CFGetTypeID(tick) != CFBooleanGetTypeID(), let t = captured, t - now > Self.displayLead,
+               status == .complete || info?[.status] == nil, image != nil {
+                let first = leadLock.withLock { leadDrops += 1; return leadDrops == 1 }
+                if first { onLog?(String(format: "capture: dropped a frame %.0f ms ahead of its callback", (t - now) * 1000)) }
                 return
             }
             if let t = captured, t == prior || t <= screenGap { return }
             // A missing status has historically meant complete. Explicit
             // unknown status codes and bridged booleans are not evidence.
             if let raw = info?[.status] as? NSNumber, CFGetTypeID(raw) == CFBooleanGetTypeID() {
-                loseScreen(at: now)
+                loseScreen(at: now, reason: "status:bool")
                 return
             }
             // A complete picture delivered late (the GPU was busy) is old, not
@@ -695,23 +742,24 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // instead, and the next frame's change rect, diffed against the
             // last frame that went out, still shows whatever changed meanwhile.
             if let tick, CFGetTypeID(tick) != CFBooleanGetTypeID(), let t = captured, t >= 0, t <= now,
-               now - t > 2.5, status == .complete || info?[.status] == nil, sb.imageBuffer != nil { return }
+               now - t > 2.5, status == .complete || info?[.status] == nil, image != nil { return }
             guard let tick, CFGetTypeID(tick) != CFBooleanGetTypeID(),
                   let t = captured, t >= 0, t <= now, now - t <= (status == .idle ? options.heartbeat : 2.5),
-                  status == .complete || status == .idle || info?[.status] == nil, let pb = sb.imageBuffer else {
-                if status != .idle { loseScreen(at: now) }
+                  status == .complete || status == .idle || info?[.status] == nil, let pb = image else {
+                if status != .idle { loseScreen(at: now, reason: "metadata:" + Self.metadataProblem(tick: tick, captured: captured, now: now, status: status, raw: info?[.status], image: image != nil)) }
                 return
             }
             process(pb, status: status, displayTime: displayTime, captured: t, screenCallback: now)
             return
         }
-        guard let pb = sb.imageBuffer else { return }
+        guard let pb = image else { return }
         if let captured, let prior = lastDeliveredCapture, captured < prior { return }
         // A repeated idle timestamp must not starve the quiet-stream watchdog.
         if status == .idle {
             guard let captured, captured > (lastDeliveredCapture ?? -1),
                   captured <= now, now - captured <= options.heartbeat else { return }
         } else if let status, status != .complete {
+            gapReason = "lost_screen:status:\(status.rawValue)"
             onGap?()
             gate.reset()
         }
@@ -723,7 +771,19 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// When the stream last called back (session clock).
     var lastCallback: Double = -1
-    private func loseScreen(at now: Double, interruption: Bool = false) {
+    /// Which metadata check failed, for diagnostics (codes only).
+    static func metadataProblem(tick: NSNumber?, captured: Double?, now: Double, status: SCFrameStatus?,
+                                raw: Any?, image: Bool) -> String {
+        guard let tick, CFGetTypeID(tick) != CFBooleanGetTypeID() else { return "no_time" }
+        guard let t = captured, t >= 0 else { return "bad_time" }
+        if t > now { return "future" }
+        if now - t > 2.5 { return "late" }
+        if let status, status != .complete && status != .idle { return "status_\(status.rawValue)" }
+        if status == nil && raw != nil { return "status_unknown" }
+        return image ? "other" : "no_image"
+    }
+
+    private func loseScreen(at now: Double, interruption: Bool = false, reason: String = "lost_screen") {
         // Coalesce the notification, but do not reopen on pixels from
         // between two blank or suspended signals. Invalid metadata alone
         // must not keep postponing a fresh watchdog response.
@@ -731,6 +791,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         if first || interruption { screenGap = now }
         guard first else { return }
         gate.reset()
+        gapReason = "lost_screen:" + reason
         onGap?()
     }
     var snapshotPending = false
@@ -807,14 +868,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         // This frame's own geometry: masking and mapping never use another config's.
         guard let area = geometry(of: pb, displayTime: displayTime) else {
             if let screenCallback, status != .idle, !regionPending, (displayTime ?? 0) >= regionSince {
-                loseScreen(at: screenCallback)
+                loseScreen(at: screenCallback, reason: "geometry")
             }
             return
         }
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         let pitch = CVPixelBufferGetBytesPerRow(pb), bytes = CVPixelBufferGetDataSize(pb)
         func unusable() {
-            if options.mode == .screen, status != .idle { loseScreen(at: clock.now()) }
+            if options.mode == .screen, status != .idle { loseScreen(at: clock.now(), reason: "pixels") }
         }
         // A row must hold all BGRA pixels. The final row need not include padding.
         guard CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_32BGRA, !CVPixelBufferIsPlanar(pb),
@@ -843,6 +904,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             lastCallback = screenCallback
         }
         var changed: [Int]?
+        let published = gate.last
         if let grid {
             framesSeen += 1
             changed = gate.feed(grid, width: w, height: h)
@@ -850,8 +912,23 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         if changed != nil || requestingFresh || clock.now() - lastSent >= heartbeat {
             // Idle before the first sample needs a full rect. Later heartbeats use an empty one.
             let rect = changed ?? (gate.last == nil ? [0, 0, w, h] : [])
+            publishedBaseline = .some(published)
+            pendingMask = changed != nil ? gate.lastMask : nil
             emit(pb, width: w, height: h, changed: rect, area: area, captured: captured)
+            publishedBaseline = nil
+            pendingMask = nil
         }
+    }
+
+    /// The change baseline before the frame being emitted (`process`).
+    private var publishedBaseline: [UInt8]??
+    /// The changed cells of the frame being emitted, measured against the
+    /// last published picture like its rectangle.
+    private var pendingMask: ChangeMask?
+    /// The frame being emitted will not go out: measure the next frame's
+    /// change against the last picture that did. Outside `process`, forget it.
+    func unpublished() {
+        if case .some(let baseline) = publishedBaseline { gate.restore(baseline) } else { gate.reset() }
     }
 
     func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, captured: Double? = nil) {
@@ -862,21 +939,21 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // Private mode: only while the bound process instance is
             // alive, and only the pixels inside its own window rectangles,
             // whatever the capture filter returned. No window here: send nothing.
-            guard let id = bound, boundAlive(id), let fields = maskFields(.app(id.pid)) else { return }
+            guard let id = bound, boundAlive(id), let fields = maskFields(.app(id.pid)) else { return unpublished() }
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields, width: width, height: height, area: area)
             guard let out = Self.maskedJPEG(image, windows: appWindows(id.pid),
                                             width: width, height: height, area: area, quality: quality, context: ci)
-            else { return }
+            else { return unpublished() }
             windows = out.windows
             jpeg = out.jpeg
             // The process may have exited while encoding: drop the frame.
             guard boundAlive(id) else { return }
         } else {
-            guard let fields = maskFields(.screen(front: Apps.frontmost?.processIdentifier)) else { return }
+            guard let fields = maskFields(.screen(front: Apps.frontmost?.processIdentifier)) else { return unpublished() }
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields, width: width, height: height, area: area)
             jpeg = Self.jpeg(image, quality: quality, context: ci)
         }
-        guard let jpeg, !stopped else { return }
+        guard let jpeg, !stopped else { return unpublished() }
         send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured)
     }
 
@@ -953,8 +1030,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         requestingFresh = false
         lastSent = ts
         framesSent += 1
-        onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
-                              cropped: area != fullDisplay, windows: windows, captured: captured))
+        var frame = CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
+                                  cropped: area != fullDisplay, windows: windows, captured: captured)
+        if let mask = pendingMask, mask.width == width, mask.height == height { frame.changeMask = mask }
+        onFrame(frame)
     }
 
     static func jpeg(_ pb: CVPixelBuffer, quality: Double, context: CIContext) -> Data? {

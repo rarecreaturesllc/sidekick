@@ -18,8 +18,24 @@ from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, PO
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside, presses_return
+from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside, presses_return, typed_spaces_only
 from ..tasks.routines import Recording
+
+
+def redacted(cmd) -> str:
+    """The line for a host's diagnostics without anything typed or pasted
+    and without coordinates: its verb, the keys it presses or holds, the
+    element number it acts on. `press cmd+w`, `type`, `el_click #12`."""
+    out = [cmd.verb]
+    keys = cmd.args.get("keys")
+    if isinstance(keys, list):
+        out.append("+".join(str(k) for k in keys))
+    elif isinstance(cmd.args.get("key"), str):
+        out.append(cmd.args["key"])
+    n = cmd.args.get("el")
+    if isinstance(n, int) and not isinstance(n, bool):
+        out.append(f"#{n}")
+    return " ".join(out)[:80]
 
 
 def target(cmd, frame):
@@ -198,6 +214,23 @@ class WireGate(SafetyGate):
             and self.line_check(cmd) is None
         )
 
+    def recheck_typing(self, cmd, verdict):
+        # Typed text whose only press is a space, on an unknown focus: the
+        # host checks afresh that a text input has focus (a space typed
+        # there is text) and the client checks it again before the first
+        # key. Never routine, never for Return, Tab or a line break.
+        return (
+            self.s.mode == "drive" and self.platform == "macos" and self.confirmations
+            and verdict.action == "confirm" and verdict.reason == "the focused element is unknown"
+            and [dict(p) for p in verdict.parts] == [{"kind": "focus_unknown", "rule": "typed"}]
+            and type(verdict.risk) in (int, float) and 0 <= verdict.risk < self.threshold <= 1
+            and self.s.state.get("held") == [] and self.s.frame_hold() is None
+            and "ax_focus" not in self.s.state
+            and typed_spaces_only(cmd) and not self.chords()
+            and not self.held_keys() and not self.mouse_held()
+            and self.line_check(cmd) is None
+        )
+
     async def ask(self, cmd, verdict):
         s = self.s
         key = uuid.uuid4().hex
@@ -221,7 +254,8 @@ class WireGate(SafetyGate):
             # False marks a Return that *requires* local review. Omit for
             # unrelated commands so the client never parses the summary.
             **({"recheck_return": self.recheck_return(cmd, verdict)}
-               if self.platform == "macos" and s.mode == "drive" and presses_return(cmd) else {}),
+               if self.platform == "macos" and s.mode == "drive" and presses_return(cmd)
+               else {"recheck_return": False} if self.recheck_typing(cmd, verdict) else {}),
         )
         await s.label("Working")
         return approved is True
@@ -235,6 +269,9 @@ class WireGate(SafetyGate):
             outcome="block" if v.action == "deny" else v.action,
             risk=v.risk,
             reason=v.reason,
+            # Structured, for a host that answers without a prompt, and the
+            # line without its text, for that host's diagnostics.
+            **({"parts": list(v.parts), "command": redacted(cmd)} if v.action == "confirm" else {}),
         )
         return await super().finalize(cmd, v)
 
@@ -369,7 +406,13 @@ class WireSink(Executor):
         s.sent_cmd_id = s.cmd_id
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if not reply or reply.get("ok") is not True:
-            return ExecResult(cmd, error=(reply or {}).get("error") or "no acknowledgement")
+            observed = (reply or {}).get("observed")
+            detail = observed.get("detail") if isinstance(observed, dict) else None
+            return ExecResult(
+                cmd,
+                error=(reply or {}).get("error") or "no acknowledgement",
+                detail=detail if detail in CLIENT_DETAILS else None,
+            )
         if cmd.verb in MUTATING:
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))
@@ -417,7 +460,14 @@ RECOVERY_HINTS = {
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
+    "wrong_app": "that key closes, quits, deletes or submits, and the app the task names is not in front. Bring "
+    'it forward with open "App name" (never a click), then press the key on the next turn, when you can see '
+    "that app in front.",
 }
+# observed.detail codes a client refusal may carry (ExecResult.detail).
+CLIENT_DETAILS = {"front_changed"}
+# Refusals the planner can recover from in Drive too: the client posted nothing.
+DRIVE_RECOVERABLE = {"wrong_app"}
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
@@ -431,9 +481,12 @@ def _cmd_serial(cmd_id) -> int:
 
 def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
-    if not isinstance(error, str) or mode not in ("background", "dry-run"):
+    if not isinstance(error, str):
         return None
-    return RECOVERY_HINTS.get(error.split(":")[0].strip())
+    code = error.split(":")[0].strip()
+    if mode not in ("background", "dry-run") and code not in DRIVE_RECOVERABLE:
+        return None
+    return RECOVERY_HINTS.get(code)
 
 
 def client_to_session(at, frame):

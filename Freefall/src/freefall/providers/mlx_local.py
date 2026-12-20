@@ -36,6 +36,15 @@ def _model(path):
     return _cached[1]
 
 
+def _text_tokens(processor, prompt):
+    """Tokens of the prompt text with each picture as one placeholder, or None."""
+    tokenizer = getattr(processor, "tokenizer", processor)
+    try:
+        return len(tokenizer.encode(prompt, add_special_tokens=False))
+    except Exception:
+        return None
+
+
 def _system_audio():
     """Only accept Sidekick's short, fresh 16 kHz 16-bit mono PCM snapshot."""
     source = os.environ.get("SIDEKICK_AUDIO_PATH")
@@ -64,9 +73,16 @@ def _system_audio():
 
 class MLXProvider:
     supports_images = True
+    # One worker (`_worker`): a second request waits for the first. The brain
+    # plans the next turn after an early step_done verdict instead of beside
+    # it, on the screen as it is once the verdict is in (brain/loop.py).
+    serial = True
     # Local Gemma 4 emits normalized points even for a pixel prompt. The
     # planner and single-target grounder must both ask for that same grid.
     coordinate_space = "norm1000"
+    # Whether a fresh system-audio snapshot rides along (the planner's
+    # context). Questions answered by the brain turn it off (server/answer.py).
+    use_system_audio = True
 
     def __init__(self, model: str):
         path = Path(model)
@@ -87,7 +103,7 @@ class MLXProvider:
         await asyncio.get_running_loop().run_in_executor(_worker, _model, self.path)
 
     def _generate(self, messages, images, max_tokens, timing, cancelled, emit):
-        audio = _system_audio() if self.supports_audio_in else None
+        audio = _system_audio() if self.supports_audio_in and self.use_system_audio else None
         if cancelled.is_set():
             return
         model, processor = _model(self.path)
@@ -110,6 +126,8 @@ class MLXProvider:
             processor, model.config, chat, num_images=len(frames), num_audios=int(audio is not None),
             enable_thinking=False,
         )
+        timing.images = len(frames)
+        text_tokens = _text_tokens(processor, prompt) if frames else None
         for chunk in stream_generate(
             model, processor, prompt, image=frames or None, audio=[audio] if audio is not None else None,
             max_tokens=max_tokens, temperature=0.0,
@@ -118,6 +136,10 @@ class MLXProvider:
                 return
             timing.input_tokens = chunk.prompt_tokens
             timing.output_tokens = chunk.generation_tokens
+            if text_tokens is not None and chunk.prompt_tokens:
+                # The template holds one placeholder per picture; the model's
+                # input holds the picture's soft tokens in its place.
+                timing.image_tokens = max(0, chunk.prompt_tokens - text_tokens + len(frames))
             timing.truncated = chunk.finish_reason == "length"
             if chunk.text:
                 timing.mark_token()

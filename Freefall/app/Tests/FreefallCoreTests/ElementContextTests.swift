@@ -19,7 +19,7 @@ import Testing
     @Test func dialogTextIsTitleThenTextsOnOneCappedLine() {
         let t = ElementContext.dialogText(title: "", texts: ["Delete “Report 12”?", "This  cannot\nbe undone.", "Delete “Report 12”?"])
         #expect(t == "Delete “Report 12”? This cannot be undone.")
-        #expect(ElementContext.dialogText(title: "Warning", texts: [String(repeating: "x", count: 500)]).count == ElementContext.dialogLimit)
+        #expect(ElementContext.dialogText(title: "Warning", texts: [String(repeating: "x", count: 5000)]).count == ElementContext.dialogLimit)
     }
 
     @Test func nameFallsBackToHelp() {

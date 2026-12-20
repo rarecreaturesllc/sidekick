@@ -23,6 +23,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+from . import answer
 from .dispatch import DryRunOnly, MissingKey
 from .session import Session
 
@@ -104,6 +105,7 @@ class Hub:
         self.task_ids = functools.partial(next, itertools.count(_task_id_start()))
         self._nonces = set()  # owner nonces already used: a proof is good once
         self._control_tasks: set[asyncio.Task] = set()  # control requests in flight
+        self.answering = False  # a question is being answered (server/answer.py): one at a time
 
     @property
     def owner_only(self) -> bool:
@@ -127,6 +129,10 @@ class Hub:
         return self.owner_proof(data) is not None
 
     async def websocket(self, ws):
+        if ws.request.path == answer.PATH:
+            # A Live question for the model this brain already holds: no session, no tools.
+            await answer.serve(self, ws)
+            return
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
@@ -285,10 +291,31 @@ def ws_logger() -> logging.Logger:
     return log
 
 
-async def serve(host, port, cfg):
+async def warm_at_start(cfg):
+    """Load the configured planner model as soon as the brain listens (the
+    app starts its brain when Live starts listening), not at the first
+    session. Failures are left for the first request to report."""
+    from ..config import split_spec
+    from .session import WARM_VENDORS, log
+
+    if split_spec(cfg.provider)[0] not in WARM_VENDORS:
+        return
+    from ..providers import get_provider
+
+    try:
+        await get_provider(cfg.provider, cfg).warm()
+        log("provider warmed at start")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        log(f"provider warm-up at start skipped: {type(exc).__name__}")
+
+
+async def serve(host, port, cfg, warm=False):
     hub = Hub(cfg, owner_token=take_owner_token())
     path = socket_path(port)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+        warming = asyncio.create_task(warm_at_start(cfg)) if warm else None
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:
@@ -297,5 +324,7 @@ async def serve(host, port, cfg):
             try:
                 await asyncio.Future()
             finally:
+                if warming and not warming.done():
+                    warming.cancel()
                 # Before the control server closes: it would wait for them.
                 await hub.cancel_control()

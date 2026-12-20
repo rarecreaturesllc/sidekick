@@ -148,6 +148,40 @@ extension LiveNative {
     (try? Control.pageMatches(in: window) { sameWebDocument(destination, $0) }) == true
   }
 
+  /// The window's page is on the requested site (`reachedSite`). It may
+  /// still be loading: a visit is checked for the navigation, and a heavy
+  /// front page stays busy for seconds after it shows. `stale`: the page
+  /// that was already on the site before the request is not proof of it.
+  /// `anyPage`: as in `reachedSite`.
+  nonisolated static func showsSite(_ destination: URL, in window: AXNode, stale: AXNode? = nil,
+                                    anyPage: Bool = true) -> Bool {
+    (try? Control.pageMatches(in: window, loading: true, area: { area in
+      stale.map { !CFEqual($0.element, area.element) } ?? true
+    }) { reachedSite(destination, $0, anyPage: anyPage) }) == true
+  }
+
+  /// The web area that already shows the requested site, if any. Any match
+  /// counts, even one in an incomplete scan: this only ever withholds proof.
+  nonisolated static func siteArea(_ destination: URL, in window: AXNode) -> AXNode? {
+    var shown: AXNode?
+    _ = try? Control.pageMatches(in: window, loading: true, area: { shown = $0; return true }) {
+      reachedSite(destination, $0)
+    }
+    return shown
+  }
+
+  /// The web address of the window's one visible page and its web area.
+  /// `loading`: a page that is still loading counts.
+  nonisolated static func pageAddress(in window: AXNode, loading: Bool = true) -> (area: AXNode, address: String)? {
+    var area: AXNode?
+    var address: String?
+    guard (try? Control.pageMatches(in: window, loading: loading, area: { area = $0; return true }) { raw in
+      address = LiveControlQuery.webURL(raw)?.absoluteString
+      return address != nil
+    }) == true, let area, let address else { return nil }
+    return (area, address)
+  }
+
   private struct Control: @unchecked Sendable {
     let node: AXNode
     let bounds: CGRect
@@ -266,7 +300,10 @@ extension LiveNative {
 
     /// Shared by same-site clicks and approved direct URL opens. Safari puts
     /// the visible document beneath a tab group distinct from the tab strip.
-    static func pageMatches(in window: AXNode, matches: (CFTypeRef?) -> Bool) throws -> Bool {
+    /// `loading`: a page that is still loading counts (its document is already the new one).
+    /// `area`: a further test of the matching web area itself.
+    static func pageMatches(in window: AXNode, loading: Bool = false, area: (AXNode) -> Bool = { _ in true },
+                            matches: (CFTypeRef?) -> Bool) throws -> Bool {
       guard let bounds = window.frame else { return false }
       let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXHiddenAttribute, kAXChildrenAttribute,
         kAXModalAttribute, "AXARIARole"] as CFArray
@@ -285,9 +322,9 @@ extension LiveNative {
         else { return false }
         if role == "AXWebArea" {
           guard !found, node.frame.map({ !$0.isEmpty && bounds.intersects($0) }) != false,
-            node.attr(kAXElementBusyAttribute) as? Bool != true else { return false }
+            loading || node.attr(kAXElementBusyAttribute) as? Bool != true else { return false }
           let observed = node.attr(kAXURLAttribute) ?? node.attr(kAXDocumentAttribute)
-          guard matches(observed) else { return false }
+          guard matches(observed), area(node) else { return false }
           found = true
           continue
         }

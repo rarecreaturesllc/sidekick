@@ -119,6 +119,80 @@ public enum Command: Equatable, Sendable {
         }
     }
 
+    /// Keyboard input posted to whichever app has keyboard focus (not
+    /// element commands, which act on one app's element through Accessibility).
+    public var isKeyInput: Bool {
+        switch self {
+        case .type, .press, .hold: return true
+        default: return false
+        }
+    }
+
+    /// A key that closes, quits, deletes or submits (`closesOrDeletes` or
+    /// `submits`), with the keys already held (`hold cmd` then `press w` is
+    /// cmd+w). Freefall/protocol/destructive-keys.json is the table both this
+    /// and the brain's gate are tested against.
+    public func isDestructiveKey(held: [String] = []) -> Bool {
+        closesOrDeletes(held: held) || submits(held: held)
+    }
+
+    /// cmd+w or cmd+q (with any other modifiers), delete or forward delete
+    /// (with any modifiers), or control with d, h, k, w, u or c (deleting
+    /// and interrupting in terminals and text fields), as a press or a key hold.
+    public func closesOrDeletes(held: [String] = []) -> Bool {
+        let keys = keysDown(held: held)
+        return !keys.isDisjoint(with: ["delete", "forwarddelete"]) || (keys.contains("cmd") && !keys.isDisjoint(with: ["w", "q"]))
+            || (keys.contains("control") && !keys.isDisjoint(with: ["d", "h", "k", "w", "u", "c"]))
+    }
+
+    /// A quit or close chord other than exactly cmd+q or cmd+w: cmd+shift+q
+    /// logs out, cmd+option+w closes every window. Live never posts these.
+    public func closeVariant(held: [String] = []) -> Bool {
+        let keys = keysDown(held: held)
+        return keys.contains("cmd") && !keys.isDisjoint(with: ["w", "q"]) && keys != ["cmd", "w"] && keys != ["cmd", "q"]
+    }
+
+    /// A delete chord with cmd other than exactly cmd+delete: cmd+shift+delete
+    /// empties the Trash, cmd+option+delete deletes at once. Live never posts
+    /// these; plain delete and forward delete are unchanged.
+    public func deleteVariant(held: [String] = []) -> Bool {
+        let keys = keysDown(held: held)
+        return keys.contains("cmd") && !keys.isDisjoint(with: ["delete", "forwarddelete"]) && keys != ["cmd", "delete"]
+    }
+
+    /// Runs or sends a line: Return, control+m or control+j (a carriage
+    /// return and a line feed in a terminal), cmd+shift+d (Mail's Send), or
+    /// text (also `type #N`) with a line break or, under a held control, an m or j.
+    public func submits(held: [String] = []) -> Bool {
+        switch self {
+        case .type(let text), .typeElement(_, let text):
+            if Self.unsided(held).contains("control"), text.contains(where: { "mjMJ".contains($0) }) { return true }
+            return text.unicodeScalars.contains { Self.lineBreaks.contains($0) }
+        default:
+            let keys = keysDown(held: held)
+            return keys.contains("return") || keys.isSuperset(of: ["control", "m"]) || keys.isSuperset(of: ["control", "j"])
+                || keys.isSuperset(of: ["cmd", "shift", "d"])
+        }
+    }
+
+    /// The characters the brain's gate counts as line breaks (gate.py LINE_BREAKS).
+    public static let lineBreaks: Set<Unicode.Scalar> = ["\n", "\r", "\u{03}", "\u{0B}", "\u{0C}", "\u{1C}", "\u{1D}",
+                                                          "\u{1E}", "\u{85}", "\u{2028}", "\u{2029}"]
+
+    /// The keys a press or key hold puts down together, with the keys already held.
+    func keysDown(held: [String]) -> Set<String> {
+        switch self {
+        case .press(let keys): return Self.unsided(keys + held)
+        case .hold(let key): return Self.unsided([key] + held)
+        default: return []
+        }
+    }
+
+    /// Key names with right-hand modifiers as left (rightcmd is cmd).
+    static func unsided(_ keys: [String]) -> Set<String> {
+        Set(keys.map { $0.hasPrefix("right") && $0 != "right" ? String($0.dropFirst(5)) : $0 })
+    }
+
     /// Commands that change the outside world.
     public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy"].contains(verb) }
 

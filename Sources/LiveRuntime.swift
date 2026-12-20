@@ -27,6 +27,13 @@ struct LivePerformance: Codable, Sendable {
   private(set) var actions: [String: Int] = [:]
   private(set) var unsupported: [String: Int] = [:]
   private(set) var durations: [String: Distribution] = [:]
+  /// Planner frame checks: stale_target reasons and commands that ran only
+  /// because of changed cells (codes only).
+  private(set) var frameChecks: [String: Int] = [:]
+  /// The largest display-time lead of a screen frame (ms), and the most
+  /// frames one session dropped for leading by more than the clamp.
+  private(set) var displayLeadMS = 0.0
+  private(set) var displayLeadDrops = 0
   var fallbacks = 0
   var verified = 0
   var unverified = 0
@@ -35,6 +42,22 @@ struct LivePerformance: Codable, Sendable {
 
   static func now() -> Double { ProcessInfo.processInfo.systemUptime }
   static func ms(_ from: Double) -> Double { max(0, (now() - from) * 1000) }
+
+  /// Counts a planner command's frame check from its local diagnostic.
+  mutating func frameCheck(error: String?, diagnostic: String?) {
+    guard let diagnostic else { return }
+    let parts = diagnostic.components(separatedBy: " · ")
+    if parts.contains("region_cells_passed") { frameChecks["region_cells_passed", default: 0] += 1 }
+    if error == "stale_target", let reason = parts.first?.prefix(while: { $0 != ":" }), !reason.isEmpty {
+      frameChecks["stale:" + reason.prefix(40), default: 0] += 1
+    }
+  }
+
+  /// Keeps the largest display lead a session reported (seconds, drops).
+  mutating func displayLead(_ lead: (max: Double, drops: Int)) {
+    displayLeadMS = max(displayLeadMS, lead.max * 1000)
+    displayLeadDrops = max(displayLeadDrops, lead.drops)
+  }
 
   mutating func measure(_ stage: String, _ ms: Double) {
     durations[stage, default: Distribution()].add(ms)
@@ -61,6 +84,14 @@ struct LivePerformance: Codable, Sendable {
       requests.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " · "),
       "Actions · \(verified) verified · \(unverified) sent without proof · \(failed) unsuccessful",
       "Planner fallbacks \(fallbacks) · observed model calls \(inferenceCalls)"]
+    if !frameChecks.isEmpty {
+      rows.append("Frame checks · " + frameChecks.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+        .joined(separator: " · "))
+    }
+    if displayLeadMS > 0 {
+      rows.append(String(format: "Capture · largest display lead %.1f ms", displayLeadMS)
+        + (displayLeadDrops > 0 ? " · up to \(displayLeadDrops) frames dropped ahead in one session" : ""))
+    }
     if !unsupported.isEmpty {
       rows.append("Unsupported · " + unsupported.sorted { $0.value > $1.value }.prefix(6)
         .map { "\($0.key) \($0.value)" }.joined(separator: " · "))
@@ -141,6 +172,9 @@ struct LivePerformance: Codable, Sendable {
   /// the longest an action waits for that pause.
   static let pauseIdle = 0.5
   static let pauseLimit = 15.0
+  /// How long the notice before a sensitive action with no spoken undo stays
+  /// up (close window, save, rename, new folder). 0 removes the notice.
+  static let noticeSeconds = 1.5
   static let waitingForPause = "Waiting for you to pause"
   static let unfinishedWhileActive = "Task unfinished. Waiting for you to pause took too long."
   /// A native action stopped before its first event because the user was
@@ -151,6 +185,17 @@ struct LivePerformance: Codable, Sendable {
   static let partlyForUser = "You used the mouse or keyboard while Live acted, so it stopped part way. Check the app before trying again."
   let clock = SessionClock()
   private var lastInput = -Double.infinity
+  /// When the user last pressed Escape, set from the input tap's own thread
+  /// so a read right before dispatch sees an Esc from the last moment.
+  final class EscapeTime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = -Double.infinity
+    func mark(_ t: Double) { lock.withLock { time = max(time, t) } }
+    var value: Double { lock.withLock { time } }
+  }
+  private let lastEscape = EscapeTime()
+  /// The user pressed Escape at or after `t` (session clock).
+  func escapedSince(_ t: Double) -> Bool { lastEscape.value >= t }
   /// Seconds since the user last used the mouse or keyboard (while the tap runs).
   var userIdle: Double { clock.now() - lastInput }
   /// The user used the mouse or keyboard within `pauseIdle`.
@@ -219,6 +264,7 @@ struct LivePerformance: Codable, Sendable {
     let device = UserInputTap(clock: clock)
     device.tolerance = .assistive
     device.agentBusy = { [weak self] in self?.takesInput() == true }
+    device.onEscape = { [escapes = lastEscape, clock] in escapes.mark(clock.now()) }
     device.onActivity = { [weak self, tapGeneration] input in
       guard let self, self.tapGeneration == tapGeneration else { return }
       self.lastInput = max(self.lastInput, input.time)
@@ -231,6 +277,7 @@ struct LivePerformance: Codable, Sendable {
     return device
   }
   func localEscapePressed(at time: TimeInterval) {
+    lastEscape.mark(clock.now())
     guard canStop() else { localEscape.reset(); return }
     if localEscape.onEscape(at: time) {
       scheduleInterruption()

@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-for part in Dispatch Display Lifecycle Sound Speech Startup; do
+for part in Approval Dispatch Display Lifecycle Sound Speech Startup; do
   /usr/bin/python3 -IB "Tests/Live${part}Properties.py"
 done
 /bin/bash scripts/test-live-engine.sh --focus-only

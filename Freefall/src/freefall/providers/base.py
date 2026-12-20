@@ -173,6 +173,9 @@ class StreamTiming:
     # The reply stopped at the output token limit (max_tokens): its last
     # line may be cut in the middle, so the loop does not run it.
     truncated: bool = False
+    # Prompt tokens that came from pictures (local models that can count them).
+    image_tokens: int | None = None
+    images: int = 0
 
     def mark_headers(self) -> None:
         if self.headers_at is None:

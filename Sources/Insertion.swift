@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import FreefallClient
 import InputBridge
 import InputMethodKit
 
@@ -132,6 +133,29 @@ struct SourceRegistration {
   private var target: NSRunningApplication?
   private var insertTarget: DirectInsertion.Target?
   private(set) var preferDirect = false
+  /// Electron and Chromium apps build their accessibility tree only when
+  /// asked (AXManualAccessibility). Without it Claude's composer showed no
+  /// focused field and dictation failed with "Click in an editable field".
+  /// Asked when listening starts, so the tree exists when the route is
+  /// chosen; restored after delivery unless Live is using it.
+  private var requestedTree = false
+  var liveActive: () -> Bool = { false }
+
+  func requestEditorTree() {
+    guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, app != .current,
+      !IsSecureEventInputEnabled() else { return }
+    LiveInteraction.prepareAccessibility()
+    guard SecureFieldMask.manualStateFile != nil else { return }
+    // Freefall's own Electron/Chromium detection: other apps are left alone.
+    SecureFieldMask.enableManualAccessibility(pid: app.processIdentifier)
+    requestedTree = true
+  }
+
+  func releaseEditorTree() {
+    guard requestedTree else { return }
+    requestedTree = false
+    if !liveActive() { SecureFieldMask.restoreManualAccessibility() }
+  }
   private var ticket = 0
   private var activationObserver: NSObjectProtocol?
   private var lastRecipient: NSRunningApplication?

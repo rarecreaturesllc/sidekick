@@ -1,5 +1,7 @@
 # Live command benchmark
 
+The 0.2.41 corpus updates one expected result. “Open a new tab and then go to github.com” requires one URL action because it already opens a new tab. Regenerate cached results from earlier versions.
+
 Run these commands in the Sidekick checkout. They do not send commands, record audio or inspect document or screen contents.
 
 ```sh

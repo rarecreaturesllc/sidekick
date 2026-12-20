@@ -88,6 +88,14 @@ extension AXNode {
     ["com.openai.chat", "com.openai.codex"].contains(id.lowercased())
   }
 
+  /// Web composers that ignore AX text writes: dictation types them key by
+  /// key, as for the chat editors, so the app registers the text and Return
+  /// sends it. Claude desktop is Electron. Dictation only: Live's
+  /// conversation drafting still covers `chatEditor` alone.
+  static func typedEditor(_ id: String) -> Bool {
+    chatEditor(id) || id.lowercased() == "com.anthropic.claudefordesktop"
+  }
+
   private static func active(_ app: NSRunningApplication) -> Bool {
     !Task.isCancelled && !app.isTerminated && app.isActive &&
       NSWorkspace.shared.frontmostApplication == app && !IsSecureEventInputEnabled()
@@ -119,7 +127,7 @@ extension AXNode {
     guard AXIsProcessTrusted(), active(app), app != .current, let id = app.bundleIdentifier,
       !terminal(id) else { return nil }
     guard let (root, field) = focusedEditor(in: app) else { return nil }
-    let chat = chatEditor(id)
+    let chat = typedEditor(id)
     guard validate(field, chat: chat) == nil, let start = caret(field) else { return nil }
     return Target(app: app, root: root, field: field, start: start, chat: chat)
   }
@@ -509,6 +517,8 @@ extension AXNode {
     precondition(!terminal("com.apple.TextEdit"))
     precondition(chatEditor("com.openai.codex") && chatEditor("com.openai.chat"))
     precondition(!chatEditor("com.openai.chat.other"))
+    precondition(typedEditor("com.anthropic.claudefordesktop") && typedEditor("com.openai.chat"))
+    precondition(!chatEditor("com.anthropic.claudefordesktop") && !typedEditor("com.anthropic.claude.other"))
     precondition(exactDraft("A🌍", value: "A🌍", end: 3))
     precondition(!exactDraft("A🌍", value: "A🌍", end: 2))
     precondition(!exactDraft("A", value: "A", end: nil))

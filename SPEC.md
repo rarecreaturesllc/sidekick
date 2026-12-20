@@ -50,7 +50,9 @@ Sidekick owns the app identity. Reuse Yappy’s clean layout, interaction detail
 
 Right-click the companion to show Settings, Orb and Pip with the current character checked.
 
-When low-risk plain Return needs approval solely because the focus report is missing, recheck the frontmost app and its current field. Allow recognized search and browser address fields and routine Spotify or Apple Music selections, including when those media apps expose no focused element. Keep other approval checks, restore the previous app after a prompt and keep Dictation separate.
+When low-risk plain Return needs approval solely because the focus report is missing, recheck the frontmost app and its current field. Allow recognized search and browser address fields and routine Spotify or Apple Music selections, including when those media apps expose no focused element. Recheck the target and focus right before every Return. Keep Dictation separate.
+
+In Drive, require one-time approval for sensitive native actions and planner steps flagged by the safety gate, except for verified routine Return. Restore the previous app after review and recheck the target. System Settings, Passwords and other protected apps are excluded from both planner and native input. Close, quit, delete and send run only when the user's own request names them (one verb table in LiveIntent.swift). Otherwise, refuse the step, end the task and say what was not done and what to say. Never allow purchases, payments or credentials. Stop on steps whose typed text the gate cannot check. In Background, stop at any step the gate asks about. Before closing a window, saving, renaming or creating a folder, show a 1.5-second notice that "stop" or Esc cancels. Keep the start-of-Live consent, trusted project code review and objective reviews.
 
 Live defaults to Drive and requires explicit consent and macOS permissions. Listen continuously through planning and execution. Separate utterances on pauses and queue up to eight follow-ups in order. Clear pending actions on failure or stop. End capture on pause, stop, sleep, permission loss or switch to Dictation. Keep controls reachable on hover.
 

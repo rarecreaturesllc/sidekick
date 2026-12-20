@@ -115,6 +115,12 @@ public struct SessionEvents {
     /// points, no buttons. Check authorization on every frame, throw to abort.
     public var approach: (@MainActor (CGPoint, () -> Bool) async throws -> Void)?
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
+    /// Input the host never lets the planner drive: return the app's name
+    /// when the command would act in it (in front, or under the point in
+    /// Quartz global points). Refused as `protected_app`, posting nothing.
+    /// `points`: the global points a pointer command lands on (both ends of
+    /// a drag); empty for keys and text, which go to the focused app.
+    public var protectedTarget: ((Command, [CGPoint]) -> String?)?
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
     public var liveState: (LiveState) -> Void = { _ in }
@@ -294,9 +300,69 @@ public final class ClientSession {
             (planning || busy || !executor.held.isEmpty)
     }
     var capturer: ScreenCapturer?
+    /// The largest display-time lead the screen stream has shown (seconds)
+    /// and the frames it dropped for leading by more than the clamp.
+    public var displayLead: (max: Double, drops: Int) { capturer?.leadSeen ?? (0, 0) }
     var tap: UserInputTap?
     var history: FrameHistory
     var frames: [UInt32: Mapping] = [:]
+    /// The app in front when each frame was taken: keys and text planned on
+    /// a frame go only to that process. Under dispatchLock.
+    private var frontAt: [UInt32: FrontApp] = [:]
+    /// The process an `open` planned on a frame brought forward: that frame's
+    /// later plain keys and text go to it instead. Under dispatchLock.
+    private var openedOn: [UInt32: pid_t] = [:]
+    /// Frames an open, click, double, drag, `press #N` or `focus #N` planned
+    /// on them has run on: their close, quit and delete keys are stale (the
+    /// step may have changed what such a key acts on). Under dispatchLock.
+    private var movedOn: Set<UInt32> = []
+    /// The app each approved command was approved for, and a check that the
+    /// window it was approved in is still focused (close, quit and delete
+    /// keys). Dropped when the command finishes. Under dispatchLock.
+    var approvedFront: [String: FrontApp] = [:]
+    private var approvedWindow: [String: () -> Bool] = [:]
+    /// The window focused in the front app when each frame went out: a check
+    /// that it is still focused with no sheet. Close, quit and delete keys
+    /// planned on a frame post only while it is; a frame whose window was not
+    /// read refuses them. Read off the main thread. Under dispatchLock.
+    private var windowAt: [UInt32: () -> Bool] = [:]
+    let windowReads = DispatchQueue(label: "freefall.frame-window", qos: .userInitiated)
+    /// When each frame went out (session clock). Under dispatchLock.
+    private var sentAt: [UInt32: Double] = [:]
+    /// When another app last came to the front (session clock; the last few).
+    /// Under dispatchLock.
+    private var activations: [Double] = []
+    /// How long before a frame's capture an app activation still makes its
+    /// recorded front app doubtful.
+    static let activationSlack = 0.25
+    private var activationObserver: NSObjectProtocol?
+    private var _requestApp: RequestApp?
+    /// The apps the current request names: destructive keys post only while
+    /// one of them is in front. Set by the host per request; nil: no such binding.
+    public var requestApp: RequestApp? {
+        get { dispatchLock.withLock { _requestApp } }
+        set {
+            dispatchLock.withLock { _requestApp = newValue }
+            if let newValue { events.log("request names \(newValue)") }
+        }
+    }
+    /// Who is in front, and who Accessibility says has keyboard focus.
+    /// Replaced in tests.
+    public var frontApp: () -> FrontApp? = FrontApp.current
+    public var focusedPID: () -> pid_t? = { FrontApp.focusedPID() }
+    /// The front app's focused window at approval: a check that it is still
+    /// focused with no sheet, or nil. Replaced in tests.
+    public var focusedWindow: (pid_t) -> (() -> Bool)? = FrontApp.focusedWindow
+
+    /// Another app came to the front at `t` (session clock).
+    func noteActivation(at t: Double) {
+        dispatchLock.withLock {
+            activations.append(t)
+            if activations.count > 8 { activations.removeFirst(activations.count - 8) }
+        }
+    }
+    /// The planner's refusal when a destructive key meets another app in front.
+    public static let wrongApp = "wrong_app"
     var latest: Mapping?
     /// Runs dry-run commands. Internal so tests can read what it recorded.
     let simulation = Executor(mode: .dryRun)
@@ -494,6 +560,8 @@ public final class ClientSession {
         halt(nack: nil)
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
+        if let o = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        activationObserver = nil
         capturing = true  // no more retries
         capturer?.stop()
         // Electron apps and browsers asked for their accessibility tree go
@@ -577,8 +645,26 @@ public final class ClientSession {
             guard let self else { return }
             self.dispatchLock.withLock {
                 guard self.captureID == source else { return }
-                self.invalidateScreen("lost_screen")
+                self.invalidateScreen(c?.gapReason ?? "lost_screen")
                 if c?.stopped != false { self.captureID = nil }
+            }
+        }
+        // A brief password-check hold (System Settings answers Accessibility
+        // slowly, so its focus check times out now and then): no new sample
+        // until it passes, but frames already sent were still the screen.
+        // They need a newer sample showing their target unchanged
+        // (`revalidation`) instead of failing for good as before (0.2.40:
+        // every command with System Settings in front failed lost_screen).
+        c.onPause = { [weak self] why in
+            guard let self else { return }
+            self.dispatchLock.withLock {
+                guard self.captureID == source else { return }
+                // Not `lastGap`: a frame captured before the hold but delivered
+                // after it must still enter the history, or its change would
+                // be lost (the capturer's baseline is already that frame).
+                self.pauseSince = self.clock.now()
+                self.pauseCause = "frames_paused:\(why)"
+                self.sampleGapThrough = self.lastFrameSeq
             }
         }
         c.seq = dispatchLock.withLock {
@@ -625,6 +711,7 @@ public final class ClientSession {
             }
         }
         watchTargetApp()
+        watchActivations()
     }
 
     private var lastCaptureFailure: String?
@@ -681,6 +768,21 @@ public final class ClientSession {
     @MainActor public func refreshScreen() {
         guard config.captureEnabled, !stopped else { return }
         capturer?.interact(refresh: true)
+    }
+
+    /// Records app activations (not Freefall's own): keys planned on a frame
+    /// captured around one are refused, since the app recorded with the frame
+    /// when it went out may not be the one it shows.
+    func watchActivations() {
+        guard activationObserver == nil, config.captureEnabled else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let self, app?.processIdentifier != me else { return }
+            self.noteActivation(at: self.clock.now())
+        }
     }
 
     func configCapture() -> CaptureOptions {
@@ -911,10 +1013,43 @@ public final class ClientSession {
         // was restarted while holding) is over.
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
-        send(EventType.mediaFrameMeta, f.meta)
-        remember(f)
+        // The app in front goes with the frame: the brain names it for the
+        // turn planned on it, and the frame's keys are bound to it.
+        let front = config.captureEnabled ? frontApp() : nil
+        send(EventType.mediaFrameMeta, frameMeta(f, front: front))
+        remember(f, front: .some(front))
+        readWindow(f.seq, front: front)
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
+    }
+
+    /// Reads the front app's focused window for frame `seq` off the main
+    /// thread (an app that does not answer Accessibility costs at most 0.1 s
+    /// there, never here). Keys run seconds later, after the model's turn.
+    func readWindow(_ seq: UInt32, front: FrontApp?) {
+        guard config.captureEnabled, let pid = front?.pid else { return }
+        let read = focusedWindow
+        windowReads.async { [weak self] in
+            let window = read(pid)
+            guard let self else { return }
+            self.dispatchLock.withLock {
+                self.windowAt[seq] = window ?? { false }
+                if self.windowAt.count > 64, let oldest = self.windowAt.keys.min() { self.windowAt[oldest] = nil }
+            }
+        }
+    }
+
+    /// A frame's metadata with the app that was in front when it went out,
+    /// under the rule client.state follows (in Private mode only the target).
+    func frameMeta(_ f: CapturedFrame, front: FrontApp?) -> FrameMeta {
+        var meta = f.meta
+        guard let front else { return meta }
+        let targetPID = config.isPrivate
+            ? config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
+            : nil
+        meta.front_app = Self.reportedFrontmost(name: front.name, pid: front.pid, hasTarget: config.isPrivate,
+                                                targetPID: targetPID).map { String($0.prefix(256)) }
+        return meta
     }
 
     /// Whether a captured frame may go out (its source, order, display and
@@ -929,6 +1064,9 @@ public final class ClientSession {
             // Nothing was sampled for a while: frames before the pause need a
             // newer sample of an unchanged target before they can be acted on.
             if let prior = screenSample, t - prior > freshFor { sampleGapThrough = lastFrameSeq }
+            // Captured before a hold, delivered after it: kept (its change
+            // counts), but like the frames before the hold it needs a newer sample.
+            if t <= pauseSince { sampleGapThrough = f.seq }
             lastFrameSeq = f.seq
             return true
         }
@@ -938,9 +1076,14 @@ public final class ClientSession {
 
     /// Publish the mapping and its change history together to the serial
     /// executor. Stop can wait on that queue, so it cannot sync to main.
-    func remember(_ f: CapturedFrame) {
+    func remember(_ f: CapturedFrame, front known: FrontApp?? = nil) {
+        let front = known ?? (config.captureEnabled ? frontApp() : nil)
         dispatchLock.withLock {
-            history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+            frontAt[f.seq] = front
+            if frontAt.count > 64, let oldest = frontAt.keys.min() { frontAt[oldest] = nil }
+            sentAt[f.seq] = clock.now()
+            if sentAt.count > 64, let oldest = sentAt.keys.min() { sentAt[oldest] = nil }
+            history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect, mask: f.changeMask)
             sampled[f.seq] = f.captured ?? f.ts
             if sampled.count > 64, let oldest = sampled.keys.min() { sampled[oldest] = nil }
             frames[f.seq] = f.mapping
@@ -1075,7 +1218,21 @@ public final class ClientSession {
         lastGap = clock.now()
         invalidThrough = lastFrameSeq
         invalidCause = cause
+        gapCause = cause
     }
+    /// The last brief password-check hold began (session clock), and why.
+    /// Only samples captured after it show the screen now. Under dispatchLock.
+    private var pauseSince = -Double.infinity
+    private var pauseCause = "frames_paused"
+
+    /// Why no sample since the last lost screen or hold can show the screen now, or nil.
+    private func screenGone(_ t: Double) -> String? {
+        if t <= lastGap { return gapCause }
+        if t <= pauseSince { return pauseCause }
+        return nil
+    }
+    /// Why `lastGap` last moved, for diagnostics.
+    private var gapCause = "lost_screen"
     /// Why `invalidThrough` last moved, for diagnostics.
     private var invalidCause = "gap_invalidated"
 
@@ -1105,7 +1262,7 @@ public final class ClientSession {
         }
         if let held = framesHeld { return "frames_held:\(held.why)" }
         guard let t = screenSample else { return "no_sample" }
-        if t <= lastGap { return "lost_screen" }
+        if let gone = screenGone(t) { return gone }
         if t > now { return "sample_future" }
         if now - t > within { return String(format: "sample_old:%.1fs", now - t) }
         return nil
@@ -1330,6 +1487,14 @@ public final class ClientSession {
     private var reviewing: (id: String, bundle: String?)?
     private var returnCheck: ((Command) -> Bool)?
 
+    /// A line a manual focus review may let through: a Return, or typed
+    /// text (the brain asks for that review only when its one press is a
+    /// space).
+    static func reviewable(_ command: Command) -> Bool {
+        if case .type = command { return true }
+        return pressesReturn(command)
+    }
+
     private static func pressesReturn(_ command: Command) -> Bool {
         switch command {
         case .press(let keys): return keys.contains("return")
@@ -1382,13 +1547,29 @@ public final class ClientSession {
                 guard let verify, !self.stopped, !self.takeoverPending, !self.inputUnfinished,
                       self.framesHeld == nil, self.clock.now() < expiry else { reply(false); return }
                 self.returnCheck = { [clock = self.clock] command in
-                    (!automatic || command == .press(keys: ["return"])) &&
+                    (automatic ? command == .press(keys: ["return"]) : Self.reviewable(command)) &&
                         clock.now() < expiry && verify() && clock.now() < expiry
                 }
                 reply(true)
             }
         } else if let approval = events.approval {
-            approval(r, reply)
+            approval(r) { [weak self] approved in
+                // Valid only for the app it was shown for (the host restores
+                // that app before it answers), and for a close, quit or
+                // delete key only in the window it was shown over.
+                if approved, let self, let id = r.cmd_id, let front = self.frontApp() {
+                    let window = self.focusedWindow(front.pid)
+                    self.dispatchLock.withLock {
+                        self.approvedFront[id] = front
+                        self.approvedWindow[id] = window
+                        if self.approvedFront.count > 32, let oldest = self.approvedFront.keys.min() {
+                            self.approvedFront[oldest] = nil
+                            self.approvedWindow[oldest] = nil
+                        }
+                    }
+                }
+                reply(approved)
+            }
         } else if let o = overlay {
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
@@ -1604,11 +1785,13 @@ public final class ClientSession {
         // still decides whether it may run). Not while frames are held or
         // the screen is lost, blanked or locked.
         case .open:
+            // Only the screen now matters, not whether its planned frame
+            // predates a gap: waits (awaitSample) while the screen is lost.
             return dispatchLock.withLock {
                 if let held = framesHeld { return (.stale, "frames_held:\(held.why)") }
                 guard config.captureEnabled else { return (.valid, nil) }
-                if let seq, seq <= invalidThrough { return (.stale, invalidCause) }
-                guard let t = screenSample, t > lastGap else { return (.stale, "lost_screen") }
+                guard let t = screenSample else { return (.unsampled, "no_sample") }
+                if let gone = screenGone(t) { return (.unsampled, gone) }
                 return (.valid, nil)
             }
         default: break
@@ -1629,7 +1812,13 @@ public final class ClientSession {
                 if let problem = sampleProblem(now: now, within: freshFor) { return (.unsampled, problem) }
                 if !revalidatedCmd && seq <= sampleGapThrough { return (.unsampled, "sample_gap") }
             }
-            return targetChanged(seq, command, now: now) ? (.stale, "region_changed") : (.valid, nil)
+            let (changed, cellsPassed) = targetChanged(seq, command, now: now)
+            if changed { return (.stale, "region_changed") }
+            if cellsPassed, let id {
+                if passedByCells.count >= 64 { passedByCells.removeAll() }  // commands that never finished
+                passedByCells.insert(id)
+            }
+            return (.valid, nil)
         }
     }
 
@@ -1647,12 +1836,131 @@ public final class ClientSession {
         }
     }
 
+    /// One command's key and guard checks, for its diagnostic and its log
+    /// line (local only). Used on the executor queue only.
+    final class InputNotes: @unchecked Sendable {
+        /// Why its keys were refused (`keyProblem`).
+        var key: String?
+        /// Which part of the approach guard refused: guard:window_changed,
+        /// guard:pointer_off_<N>pt, guard:<frame reason>, guard:user_active...
+        var approach: String?
+        /// Accessibility gave no focus answer in time once: not asked again
+        /// for the rest of the command.
+        var focusGaveUp = false
+        var bound: pid_t?
+        var front: pid_t?
+        /// The last focus answer: a pid, none, or - (not asked).
+        var ax = "-"
+    }
+
+    /// Why keys or text planned on frame `seq` must not post now, or nil.
+    /// `held`: keys the executor holds (`hold cmd` then `press w` is cmd+w).
+    /// - Keys and text go only to the app in front when the frame was taken
+    ///   (`front_changed`; a frame with no record refuses them too), or, for
+    ///   plain keys and text, to the app an `open` planned on the same frame
+    ///   brought forward. Accessibility must not name another process with
+    ///   keyboard focus (`front_changed:focus`).
+    /// - Close, quit and delete keys are stale once an open, click, double,
+    ///   drag, `press #N` or `focus #N` planned on their frame has run
+    ///   (`front_changed:moved`), and after an approval only post while the
+    ///   window it was given over is focused with no sheet (`front_changed:window`).
+    /// - An approved key goes only to the app it was approved for
+    ///   (`front_changed:approval`), and a destructive key (or `type #N` text
+    ///   that submits) only to an app the request names (`wrong_app`).
+    /// Only for Drive with screen capture; any thread.
+    func keyProblem(_ cmd: WireCommand, _ command: Command, mode: InputMode, held: [String] = [],
+                    notes: InputNotes? = nil) -> (error: String, why: String)? {
+        guard mode == .drive, config.captureEnabled else { return nil }
+        let keys = command.isKeyInput
+        let destructive = command.isDestructiveKey(held: held)
+        guard keys || destructive else { return nil }
+        let closes = command.closesOrDeletes(held: held)
+        // Quit and close only as exactly cmd+q and cmd+w, whatever was approved.
+        if command.closeVariant(held: held) { return (Self.closeVariant, "close_variant") }
+        // Delete only as exactly cmd+delete (or plain delete keys).
+        if command.deleteVariant(held: held) { return (Self.deleteVariant, "delete_variant") }
+        let seq = cmd.frame_seq
+        let (bound, opened, moved, approved, window, named, frameWindow, activated) = dispatchLock.withLock {
+            // An app came forward around the frame's capture: the app recorded
+            // when it went out may not be the one the frame shows.
+            let activated = seq.map { s in
+                guard let start = sampled[s], let end = sentAt[s] else { return false }
+                return activations.contains { $0 >= start - Self.activationSlack && $0 <= end }
+            } ?? false
+            return (seq.flatMap { frontAt[$0] }, seq.flatMap { openedOn[$0] }, seq.map { movedOn.contains($0) } ?? false,
+                    approvedFront[cmd.cmd_id], approvedWindow[cmd.cmd_id], _requestApp, seq.flatMap { windowAt[$0] },
+                    activated)
+        }
+        let front = frontApp()
+        notes?.front = front?.pid
+        if keys {
+            let target = closes ? bound?.pid : (opened ?? bound?.pid)
+            notes?.bound = target
+            if closes && moved { return ("stale_target", "front_changed:moved") }
+            // An open rebinds plain keys to the app it brought forward, after the frame.
+            if activated && !(opened != nil && !closes) { return ("stale_target", "front_changed:activation") }
+            guard let front, let target, front.pid == target else {
+                return ("stale_target", bound == nil ? "front_changed:no_frame" : "front_changed")
+            }
+            var focusKnown = false
+            if notes?.focusGaveUp != true {
+                if let focused = focusedPID() {
+                    notes?.ax = String(focused)
+                    if focused != front.pid { return ("stale_target", "front_changed:focus") }
+                    focusKnown = true
+                } else {
+                    notes?.focusGaveUp = true
+                    notes?.ax = "none"
+                }
+            }
+            // Plain keys may go on without a focus answer; a close, quit or
+            // delete key never does.
+            if closes && !focusKnown { return ("stale_target", "front_changed:focus_unknown") }
+        }
+        guard let front else { return ("stale_target", "front_changed") }
+        if let approved, approved.pid != front.pid { return ("stale_target", "front_changed:approval") }
+        // Close, quit and delete keys act on a window: the one focused for
+        // their frame (and, if one was given, at approval) with no sheet.
+        if closes, frameWindow?() != true { return ("stale_target", "front_changed:window") }
+        if closes, approved != nil, window?() != true { return ("stale_target", "front_changed:window") }
+        if destructive, let named, !named.accepts(front) { return (Self.wrongApp, "wrong_app") }
+        return nil
+    }
+
+    /// The error for a quit or close chord other than exactly cmd+q or cmd+w.
+    public static let closeVariant = "close_variant"
+    /// The error for a delete chord with cmd other than exactly cmd+delete.
+    public static let deleteVariant = "delete_variant"
+
+    /// Steps after which a close, quit or delete key planned on the same
+    /// frame may act on something else.
+    static func movesKeys(_ command: Command) -> Bool {
+        switch command {
+        case .open, .click, .double, .drag, .pressElement, .focusElement: return true
+        default: return false
+        }
+    }
+
+    /// Pointer, key and text input (not opening an app by name or releasing held input).
+    static func drivesInput(_ command: Command) -> Bool {
+        switch command {
+        case .open, .release, .releaseMouse, .wait: return false
+        default: return !command.isGuideSafe && !command.isShow
+        }
+    }
+
     /// A stale_target outcome naming its reason and the frame ages (local only).
     func staleOutcome(_ cmd: WireCommand, _ why: String?) -> ExecOutcome {
         var out = ExecOutcome(ok: false, error: "stale_target", via: "none")
         out.diagnostic = (why ?? "stale") + " · " + frameAges(cmd.frame_seq)
+        if why?.hasPrefix(Self.frontChanged) == true { out.observed["detail"] = Self.frontChanged }
         return out
     }
+
+    /// Sent as `observed.detail` when keys were refused because the app they
+    /// were planned for is not the one in front (no app names): the brain
+    /// tells the planner what happened instead of only that the screen changed.
+    public static let frontChanged = "front_changed"
 
     /// The current reason a command's frame fails, or `fallback` when it passes.
     func staleReason(_ cmd: WireCommand, _ command: Command, _ mapping: Mapping?, fallback: String) -> String {
@@ -1661,13 +1969,24 @@ public final class ClientSession {
     }
 
     /// The command's target changed since frame `seq`: near the point (and
-    /// a drag's end) for a pointer line. Under dispatchLock.
-    private func targetChanged(_ seq: UInt32, _ command: Command, now: Double) -> Bool {
-        guard let point = command.point else { return false }
-        if history.isStale(seq: seq, now: now, point: point) { return true }
-        if case .drag(_, _, let x, let y) = command { return history.isStale(seq: seq, now: now, point: (x, y)) }
-        return false
+    /// a drag's end) for a pointer line; and whether it passed only because
+    /// of changed cells. Under dispatchLock.
+    private func targetChanged(_ seq: UInt32, _ command: Command, now: Double) -> (changed: Bool, cellsPassed: Bool) {
+        guard let point = command.point else { return (false, false) }
+        let start = history.check(seq: seq, now: now, point: point)
+        if start.stale { return (true, false) }
+        if case .drag(_, _, let x, let y) = command {
+            let end = history.check(seq: seq, now: now, point: (x, y))
+            return (end.stale, !end.stale && (start.cellsPassed || end.cellsPassed))
+        }
+        return (false, start.cellsPassed)
     }
+
+    /// Commands that passed a frame check only because of changed cells
+    /// inside a rectangle that covered their target. Under dispatchLock.
+    private var passedByCells: Set<String> = []
+    /// How many finished commands ran because of changed cells (`passedByCells`).
+    public private(set) var regionCellsPassed = 0
 
     /// A command planned on `seq` while sampling paused: may a sample taken
     /// at `sample` (after the command arrived, at `since`) stand in for a
@@ -1700,6 +2019,11 @@ public final class ClientSession {
             guard let self, self.generation == ticket, self.inFlight?.cmd_id == cmd.cmd_id else { return }
             let now = self.clock.now()
             let (verdict, why): (FrameCheck, String) = self.dispatchLock.withLock {
+                if case .open = command {
+                    if let held = self.framesHeld { return (.stale, "frames_held:\(held.why)") }
+                    guard let t = self.screenSample else { return (.unsampled, "no_sample") }
+                    return self.screenGone(t).map { (.unsampled, $0) } ?? (.valid, "")
+                }
                 guard let seq = cmd.frame_seq, let mapping = self.frames[seq] else { return (.stale, "no_frame") }
                 guard self.latest == mapping else { return (.stale, "mapping_changed") }
                 if let held = self.framesHeld { return (.stale, "frames_held:\(held.why)") }
@@ -1762,7 +2086,11 @@ public final class ClientSession {
         // A later Return cannot borrow an earlier review. Ordinary newer
         // commands can still run once that review has been invalidated.
         if !returnID.isEmpty && (cmd.cmd_id <= returnID || (overlap && Self.pressesReturn(command))) {
-            guard cmd.cmd_id == returnID, backend.mode == .drive, Self.pressesReturn(command),
+            // Typed text whose only press is a space is reviewed the same
+            // way (never as routine): focus checked again before it posts.
+            let typed: Bool
+            if case .type = command { typed = true } else { typed = false }
+            guard cmd.cmd_id == returnID, backend.mode == .drive, Self.pressesReturn(command) || typed,
                   let pending, framesHeld == nil, !takeoverPending else {
                 finish(cmd, staleOutcome(cmd, "return_review"))
                 return
@@ -1849,6 +2177,18 @@ public final class ClientSession {
             }
             return
         }
+        if events.protectedTarget != nil, Self.drivesInput(command) {
+            var points: [CGPoint] = entry?.snapshot.center.map { [CGPoint(x: $0.x, y: $0.y)] } ?? []
+            if points.isEmpty, let m = mapping {
+                var shot: [(x: Int, y: Int)] = command.point.map { [$0] } ?? []
+                if case .drag(_, _, let x2, let y2) = command { shot.append((x2, y2)) }
+                points = shot.map { let g = m.toGlobal(Double($0.x), Double($0.y)); return CGPoint(x: g.x, y: g.y) }
+            }
+            if let out = protectedOutcome(command, points: points) {
+                finish(cmd, out)
+                return
+            }
+        }
         if config.yieldsToUser {
             switch yieldCheck(cmd, command) {
             case .run:
@@ -1887,29 +2227,57 @@ public final class ClientSession {
                 return
             }
             // Installed only on the serial executor for this one command,
-            // including any permitted AX-to-pixel fallback.
+            // including any permitted AX-to-pixel fallback. Each part that
+            // refuses names itself in the diagnostic.
+            let notes = InputNotes()
+            func part(_ passed: Bool, _ why: @autoclosure () -> String) -> Bool {
+                if !passed { notes.approach = why() }
+                return passed
+            }
+            func frameValid() -> Bool {
+                let v = self.frameVerdict(cmd.frame_seq, command, mapping, id: cmd.cmd_id)
+                return part(v.check == .valid, "guard:" + (v.why ?? "frame"))
+            }
+            func stillAt(_ pinned: Executor.DriveTarget) -> Bool {
+                let why = backend.notStillAt(pinned)
+                return part(why == nil, "guard:" + (why ?? ""))
+            }
+            let stillLive = { part(live(), "guard:user_active") }
             if let verifyReturn {
                 backend.approachGuard = {
-                    backend.held.isEmpty && verifyReturn() && live()
+                    part(backend.held.isEmpty, "guard:keys_held") && part(verifyReturn(), "guard:return_target")
+                        && stillLive()
                 }
             } else if case .drag = command, backend.mode == .drive {
                 let pinned = target ?? backend.driveTarget(command, mapping: mapping, entry: nil)
                 backend.approachGuard = {
-                    guard let pinned else { return false }
+                    guard let pinned else { return part(false, "guard:no_target") }
                     // After mouse-down the pointer must move away from the start.
                     let checkStart = target != nil && backend.pressedAt == nil
-                    return (checkStart ? backend.stillAt(pinned) : backend.sameWindows(pinned))
-                        && self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) && live()
+                    return (checkStart ? stillAt(pinned) : part(backend.sameWindows(pinned), "guard:window_changed"))
+                        && frameValid() && stillLive()
                 }
             } else if target != nil || command.point != nil {
                 backend.approachGuard = {
-                    (target.map(backend.stillAt) ?? true)
-                        && self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) && live()
+                    (target.map(stillAt) ?? true) && frameValid() && stillLive()
                 }
+            }
+            // Keys and text go only to the app they were planned for: checked
+            // before each key as well as before the command.
+            let keyMode = backend.mode
+            let keyCommand = keyMode == .drive && self.config.captureEnabled
+                && (command.isKeyInput || command.isDestructiveKey(held: backend.held.keys))
+            func keysBound() -> Bool {
+                guard let problem = self.keyProblem(cmd, command, mode: keyMode, held: backend.held.keys, notes: notes)
+                else { return true }
+                notes.key = problem.why
+                return false
             }
             // A Return approval is one-shot. Recheck only screen provenance for each key.
             if backend.mode == .drive && self.config.captureEnabled {
-                backend.screenGuard = { self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) && live() }
+                backend.screenGuard = {
+                    keysBound() && self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) && live()
+                }
             } else if self.config.yieldsToUser {
                 // User input mid-command abandons it: stop before the next key or press.
                 backend.screenGuard = live
@@ -1921,18 +2289,47 @@ public final class ClientSession {
             let ages = self.frameAges(cmd.frame_seq)
             if verdict.check != .valid {
                 out = self.staleOutcome(cmd, verdict.why)
+            } else if let target, let refused = self.protectedOutcome(command, points: target.points) {
+                // The pointer flew here after dispatchInput's check: a protected
+                // window may have come under it meanwhile. Nothing posted.
+                out = refused
+            } else if !keysBound(), let why = notes.key {
+                // Nothing posted.
+                // A refusal by rule is not a stale screen: never replayed.
+                out = [Self.wrongApp, Self.closeVariant, Self.deleteVariant].contains(why) ? ExecOutcome(ok: false, error: why, via: "none")
+                    : self.staleOutcome(cmd, why)
             } else if let entry {
                 out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
                                              axOnly: cmd.ax_only == true)
             } else {
                 out = backend.execute(command, mapping: mapping)
             }
+            let posted = backend.postedCount - before
+            if !out.ok, let why = notes.key {
+                // The app in front changed under the keys: before the first one
+                // nothing ran (stale, replayable); after, the error stands.
+                let rule = [Self.wrongApp, Self.closeVariant, Self.deleteVariant].contains(why)
+                if posted == 0 && !rule { out = self.staleOutcome(cmd, why) }
+                else if rule && posted == 0 { out = ExecOutcome(ok: false, error: why, via: "none") }
+                else if why.hasPrefix(Self.frontChanged) { out.observed["detail"] = Self.frontChanged }
+                out.diagnostic = why + " · " + ages
+            }
             // A guard can refuse mid-command (the screen changed under it).
             if out.error == "stale_target", out.diagnostic == nil {
-                out.diagnostic = self.staleReason(cmd, command, mapping, fallback: "guard_refused") + " · " + ages
+                out.diagnostic = (notes.approach ?? self.staleReason(cmd, command, mapping, fallback: "guard_refused"))
+                    + " · " + ages
             }
             if out.diagnostic == nil { out.diagnostic = ages }
-            let posted = backend.postedCount - before
+            if keyCommand {
+                // Per key command, in the host's action trace and the client log:
+                // the process the keys were bound to, the one in front, what
+                // Accessibility said has focus, and what was posted.
+                let bound = notes.bound.map { String($0) } ?? "none", front = notes.front.map { String($0) } ?? "none"
+                let keys = "bound \(bound) front \(front) ax \(notes.ax) · posted \(posted)"
+                out.diagnostic = (out.diagnostic ?? ages) + " · " + keys
+                let result = out.ok ? "ok" : (out.error ?? "failed") + (notes.key.map { " (\($0))" } ?? "")
+                self.events.log("keys \(cmd.cmd_id): \(keys) · \(ages) · \(result)")
+            }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if self.yielded(cmd.cmd_id) {
@@ -1979,6 +2376,18 @@ public final class ClientSession {
         }
     }
 
+    /// `protected_app` when the host keeps the planner out of where `command`
+    /// lands (`points`, Quartz global; empty for keys and text); nil to run.
+    func protectedOutcome(_ command: Command, points: [CGPoint]) -> ExecOutcome? {
+        guard let check = events.protectedTarget, Self.drivesInput(command), let app = check(command, points) else {
+            return nil
+        }
+        var out = ExecOutcome(ok: false, error: "protected_app", via: "none")
+        out.localNote = "\(app) is protected"
+        out.diagnostic = "protected_app"
+        return out
+    }
+
     func commandResult(_ cmd: WireCommand, _ out: ExecOutcome) -> CommandResult {
         var obs = out.observedJSON
         if case .object(var o) = obs, !out.planned.isEmpty, config.mode == .dryRun {
@@ -2015,6 +2424,32 @@ public final class ClientSession {
         hold = nil
         busy = !queue.isEmpty
         lastRanCmd = cmd.cmd_id
+        var out = out
+        if dispatchLock.withLock({ passedByCells.remove(cmd.cmd_id) != nil }), out.ok {
+            // The rectangle-only rule (before 0.2.41) would have refused it.
+            regionCellsPassed += 1
+            out.diagnostic = ["region_cells_passed", out.diagnostic].compactMap { $0 }.joined(separator: " · ")
+            events.log("cmd \(cmd.cmd_id): region_cells_passed")
+        }
+        if config.captureEnabled, let seq = cmd.frame_seq, out.ok || out.postedAt != nil,
+           let command = CommandParser.parse(cmd.line)?.command, Self.movesKeys(command) {
+            // What later keys planned on this frame act on may have changed:
+            // its close, quit and delete keys are stale, and its plain keys
+            // and text follow an open to the process it brought forward
+            // (when that is unknown they stay bound to the frame's app).
+            dispatchLock.withLock {
+                movedOn.insert(seq)
+                if movedOn.count > 64, let oldest = movedOn.min() { movedOn.remove(oldest) }
+                if out.ok, case .open = command, let pid = out.openedPID {
+                    openedOn[seq] = pid
+                    if openedOn.count > 64, let oldest = openedOn.keys.min() { openedOn[oldest] = nil }
+                }
+            }
+        }
+        dispatchLock.withLock {
+            approvedFront[cmd.cmd_id] = nil
+            approvedWindow[cmd.cmd_id] = nil
+        }
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         // While the model may see Freefall the pill can land in a frame, so

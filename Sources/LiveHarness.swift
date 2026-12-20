@@ -2,6 +2,7 @@
 import AppKit
 import AVFoundation
 import Combine
+import FreefallCore
 
 /// Test-only driver for real Live sessions on a real Mac. Compiled only with
 /// -DSIDEKICK_LIVE_HARNESS (scripts/live-harness.sh), never in a release build.
@@ -70,11 +71,67 @@ import Combine
         handle.closeFile()
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
           let text = String(line)
-          DispatchQueue.main.async { self?.command(text) }
+          if text.hasPrefix("approve ") || text == "decline" || text.hasPrefix("probe") {
+            // A review alert runs a modal loop from inside a main-queue job,
+            // so the main queue is stalled until it ends. Run-loop blocks
+            // still run there.
+            RunLoop.main.perform(inModes: [.common, .modalPanel]) { MainActor.assumeIsolated { self?.command(text) } }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+          } else {
+            DispatchQueue.main.async { self?.command(text) }
+          }
         }
       }
     }
     reader.start()
+    // Report each review alert once, so a test can see what was asked.
+    let watch = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let alert = self.live.approval
+        if alert !== self.reviewShown {
+          self.reviewShown = alert
+          if let alert { self.emit("review", alert.messageText + " | " + alert.informativeText) }
+        }
+      }
+    }
+    RunLoop.main.add(watch, forMode: .common)
+    RunLoop.main.add(watch, forMode: .modalPanel)
+  }
+
+  weak var reviewShown: NSAlert?
+
+  /// Read-only Accessibility facts about one running app, for independent checks:
+  /// window count, focused window title and document URL, tab count.
+  func probe(_ bundle: String) {
+    func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
+      var v: AnyObject?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
+    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else {
+      emit("probe", "\(bundle) running=false front=\(front)"); return
+    }
+    let ax = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 1.5)
+    let windows = (attr(ax, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    let focused = attr(ax, kAXFocusedWindowAttribute).map { $0 as! AXUIElement } ?? windows.first
+    var title = "-", doc = "-", tabs = -1
+    if let w = focused {
+      title = (attr(w, kAXTitleAttribute) as? String) ?? "-"
+      doc = (attr(w, kAXDocumentAttribute) as? String) ?? "-"
+      func tabCount(_ e: AXUIElement, _ depth: Int) -> Int? {
+        if (attr(e, kAXRoleAttribute) as? String) == "AXTabGroup" {
+          let kids = (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+          return kids.filter { (attr($0, kAXRoleAttribute) as? String) == "AXRadioButton" }.count
+        }
+        guard depth > 0 else { return nil }
+        for k in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { if let n = tabCount(k, depth - 1) { return n } }
+        return nil
+      }
+      tabs = tabCount(w, 4) ?? -1
+    }
+    emit("probe", "\(bundle) running=true hidden=\(app.isHidden) front=\(front) windows=\(windows.count) tabs=\(tabs) title=\(title) doc=\(doc)")
   }
 
   func emit(_ kind: String, _ detail: String) {
@@ -224,6 +281,38 @@ import Combine
       let map: [String: LiveControl] = ["stop": .stop, "cancel": .cancel, "pause": .pause, "resume": .resume]
       if let control = map[rest] { live.handleControl(control) }
     case "state": state()
+    case "approve", "decline":
+      // The operator's click on the review alert of a step the test itself asked for.
+      // Approves only the exact step the run script names, never whatever is showing.
+      guard let alert = live.approval, alert.buttons.count == 2 else { emit("review", "none pending"); return }
+      guard verb == "decline" || alert.informativeText == rest else {
+        emit("review", "not approved, text differs: " + alert.informativeText); return
+      }
+      emit("review", verb + ": " + alert.informativeText)
+      // A real click makes the app active first; review() requires that.
+      var tries = 0
+      func click() {
+        guard live.approval === alert else { return }
+        if NSApp.isActive || tries >= 30 || verb == "decline" {
+          if !NSApp.isActive { emit("review", "app not active after \(tries) tries") }
+          alert.buttons[verb == "approve" ? 1 : 0].performClick(nil)
+          return
+        }
+        tries += 1
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.makeKeyAndOrderFront(nil)
+        let again = Timer(timeInterval: 0.1, repeats: false) { _ in MainActor.assumeIsolated { click() } }
+        RunLoop.main.add(again, forMode: .modalPanel)
+        RunLoop.main.add(again, forMode: .common)
+      }
+      click()
+    case "probe": probe(rest)
+    case "mode":
+      // "dryRun" simulates: the planner plans and nothing is posted to any app.
+      guard let mode = InputMode(rawValue: rest) else { emit("error", "unknown mode"); return }
+      live.mode = mode
+      live.consent = true
+      emit("mode", rest)
     case "request":
       // Ordinary system prompts, so the test app appears in Privacy & Security.
       _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)

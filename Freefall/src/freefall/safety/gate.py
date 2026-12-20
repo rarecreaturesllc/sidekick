@@ -67,6 +67,7 @@ from ..commands import (
     command_element,
     describe_command,
     element_describe,
+    element_role,
     element_dialog,
     element_name,
     element_names,
@@ -74,7 +75,8 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky
+from ..decide.local import (BACKS_OUT, DISCARD_DIALOG, NUMBER, LocalDecider, foreign, normalize, part_flags,
+                            readings, risky)
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -595,6 +597,26 @@ CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # Windows and Linux: Alt+F4 closes the window or app, Ctrl+F4 and Ctrl+W close
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
 WINDOWS_CLOSE_COMBOS = [{"option", "f4"}, {"control", "f4"}, {"control", "w"}, {"control", "q"}]
+# Structured floor parts (SafetyGate.floor_part): what a host reads.
+NAME_CAP = 500
+DIALOG_CAP = 2000
+# Buttons that accept whatever a dialog says. Under a dialog whose text could
+# not be read they ask; Cancel, Close, Not now, Later and Back do not.
+def merged_flags(names: list[str], dialog: str, field: bool, shown: list[str] | None = None) -> dict:
+    """`part_flags` of the names (as a field's when `field`) and of the
+    dialog, and an amount under a send or confirm button."""
+    own, around = part_flags(names, "", field, shown), part_flags(names, dialog, False, shown)
+    return {k: own[k] or around[k] for k in own}
+
+
+# The buttons that run under a dialog whose text could not be read: those
+# that back out (not Don't Save, which throws work away).
+UNREAD_BACKS_OUT = re.compile(
+    r"^(cancel|close|not now|later|back|keep\b.*|dismiss|no|never mind|"
+    r"cancelar|cerrar|annuler|fermer|non|abbrechen|schließen|nein|fechar|não|отмена|закрыть|нет|"
+    r"取消|关闭|關閉|否|キャンセル|閉じる|いいえ|취소|닫기)$",
+    re.I,
+)
 CLOSE_REASON = "quits or closes"
 
 
@@ -1373,6 +1395,15 @@ def leaves_field_at(text: str) -> int:
     return -1
 
 
+def typed_spaces_only(cmd: Command) -> bool:
+    """A plain `type` line whose only focus press is a space: no line break,
+    no Tab, Escape or other control character, no element."""
+    if cmd.verb != "type":
+        return False
+    text = cmd.args["text"]
+    return " " in text and not has_line_break(text) and leaves_field_at(text) < 0
+
+
 def _tab_then_press(text: str) -> bool:
     i = leaves_field_at(text)
     return i >= 0 and (" " in text[i:] or has_line_break(text[i:]))
@@ -1566,7 +1597,7 @@ def fast_name_ok(text: str) -> bool:
         scripts.add(script)
     if "LATIN" in scripts and "CYRILLIC" in scripts:
         return False
-    if risky(text):
+    if risky(text, target=True):
         return False
     return not any(SENSITIVE_FIELD.search(r) for r in readings(text))
 
@@ -1585,6 +1616,10 @@ class Verdict:
     decision_ms: float | None = None
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
+    # What a confirm is about, structured for a host that answers without a
+    # prompt (Sidekick): one dict per cause, `kind` first. `reason` is the
+    # human wording for traces. A confirm with no parts is refused there.
+    parts: tuple = ()
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -1715,14 +1750,17 @@ class SafetyGate:
 
     def _combo(self, keys: set[str]) -> Verdict | None:
         combo = "+".join(sorted(keys))
+        def key(rule: str) -> tuple:
+            return ({"kind": "key", "rule": rule, "keys": sorted(keys)},)
+
         if any(c <= keys for c in self.confirm_combos):
-            return Verdict("confirm", f"deletes: {combo}")
+            return Verdict("confirm", f"deletes: {combo}", parts=key("deletes"))
         if any(c <= keys for c in self.close_combos):
-            return Verdict("confirm", f"{CLOSE_REASON}: {combo}")
+            return Verdict("confirm", f"{CLOSE_REASON}: {combo}", parts=key("closes"))
         if any(c <= keys for c in self.send_combos):
-            return Verdict("confirm", f"sends: {combo}")
+            return Verdict("confirm", f"sends: {combo}", parts=key("sends"))
         if any(c <= keys for c in self.system_combos):
-            return Verdict("confirm", f"{SYSTEM_REASON}: {combo}")
+            return Verdict("confirm", f"{SYSTEM_REASON}: {combo}", parts=key("system"))
         return None
 
     def text_rules(self, text: str) -> Verdict | None:
@@ -1743,15 +1781,15 @@ class SafetyGate:
         # After the agent deny: "sc stop WinDefend && freefall run
         # --yes-live x" is refused, not asked.
         if self.platform == "windows" and windows_asks(text):
-            return Verdict("confirm", DEFENDER_REASON)
+            return Verdict("confirm", DEFENDER_REASON, parts=({"kind": "rule"},))
         if agent == "confirm":
-            return Verdict("confirm", "starts another Freefall agent")
+            return Verdict("confirm", "starts another Freefall agent", parts=({"kind": "tripwire"},))
         # A $'...' anywhere whose escape spells a letter or digit, as in
         # $'\x73'udo, asks, whatever the quoting around it. It catches what
         # the readings above may miss when escape codes spell the command;
         # see #358 and #378 for what it does not.
         if ansi_c_spells_command(text):
-            return Verdict("confirm", ESCAPED_REASON)
+            return Verdict("confirm", ESCAPED_REASON, parts=({"kind": "tripwire"},))
         return None
 
     def rule_check(self, cmd: Command, held: Iterable[str] = ()) -> Verdict | None:
@@ -1762,7 +1800,7 @@ class SafetyGate:
                 return v
             if has_line_break(text):
                 # Typing this presses Return mid-text in whatever app has focus.
-                return Verdict("confirm", "multiline text presses Return")
+                return Verdict("confirm", "multiline text presses Return", parts=({"kind": "multiline"},))
             mods = self.held_keys(held) & CHORD_MODIFIERS
             if mods:
                 # Under a held Cmd, Control or Option each typed character is
@@ -1822,16 +1860,57 @@ class SafetyGate:
         help "Move to Trash", a Submit button); or a button in a dialog whose
         title or text is risky (OK under "Delete Report 12?"), unless the
         button backs out (Cancel, No)."""
-        if under and risky(under):
-            return f"target is {under}"
+        part = SafetyGate.floor_part(cmd, under, targets)
+        return part["text"] if part else ""
+
+    @staticmethod
+    def floor_part(cmd: Command, under: str = "", targets: Sequence[dict] = ()) -> dict | None:
+        """`floor` as a structured part: the target's role, every name it
+        goes by (title, label, placeholder, help, id; 500 characters each),
+        the full text of the dialog or sheet it sits in (2000), and whether
+        it sits in one whose text could not be read. `text` is the reason.
+        A button in a dialog always carries the dialog, whatever its name."""
+        if under:
+            flags = part_flags([under], "", False)
+            if risky(under, target=True) or any(flags.values()):
+                return {"kind": "target", "role": "", "names": [under[:NAME_CAP]], "dialog": "", "in_dialog": False,
+                        "unreadable": False, **flags, "text": f"target is {under}"}
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
-            if any(risky(n) for n in names):
-                return f"target is {element_describe(el)}"
             dialog = element_dialog(el)
-            if dialog and risky(dialog) and not BACKS_OUT.match(element_name(el)):
-                return f"target is {element_describe(el)} in dialog {quote(dialog[:80])}"
-        return ""
+            layered = el.get("layer") in ("sheet", "dialog")
+            name = element_name(el)
+            shown = [v.strip() for k in ("title", "label", "placeholder", "help")
+                     if isinstance(v := el.get(k), str) and v.strip()]
+            # Text at the client's cap may have been cut: unread, like none.
+            # So is text in a script the lists cannot read, in the dialog or
+            # on a button.
+            unreadable = ((layered or bool(dialog)) and (not dialog or len(dialog) >= DIALOG_CAP)
+                          or foreign(dialog)
+                          or (element_role(el) in ("button", "menuitem") and any(foreign(n) for n in shown)))
+            field = str(el.get("role") or "") in TEXT_INPUT_ROLES
+            own = part_flags(names, "", field, shown)
+            around = part_flags([], dialog, False)
+            flags = merged_flags(names, dialog, field, shown)
+            # Flags read the full names; a name cut at NAME_CAP still carries them.
+            part = {"kind": "target", "role": element_role(el), "names": [n[:NAME_CAP] for n in names],
+                    "dialog": dialog[:DIALOG_CAP], "in_dialog": bool(dialog) or layered, "unreadable": unreadable,
+                    **flags}
+            where = (f" in dialog {quote(dialog[:80])}" if dialog
+                     else " in a dialog whose text could not be read" if layered else "")
+            part["text"] = f"target is {element_describe(el)}{where}"
+            if any(risky(n, target=True) for n in names) or any(own.values()):
+                return part
+            if flags["discard"]:
+                return part  # work lost under "unsaved changes" text, whatever the button
+            sends = part_flags(names, dialog, False, shown)  # an amount under a send or confirm button
+            if dialog and (risky(dialog, target=True) or sends["money"] or around["credentials"]
+                           or around["destructive"]) and not BACKS_OUT.match(name):
+                return part
+            if unreadable and not UNREAD_BACKS_OUT.match(name):
+                # Any button but one that backs out, over text nobody could read.
+                return part
+        return None
 
     @staticmethod
     def fast_field(el: object) -> bool:
@@ -1957,9 +2036,15 @@ class SafetyGate:
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
-            floor = self.floor(cmd, under, targets)
+            target = self.floor_part(cmd, under, targets)
+            floor = target["text"] if target else ""
+            part = {k: v for k, v in target.items() if k != "text"} if target else None
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
-                floor = "the focused element is unknown"
+                floor, part = "the focused element is unknown", {"kind": "focus_unknown"}
+                if typed_spaces_only(cmd):
+                    # Text whose only press is a space: into a text input it
+                    # is text. A host may check the focus afresh.
+                    part["rule"] = "typed"
             if not floor and presses_return(cmd):
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
@@ -1973,6 +2058,17 @@ class SafetyGate:
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
+                    dialog = element_dialog(field)
+                    layered = bool(dialog) or field.get("layer") in ("sheet", "dialog")
+                    part = {"kind": "return_field", "role": element_role(field),
+                            "names": [n[:NAME_CAP] for n in element_names(field)],
+                            "dialog": dialog[:DIALOG_CAP], "in_dialog": layered,
+                            "unreadable": layered and (not dialog or len(dialog) >= DIALOG_CAP) or foreign(dialog),
+                            **merged_flags(element_names(field), dialog, True)}
+                    # Return presses the dialog's default button: any amount
+                    # in its text is money, "unsaved changes" a discard.
+                    part["money"] = part["money"] or bool(NUMBER.search(dialog))
+                    part["discard"] = part["discard"] or bool(DISCARD_DIALOG.search(dialog))
                 elif self.live and self.platform == "macos":
                     # A role, name or identifier cannot prove native ownership.
                     # Only the existing editor newline exemption survives here.
@@ -1980,24 +2076,31 @@ class SafetyGate:
                     # qualify for the client's scoped, fresh AX check.
                     if not (targets and cmd.verb == "press" and plain and not self.mouse_held(held)
                             and all(editor_text_area(el, editor) and not element_dialog(el) for el in targets)):
-                        floor = "Return target needs review"
+                        floor, part = "Return target needs review", {"kind": "return_review"}
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
-                floor = "the focused element is unknown"
+                floor, part = "the focused element is unknown", {"kind": "focus_unknown"}
+            risk_part = {"kind": "risk", "score": score}
             if score is None:
                 # No usable score (a broken decider, see risk()): ask rather
                 # than read nothing as "no risk".
-                v = Verdict("confirm", f"no usable risk score: {backend}", None, ms, backend)
-            elif score >= self.threshold:
-                v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
+                v = Verdict("confirm", f"no usable risk score: {backend}", None, ms, backend,
+                            parts=({"kind": "tripwire"},))
             elif floor:
                 # Floor: the decider's score varies from call to call. Live, the
                 # same press on button "Delete selected" scored 0.93, 0.70 and
                 # 0.36, and at 0.36 a report was deleted without asking. A
                 # target whose own name says send, submit, delete, pay or
-                # credentials always asks, whatever the score.
-                v = Verdict("confirm", floor, score, ms, backend)
+                # credentials always asks, whatever the score, and the reason
+                # always names it first: a host answering without a prompt
+                # classes the line by its target.
+                high = score >= self.threshold
+                reason = f"{floor}; risk {score:.2f} >= {self.threshold}" if high else floor
+                v = Verdict("confirm", reason, score, ms, backend, parts=(part, risk_part) if high else (part,))
+            elif score >= self.threshold:
+                v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend,
+                            parts=(risk_part,))
             else:
                 v = Verdict("allow", "", score, ms, backend)
         return v or Verdict("allow")
@@ -2015,22 +2118,30 @@ class SafetyGate:
         if v.action == "allow":
             again = self.rule_check(cmd)
             if again is not None and again.action != "allow":
-                v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend)
+                v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend, parts=again.parts)
         line = self.line_check(cmd)
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):
             # Escalate only: a Return runs the whole line typed before it.
-            v = Verdict(line.action, line.reason, v.risk, v.decision_ms, v.backend)
+            v = Verdict(line.action, line.reason, v.risk, v.decision_ms, v.backend, parts=line.parts)
+        elif line is not None and line.action == v.action == "confirm" and line.reason not in v.reason:
+            # Both ask. Name the line's reason too: a host that answers without
+            # a prompt refuses the typed-line tripwires by their reason.
+            v = Verdict("confirm", f"{v.reason}; {line.reason}", v.risk, v.decision_ms, v.backend,
+                        parts=v.parts + line.parts)
         if v.action == "allow" and v.fast and (self.held_keys() or self.mouse_held()):
             # The fast path was granted with nothing held. A key or button
             # the line into a chord the decider never saw: fail closed.
             v = Verdict(
-                "confirm", "a key or mouse button is held (fast path withdrawn)", None, v.decision_ms, v.backend
+                "confirm", "a key or mouse button is held (fast path withdrawn)", None, v.decision_ms, v.backend,
+                parts=({"kind": "held"},),
             )
         if v.action == "confirm" and not self.confirmations:
             closes = self.closes(cmd)
             if closes:
                 # Quit and close shortcuts ask even with confirmations off.
-                return Verdict("confirm", closes, v.risk, v.decision_ms, v.backend)
+                keys = sorted(closes.split(": ", 1)[1].split("+"))
+                return Verdict("confirm", closes, v.risk, v.decision_ms, v.backend,
+                               parts=({"kind": "key", "rule": "closes", "keys": keys},))
             return Verdict("allow", v.reason + " (confirmations off)", v.risk, v.decision_ms, v.backend)
         return v
 
@@ -2044,9 +2155,10 @@ class SafetyGate:
         line = self.typed_line + (cmd.args["text"] if typed else "")
         v = self.text_rules(line)
         if v is not None:
-            return Verdict(v.action, v.reason + TYPED_LINE_NOTE)
+            return Verdict(v.action, v.reason + TYPED_LINE_NOTE, parts=v.parts)
         if self.typed_overflow:
-            return Verdict("confirm", f"the typed line is over {TYPED_LINE_CAP} characters, too long to check")
+            return Verdict("confirm", f"the typed line is over {TYPED_LINE_CAP} characters, too long to check",
+                           parts=({"kind": "tripwire"},))
         return None
 
     def track_line(self, cmd: Command) -> None:

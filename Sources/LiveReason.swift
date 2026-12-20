@@ -18,24 +18,45 @@ import Synchronization
       }
     }
   }
+  /// The brain can leave token counts and peak memory unknown; only it
+  /// reports `queueMS`.
   struct Sample: Decodable, Sendable {
-    let inputTokens: Int
-    let outputTokens: Int
-    let peakMiB: Int
+    let inputTokens: Int?
+    let outputTokens: Int?
+    let peakMiB: Int?
+    var queueMS: Int? = nil
     let firstMS: Int?
     let totalMS: Int
   }
+  struct Question: Sendable {
+    let directory: URL
+    let system: String
+    let prompt: String
+    let image: Data?
+    let maxTokens: Int
+    let partial: (@Sendable (String) -> Void)?
+  }
+  /// Asks the planner brain that already holds this model, so a question
+  /// never loads a second copy. It throws `Failure.unavailable` when that
+  /// brain cannot answer (none, another model, no connection); then
+  /// `releaseBrain` frees the brain's model and the worker answers.
+  /// Cancelling it closes the brain's socket, which stops the model.
+  var brain: (@MainActor (Question) async throws -> (String, Sample))?
+  var releaseBrain: (@MainActor () -> Void)?
+  /// Whether the brain, not the worker, gave `lastSample`.
+  private(set) var answeredByBrain = false
   private(set) var lastSample: Sample?
   private let id = UUID()
   private static var owner: UUID?
   private static var worker: ReasonWorker?
   private static var active: ReasonWorker?
+  private static var asking: Task<(String, Sample), Error>?
   private static var idle: Task<Void, Never>?
 
   /// Start the worker before speech ends. It can accept a request while it
   /// warms up without consuming a model turn or occupying the busy slot.
   func prepare(directory: URL) {
-    guard directory.isFileURL, Self.worker == nil, Self.active == nil,
+    guard directory.isFileURL, brain == nil, Self.worker == nil, Self.active == nil, Self.asking == nil,
           let worker = try? ReasonWorker(directory: directory, warm: true) else { return }
     Self.worker = worker
     Self.owner = id
@@ -48,14 +69,55 @@ import Synchronization
     guard directory.isFileURL, !prompt.isEmpty, system.utf8.count + prompt.utf8.count <= 32_768,
       image.map({ (1...6_291_456).contains($0.count) }) ?? true, (1...1024).contains(maxTokens)
     else { throw Failure.invalid }
-    guard Self.active == nil else { throw Failure.busy }
+    guard Self.active == nil, Self.asking == nil else { throw Failure.busy }
     Self.idle?.cancel()
+    lastSample = nil
+    answeredByBrain = false
+    if let brain {
+      // One copy of the model: an idle worker goes before the brain is asked.
+      if Self.worker != nil { Self.release() }
+      // The socket emits cumulative previews off the main actor. Keep only
+      // the latest and drain before publishing the final answer.
+      let (updates, sink) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
+      let emit: @Sendable (String) -> Void = { text in sink.yield(text) }
+      let question = Question(directory: directory, system: system, prompt: prompt, image: image,
+        maxTokens: maxTokens, partial: onPartial == nil ? nil : emit)
+      let call = Task {
+        defer { sink.finish() }
+        return try await brain(question)
+      }
+      Self.asking = call
+      Self.owner = id
+      do {
+        let (text, stats) = try await withTaskCancellationHandler {
+          for await preview in updates {
+            guard !Task.isCancelled, !call.isCancelled, Self.asking == call else { break }
+            onPartial?(preview)
+          }
+          return try await call.value
+        } onCancel: { call.cancel() }
+        guard Self.asking == call, !call.isCancelled else { throw CancellationError() }
+        Self.asking = nil
+        try Task.checkCancellation()
+        lastSample = stats
+        answeredByBrain = true
+        return text
+      } catch Failure.unavailable where !call.isCancelled {
+        if Self.asking == call { Self.asking = nil }
+        // The brain's model goes before the worker loads its own.
+        releaseBrain?()
+        try Task.checkCancellation()
+      } catch {
+        if Self.asking == call { Self.asking = nil }
+        if call.isCancelled { throw CancellationError() }
+        throw error
+      }
+    }
     if Self.worker?.directory != directory || Self.worker?.running == false { Self.release() }
     let current = try Self.worker ?? ReasonWorker(directory: directory)
     Self.worker = current
     Self.active = current
     Self.owner = id
-    lastSample = nil
     defer { if Self.active === current { Self.active = nil } }
     do {
       let request = ReasonWorker.Request(system: system, prompt: prompt, image: image,
@@ -91,6 +153,8 @@ import Synchronization
     idle = nil
     owner = nil
     active = nil
+    asking?.cancel()
+    asking = nil
     worker?.stop()
     worker = nil
   }

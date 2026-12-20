@@ -140,6 +140,16 @@ import Foundation
     }
     LiveRouter.isRunning = { _ in false }
     precondition(!quits("quit Spotify") && !quits("close Spotify"))
+    // "Close the <App> window": that running app forward, then its front window closed.
+    precondition(LiveRouter.route("close the Finder window") == .planner)  // not running here
+    LiveRouter.isRunning = { ["Finder", "Safari", "Zed", "System Settings"].contains($0) }
+    for phrase in ["close the Finder window", "Close the Finder window.", "close Finder window", "close the Finder's window"] {
+      precondition(LiveRouter.route(phrase) == .actions([.openApp("Finder"), .window(.closeWindow)]), phrase)
+    }
+    precondition(LiveRouter.route("close the Zed window") == .actions([.openApp("Zed"), .window(.closeWindow)]))
+    precondition(LiveRouter.route("close the settings window") == .planner)  // protected
+    precondition(LiveRouter.route("close the Finder window and the Safari window") == .planner)
+    precondition(LiveAction.window(.closeWindow).descriptor.risk == .sensitive)
     LiveRouter.isRunning = { running.contains($0) }
     precondition(LiveAction.quitApp("Spotify").descriptor.id == "app.quit")
     precondition(LiveAction.quitApp("Spotify").descriptor.risk != .navigation)
@@ -298,6 +308,13 @@ import Foundation
            .actions([.openApp("Safari"), .browser(.address)]))
     expect("Open Safari, actually open Spotify", .actions([.openApp("Spotify")]))
     expect("Open three tabs", .actions(Array(repeating: .browser(.newTab), count: 3)))
+    // A visit opens its own new tab: one asked for just before it is not a second, blank one.
+    let hgtv = URL(string: "https://hgtv.com")!
+    expect("Open a new tab and go to hgtv.com", .actions([.url(hgtv)]))
+    expect("Open a new tab and then go to hgtv.com", .actions([.url(hgtv)]))
+    expect("Open Safari, open a new tab and go to hgtv.com", .actions([.openApp("Safari"), .url(hgtv)]))
+    expect("Go to hgtv.com and open a new tab", .actions([.url(hgtv), .browser(.newTab)]))
+    expect("Open a new tab and zoom in", .actions([.browser(.newTab), .browser(.zoomIn)]))
     for (direction, sign) in [("up", -1), ("down", 1)] {
       for (quantity, size) in [("half a page", 3), ("half a screen", 3), ("a full page", 6), ("two pages", 12)] {
         for verb in ["scroll", "move"] {

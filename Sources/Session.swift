@@ -608,6 +608,7 @@ struct DictationDraft {
           }
         }
         trace("Listening", liveText ? "Preview enabled" : "Compact")
+        if !liveMode { Insertion.shared.requestEditorTree() }
         startedAt = Date()
         phase = .listening
         warmModel()
@@ -1195,6 +1196,7 @@ struct DictationDraft {
     let route = nativeInputReady && !prefersDirect ? "Native" : inputReady ? "Direct" : "Permission required"
     trace("Typing route", "\(route) · \(app?.bundleIdentifier ?? "Unknown")")
     let outcome = try await Insertion.shared.deliver(text, manualRetry: manualRetry, submit: direct)
+    Insertion.shared.releaseEditorTree()
     guard token == generation else { return }
     saveFinal()
     completeInsertion(outcome, text: text)

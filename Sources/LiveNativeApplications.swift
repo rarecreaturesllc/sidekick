@@ -147,6 +147,10 @@ extension LiveNative {
 
     func wait(for app: LiveAppResolver.App, urls: [URL], run: Run) async throws -> NSRunningApplication {
       let config = NSWorkspace.OpenConfiguration()
+#if SIDEKICK_LIVE_HARNESS
+      // The test copy runs in a private home (CFFIXED_USER_HOME); apps it opens must use the real one.
+      if let real = getpwuid(getuid())?.pointee.pw_dir { config.environment = ["CFFIXED_USER_HOME": String(cString: real)] }
+#endif
       config.activates = true
       config.addsToRecentItems = false
       return try await withTaskCancellationHandler {
@@ -268,6 +272,11 @@ extension LiveNative {
     // A cold launch (Spotify took over 1.5 s) activates only once it has
     // finished launching: give it longer before calling focus uncertain.
     let cold = !NSRunningApplication.runningApplications(withBundleIdentifier: app.id).contains { !$0.isTerminated }
+    // What the app's focused window showed before the request: an
+    // observation that was already true then is not proof of this request.
+    let before: Shown? = if let resource, pane == nil, !cold, AXIsProcessTrusted() {
+      try await Self.background { Self.shown(app.id, resource) }
+    } else { nil }
     let opened = try await LaunchReceipt().wait(for: app, urls: resource.map { [$0] } ?? [], run: run)
     let focusWait = Self.focusWait(cold: cold, finishedLaunching: opened.isFinishedLaunching)
     guard opened.bundleIdentifier == app.id, opened.bundleURL?.resolvingSymlinksInPath().path == app.url.path,
@@ -281,6 +290,13 @@ extension LiveNative {
     guard AXIsProcessTrusted() else { return }
     let pid = opened.processIdentifier
     let web = pane == nil && !resource.isFileURL
+    let prior = before?.pid == pid ? before : nil
+    // Unknown when the app was running but its window couldn't be read first.
+    let baseline = cold || prior != nil
+    let folderName = app.id == Self.finderID && resource.isFileURL
+      ? FileManager.default.displayName(atPath: resource.path) : ""
+    // The trace's stages split the open request (through focus) from the evidence wait.
+    run.didDispatch()
     run.verified = try await Self.until(web ? 1750 : 650) {
       try run.require(app.id)
       guard opened.isActive, NSWorkspace.shared.frontmostApplication == opened
@@ -290,14 +306,76 @@ extension LiveNative {
         if let pane { return window.title == pane }
         if resource.isFileURL {
           let document = window.attr(kAXDocumentAttribute) ?? window.attr(kAXURLAttribute)
-          return Self.fileURL(document)?.resolvingSymlinksInPath().path == resource.resolvingSymlinksInPath().path
+          if document != nil && (document as? String)?.isEmpty != true {
+            return Self.fileURL(document)?.resolvingSymlinksInPath().path == resource.resolvingSymlinksInPath().path
+          }
+          // macOS 27 Finder reads an empty AXDocument. Its window title is the
+          // folder's display name: proof only in a window that didn't already show it.
+          let same = prior?.window.map { CFEqual($0.element, window.element) } == true
+          return baseline && Self.openedFolder(name: folderName, title: window.title, before: same ? prior?.title : nil)
         }
-        guard Self.showsLoadedPage(resource, in: window),
+        // A visit is proved by the navigation, not by the page finishing: the
+        // window's page is on the requested site (https, www. and a front
+        // page redirect included), even while it is still loading. Never
+        // without a look first. A cold launch has none, and its restored
+        // windows may already show the site: only its front page counts then.
+        guard baseline, Self.showsSite(resource, in: window, stale: prior?.page, anyPage: !cold),
               let current = Target.focusedWindow(pid) else { return false }
         return CFEqual(current.element, window.element) && Target.normal(current, pid: pid)
       }
     }
     if web && run.verified { try run.require(opened) }
+  }
+
+  /// The app's focused window before an open request, and the page in it
+  /// that already showed the requested site.
+  struct Shown: @unchecked Sendable {
+    let pid: pid_t
+    let window: AXNode?
+    let title: String
+    let page: AXNode?
+  }
+
+  nonisolated static func shown(_ id: String, _ resource: URL) -> Shown? {
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
+    guard running.count == 1, let pid = running.first?.processIdentifier else { return nil }
+    let window = Target.focusedWindow(pid)
+    return Shown(pid: pid, window: window, title: window?.title ?? "",
+                 page: resource.isFileURL ? nil : window.flatMap { siteArea(resource, in: $0) })
+  }
+
+  /// A Finder window titled with the folder's display name, unless that same
+  /// window (`before`: its title then) already showed that name.
+  nonisolated static func openedFolder(name: String, title: String, before: String?) -> Bool {
+    !name.isEmpty && title == name && before != name
+  }
+
+  /// "Go to cnbc.com" asks for the site, and the browser lands on its https,
+  /// www. or regional front page (https://www.cnbc.com/world/). Proof that it
+  /// got there: the page is on the requested host (a leading "www." ignored on
+  /// both sides), over https or the requested scheme, on the same port, with
+  /// no credentials. A request that names a path or a query also needs that
+  /// path and query (a trailing slash ignored). Another host is never proof.
+  /// `anyPage` false: the site alone needs its front page, not another page of it.
+  nonisolated static func reachedSite(_ requested: URL, _ raw: CFTypeRef?, anyPage: Bool = true) -> Bool {
+    guard let actual = (raw as? URL) ?? (raw as? String).flatMap({ URL(string: $0) }),
+      let lhs = URLComponents(url: requested, resolvingAgainstBaseURL: false),
+      let rhs = URLComponents(url: actual, resolvingAgainstBaseURL: false),
+      let asked = lhs.scheme?.lowercased(), ["http", "https"].contains(asked),
+      let landed = rhs.scheme?.lowercased(), landed == asked || landed == "https",
+      lhs.user == nil, lhs.password == nil, rhs.user == nil, rhs.password == nil,
+      let wanted = lhs.host?.lowercased(), let got = rhs.host?.lowercased(), lhs.port == rhs.port
+    else { return false }
+    func bare(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+    guard !bare(wanted).isEmpty, bare(wanted) == bare(got) else { return false }
+    func page(_ value: URLComponents) -> String {
+      var trimmed = value.percentEncodedPath
+      while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
+      return trimmed.isEmpty ? "/" : trimmed
+    }
+    // The site alone was asked for: any page of it is that site.
+    if anyPage, page(lhs) == "/", lhs.percentEncodedQuery == nil { return true }
+    return page(lhs) == page(rhs) && lhs.percentEncodedQuery == rhs.percentEncodedQuery
   }
 
   nonisolated static func sameWebDocument(_ requested: URL, _ raw: CFTypeRef?) -> Bool {

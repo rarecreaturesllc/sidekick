@@ -22,7 +22,7 @@ methods = {
     "ADMIT": between(session, "    func acceptFrame(", "    /// Publish the mapping"),
     "PUBLISH": publish,
     "FRESH": between(session, "    var lastFrameSeq:", "    /// When ScreenCaptureKit last delivered"),
-    "METADATA": between(capture, "        let screen = options.mode == .screen", "        guard let pb = sb.imageBuffer else"),
+    "METADATA": between(capture, "        let screen = options.mode == .screen", "        guard let pb = image else"),
     "GAP": between(capture, "    var lastCallback:", "    var snapshotPending"),
     "LAYOUT": between(capture, "        let w = CVPixelBufferGetWidth(pb)", "        var grid: [UInt8]?"),
 }
@@ -54,7 +54,7 @@ enum DispatchQueue {
     }
 }
 final class ScreenCapturer {
-    var seq: UInt32 = 0, stopped = false, onGap: (() -> Void)?
+    var seq: UInt32 = 0, stopped = false, onGap: (() -> Void)?, gapReason = "lost_screen", onPause: ((Int) -> Void)?
     let emit: (CapturedFrame) -> Void
     init(options: Mode, clock: Clock, emit: @escaping (CapturedFrame) -> Void) { self.emit = emit }
 }
@@ -134,9 +134,15 @@ final class Stream {
     var secure = false, idle = false, requestingFresh = false, lastSent = 9.9
     func IsSecureEventInputEnabled() -> Bool { secure }
     var newestScreenSample = 9.0, lastDeliveredCapture: Double? = 8, screenGap = -Double.infinity
-    var onGap: (() -> Void)?, reads = 0
+    var onGap: (() -> Void)?, reads = 0, gapReason = ""
+    var onLog: ((String) -> Void)?
+    let leadLock = NSLock()
+    var leadMax = 0.0, leadDrops = 0
+    static let displayLead = 0.066
+    static func clampLead(_ t: Double, now: Double) -> Double { t > now && t - now <= displayLead ? now : t }
     // GAP
     func receive(_ info: [Key:Any]?, _ sb: Sample) {
+        let image = sb.imageBuffer
         // METADATA
     }
     func process(_ pb: Pixel, status: SCFrameStatus?, displayTime: UInt64?, captured: Double?, screenCallback: Double?) {
@@ -159,10 +165,20 @@ for secure in [true, false] {
         precondition(gaps == (secure ? 1 : 0))
     }
 }
-for tick in [800, 850, 899, 900, 901, 999, 1000, 1001] {
+for tick in [800, 850, 899, 900, 901, 999, 1000, 1001, 1007] {
     let stream = Stream()
     stream.receive([.displayTime: NSNumber(value: tick)], good)
-    precondition(stream.reads == ([901, 999, 1000].contains(tick) ? 1 : 0))
+    // 1001 leads the callback by 10 ms (macOS 27): within `displayLead`, it is now.
+    precondition(stream.reads == ([901, 999, 1000, 1001].contains(tick) ? 1 : 0))
+}
+// Further ahead than the clamp: dropped, logged once, never a lost screen.
+do {
+    let stream = Stream()
+    var gaps = 0, logs = 0
+    stream.onGap = { gaps += 1 }
+    stream.onLog = { _ in logs += 1 }
+    for _ in 0..<3 { stream.receive([.displayTime: NSNumber(value: 1030)], good) }
+    precondition(stream.reads == 0 && gaps == 0 && logs == 1 && stream.leadDrops == 3 && stream.leadMax > 0.29)
 }
 // Fresh status changes can invalidate the previous image even without
 // pixels. A delayed blank frame older than our current sample cannot.

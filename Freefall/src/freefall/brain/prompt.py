@@ -323,6 +323,7 @@ def build_context(
     elements_truncated: bool = False,
     guide: bool = False,
     app_notes: tuple[str, list[str]] | None = None,
+    front_app: str | None = None,
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -351,6 +352,10 @@ def build_context(
     if grid:
         screen += "; write every X Y on the 0-1000 grid"
     lines.append(screen)
+    front = plain_note(front_app)[:80] if front_app else ""
+    if front:
+        # Where keys and text go, when this frame was taken. App names are app text: untrusted.
+        lines.append(f"Frontmost app: {front}")
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:

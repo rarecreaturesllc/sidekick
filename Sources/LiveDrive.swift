@@ -32,6 +32,13 @@ extension LiveController {
       return self.driveInProgress && self.approval == nil && NSApp.modalWindow == nil
     }
     wireUserActivity()
+    // Local questions go to the brain that already holds the model; the
+    // worker answers only after that brain has stopped.
+    reason.brain = { [weak self] question in
+      guard let self else { throw LiveReason.Failure.unavailable }
+      return try await self.askBrain(question)
+    }
+    reason.releaseBrain = { [weak self] in self?.stopBrain() }
     guardrail.onInterruption = { [weak self] why in
       guard let self else { return }
       if self.active || self.consent {
@@ -43,7 +50,7 @@ extension LiveController {
     guardrail.onMemoryPressure = { [weak self] in
       guard let self else { return }
       self.reason.stop()
-      if !self.working { self.closePlanner() }
+      if !self.working { self.stopBrain() }
     }
     guardrail.watch()
   }
@@ -134,6 +141,18 @@ extension LiveController {
     return false
   }
 
+  /// A request with a sensitive action that acts on the app in front was
+  /// said with another app in front (`heardIn`; nil: unknown, or Sidekick).
+  /// Actions after one that brings an app forward act on that app instead.
+  nonisolated static func heardElsewhere(_ actions: [LiveAction], heardIn: pid_t?, front: pid_t?) -> Bool {
+    guard let heardIn else { return false }
+    for action in actions {
+      guard action.needsForeground else { return false }
+      if action.descriptor.risk == .sensitive { return heardIn != front }
+    }
+    return false
+  }
+
   /// A native result that posted nothing because the user was active: the
   /// action may run in the next pause.
   static func stoppedForUser(_ result: LiveNativeResult) -> Bool {
@@ -177,7 +196,8 @@ extension LiveController {
       completeTurn(id, outcome: "Objective unavailable", message: "Choose On this Mac and Drive, with app audio off, for an objective.")
       return
     }
-    closePlanner()
+    // The brain answers the objective's local steps with the model it holds.
+    if connected { closePlanner() }
     status = "Preparing plan"
     execution = Task { [weak self] in await self?.runObjective(request, id: id) }
   }
@@ -249,7 +269,7 @@ extension LiveController {
   /// Returns true if an inert response, a native execution or a bounded
   /// objective owns the request. A planner handoff happens only before input.
   func routeLive(_ value: String, route: LiveRoute, request selected: LiveObjectiveRequest?,
-                 routeMS: Double, allowChatChoice: Bool = false) -> Bool {
+                 routeMS: Double, heardIn: pid_t? = nil, allowChatChoice: Bool = false) -> Bool {
     let request = selected ?? LivePlanBuilder.detect(value, route: route)
     let id = UUID()
     operationID = id
@@ -280,7 +300,8 @@ extension LiveController {
     case .clarify(let note):
       if builtIn && LivePlanBuilder.localQuestion(value) {
         performance.routed(.localAnswer, ms: routeMS)
-        closePlanner()
+        // The brain answers with the model it holds (LiveReason.brain).
+        if connected { closePlanner() }
         status = "Thinking"
         execution = Task { [weak self] in await self?.answerQuestion(value, id: id) }
       } else {
@@ -294,6 +315,14 @@ extension LiveController {
       if connected { closePlanner() }
       guard actions.allSatisfy(\.isValid), !actions.isEmpty else {
         completeTurn(id, outcome: "Unclear", message: "Please specify the target and action.")
+        return true
+      }
+      // A queued "close this tab" belongs to the app that was in front when it was said.
+      if heardIn == nil, actions.contains(where: { $0.needsForeground && $0.descriptor.risk == .sensitive }) {
+        trace("Arrival app", "Unknown (Sidekick was in front) · sensitive action checked against the app in front now")
+      }
+      if Self.heardElsewhere(actions, heardIn: heardIn, front: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
+        completeTurn(id, outcome: "Target changed", message: "The app in front changed while that waited. Say it again.")
         return true
       }
       guard validDrive(id), guardrail.start() else {
@@ -348,7 +377,7 @@ extension LiveController {
       // A read-only request gets the same screenshot answer as a question,
       // without starting the planner and its pointer controls.
       performance.routed(.localAnswer, ms: routeMS)
-      closePlanner()
+      if connected { closePlanner() }
       status = "Thinking"
       execution = Task { [weak self] in await self?.answerQuestion(value, id: id) }
       return true
@@ -523,8 +552,21 @@ extension LiveController {
           return
         }
       }
+      // Keep a short cancellation window after review for actions without spoken undo.
+      var noticeShown: Double?
+      if let notice = action.notice, LiveGuard.noticeSeconds > 0 {
+        showAction(notice)
+        let shown = guardrail.clock.now()
+        noticeShown = shown
+        try? await Task.sleep(for: .seconds(LiveGuard.noticeSeconds))
+        guard operationID == id, !Task.isCancelled else { return }
+        if guardrail.escapedSince(shown) {
+          completeTurn(id, outcome: "Cancelled", message: "Cancelled", suspected: false)
+          return
+        }
+      }
       // The user may be typing or pointing elsewhere. Act only in a pause,
-      // then check the approved app and bind its focus again. The action
+      // then check the target app and bind its focus again. The action
       // stops before its next event if they start again (LiveNative.Run);
       // one that posted nothing waits for the next pause.
       let deadline = ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
@@ -552,6 +594,11 @@ extension LiveController {
           }
         }
         guard validDrive(id) else { completeTurn(id, outcome: "Suspended", message: "Live paused."); return }
+        // Read again right before dispatch: an Esc in the notice's last moment.
+        if let noticeShown, guardrail.escapedSince(noticeShown) {
+          completeTurn(id, outcome: "Cancelled", message: "Cancelled", suspected: false)
+          return
+        }
         if status == LiveGuard.waitingForPause { status = "Working" }
         driveInProgress = true
         began = LivePerformance.now()
@@ -729,11 +776,13 @@ extension LiveAction {
     case .edit(.copy): return "Copying"
     case .edit(.paste): return "Pasting"
     case .edit(.save): return "Saving"
+    case .edit(.cut): return "Cutting"
     case .edit: return "Editing"
     case .findFile, .findOnPage, .webSearch: return "Searching"
     case .url: return "Opening page"
     case .window(.previousApp): return "Switching apps"
     case .window(.nextWindow), .window(.previousWindow): return "Switching windows"
+    case .window(.closeWindow): return "Closing window"
     case .window: return "Arranging windows"
     case .scroll: return "Scrolling"
     case .media(.brighter), .media(.dimmer): return "Adjusting display"
@@ -765,6 +814,18 @@ extension LiveAction {
     case .window(.closeWindow): return "Close the active window\(scope)."
     case .edit(let edit): return "Use \(edit.rawValue)\(scope)."
     default: return "\(descriptor.id)\(scope)"
+    }
+  }
+
+  /// The non-modal notice shown for `LiveGuard.noticeSeconds` before a
+  /// sensitive action with no spoken undo; nil runs it at once.
+  var notice: String? {
+    switch self {
+    case .window(.closeWindow): return "Closing window · say stop or press Esc"
+    case .edit(.save): return "Saving · say stop or press Esc"
+    case .rename: return "Renaming item · say stop or press Esc"
+    case .newFolder: return "Creating folder · say stop or press Esc"
+    default: return nil
     }
   }
 }

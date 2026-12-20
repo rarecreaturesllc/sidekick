@@ -29,6 +29,9 @@ public struct ExecOutcome: Sendable {
     /// `point #N`: the element's frame now (global points), for the overlay.
     /// Local only, never sent.
     public var area: CGRect?
+    /// Drive `open`: the process it brought forward (the app, or the app
+    /// that handles the link or folder) when known. Local only, never sent.
+    public var openedPID: pid_t?
 
     public init(ok: Bool, error: String? = nil, via: String, postedAt: Double? = nil, observed: [String: String] = [:],
                 planned: [OSEvent] = [], cursor: CGPoint? = nil)
@@ -226,14 +229,24 @@ public final class Executor {
             && driveWindows(target.points) == target.windows
     }
 
-    func stillAt(_ target: DriveTarget) -> Bool {
-        guard held.isEmpty, sameWindows(target) else { return false }
+    func stillAt(_ target: DriveTarget) -> Bool { notStillAt(target) == nil }
+
+    /// Why the pointer is no longer where an approach left it, for
+    /// diagnostics: keys_held, window_changed or pointer_off_<N>pt; nil while it is.
+    func notStillAt(_ target: DriveTarget) -> String? {
+        guard held.isEmpty else { return "keys_held" }
+        guard sameWindows(target) else { return "window_changed" }
         let p = pointerLocation()
-        return hypot(p.x - target.point.x, p.y - target.point.y) <= 1.5
+        let off = hypot(p.x - target.point.x, p.y - target.point.y)
+        return off <= 1.5 ? nil : "pointer_off_\(Int(off.rounded()))pt"
     }
 
     /// The frontmost app's pid: where drive-mode key events land.
     public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
+    /// The app with focus, read live from Accessibility (not AppKit's
+    /// cached frontmost app, which lags off the main thread): an `open` in
+    /// Drive is done only once the app it opened has it.
+    public var liveFrontPID: () -> pid_t? = { FocusedApp.systemWide() }
     /// Private mode: the process instance capture is bound to (the app the
     /// user shares). The session sets it; nil falls back to the target app
     /// by name, taken once per command.
@@ -865,6 +878,10 @@ public final class Executor {
     public var performOpen: (OpenTarget, Bool) -> String? = { target, activate in
         let ws = NSWorkspace.shared
         let cfg = NSWorkspace.OpenConfiguration()
+#if SIDEKICK_LIVE_HARNESS
+        // The test copy runs in a private home (CFFIXED_USER_HOME); apps it opens must use the real one.
+        if let real = getpwuid(getuid())?.pointee.pw_dir { cfg.environment = ["CFFIXED_USER_HOME": String(cString: real)] }
+#endif
         cfg.activates = activate
         let done = DispatchSemaphore(value: 0)
         var failed = false
@@ -982,13 +999,35 @@ public final class Executor {
             case .folder: break
             }
         }
+        var opened: pid_t?
+        if mode == .drive {
+            switch target {
+            case .app(let path): opened = runningPID(path)
+            case .link(let url, let browser): opened = (browser ?? defaultHandler(url)).flatMap { runningPID($0.path) }
+            case .folder:
+                opened = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder").flatMap { runningPID($0.path) }
+            }
+        }
+        if mode == .drive, case .app(let path) = target {
+            // Already running behind another app: the workspace call returns
+            // and AppKit may still call it active from before. Wait for the
+            // focus itself; unknown counts as not there.
+            guard let pid = runningPID(path) else { return fail("open_not_active") }
+            let deadline = clock.now() + 2
+            while liveFrontPID() != pid {
+                guard clock.now() < deadline else { return fail("open_not_active") }
+                usleep(20_000)
+            }
+        }
         var observed = ["open": kind]
         if mode == .drive, case .app(let path) = target, let pid = runningPID(path),
            let app = NSRunningApplication(processIdentifier: pid), let bundle = app.bundleURL,
            ApplicationNames.sameBundle(bundle, URL(fileURLWithPath: path)) {
             observed["opened_app"] = app.localizedName
         }
-        return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
+        var out = ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
+        out.openedPID = opened
+        return out
     }
 
     // MARK: - copy X Y W H

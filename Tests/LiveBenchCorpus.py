@@ -173,7 +173,7 @@ for phrase, labels in (
     ("Scroll down twice and then zoom in",["scrollDown","scrollDown","zoomIn"]),
     ("Undo then redo",["undo","redo"]),
     ("Go back and refresh the page",["back","reload"]),
-    ("Open a new tab and then go to github.com",["newTab","url:https://github.com"]),
+    ("Open a new tab and then go to github.com",["url:https://github.com"]),
     ("Set volume to fifty percent then play music",["volume:50","mediaPlay"]),
     ("Switch to Finder and open Downloads",["app:Finder","folder:Downloads"]),
 ):

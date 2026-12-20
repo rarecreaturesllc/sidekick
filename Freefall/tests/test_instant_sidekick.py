@@ -103,6 +103,33 @@ class ReturnChecks(unittest.IsolatedAsyncioTestCase):
         gate.s.mode = "background"
         self.assertFalse(gate.recheck_return(cmd, unknown))
 
+    async def test_typed_spaces_on_unknown_focus_get_a_manual_recheck(self):
+        # "write the word hello forty times" right after a click: no focus
+        # report yet. The host may check afresh that a text input has focus.
+        gate = self.gate
+        typed = parse_line('type "hello hello"')
+        unknown = await gate.assess(typed)
+        self.assertEqual([dict(p) for p in unknown.parts], [{"kind": "focus_unknown", "rule": "typed"}])
+        self.assertTrue(gate.recheck_typing(typed, unknown))
+        self.assertFalse(gate.recheck_return(typed, unknown))
+        await gate.finalize(typed, unknown)
+        self.assertIs(gate.s.request.await_args.kwargs["recheck_return"], False)  # never routine
+        # A line break, a Tab before a space, a press of Space, or
+        # anything held: no recheck.
+        for line in [r'type "a\nb"', r'type "a\tb c"', "press space"]:
+            cmd = parse_line(line)
+            v = await gate.assess(cmd)
+            self.assertFalse(gate.recheck_typing(cmd, v), line)
+        for state in [{"held": ["cmd"]}, {"held": [], "ax_focus": {"role": "AXButton"}}]:
+            gate.s.state = state
+            self.assertFalse(gate.recheck_typing(typed, unknown))
+        gate.s.state = {"held": []}
+        gate.held.add("cmd")
+        self.assertFalse(gate.recheck_typing(typed, await gate.assess(typed)))
+        gate.held.clear()
+        gate.s.mode = "background"
+        self.assertFalse(gate.recheck_typing(typed, unknown))
+
     async def test_unverified_targets_keep_manual_review(self):
         gate = self.gate
         search = {"role": "AXSearchField", "title": "Search"}
@@ -130,6 +157,49 @@ class ReturnChecks(unittest.IsolatedAsyncioTestCase):
         self.assertIs(gate.s.request.await_args.kwargs["recheck_return"], True)
         await gate.finalize(parse_line("press space"), await gate.assess(parse_line("press space")))
         self.assertNotIn("recheck_return", gate.s.request.await_args.kwargs)
+
+    async def test_the_reason_reaches_sidekick_before_the_question(self):
+        # Sidekick answers with no prompt from the gate's reason, sent as
+        # computer.safety.finished (outcome confirm, same cmd_id) first.
+        gate, order = self.gate, []
+        gate.s.emit = AsyncMock(side_effect=lambda *a, **k: order.append(("emit", a, k)))
+        gate.s.request = AsyncMock(side_effect=lambda *a, **k: order.append(("request", a, k)) or True)
+        cmd = parse_line("press cmd+w")
+        await gate.finalize(cmd, await gate.assess(cmd))
+        self.assertEqual([o[0] for o in order], ["emit", "request"])
+        (_, args, kw), (_, rargs, rkw) = order
+        self.assertEqual((args[0], kw["outcome"], kw["cmd_id"]), ("computer.safety.finished", "confirm", rkw["cmd_id"]))
+        self.assertTrue(kw["reason"].startswith("quits or closes"))
+        self.assertEqual(rargs[1], "confirm.request")
+        # Structured parts, and the line for diagnostics without its text.
+        self.assertEqual(kw["parts"], [{"kind": "key", "rule": "closes", "keys": ["cmd", "w"]}])
+        self.assertEqual(kw["command"], "press cmd+w")
+        order.clear()
+        typed = parse_line('type "my secret note"')
+        await gate.finalize(typed, await gate.assess(typed))
+        kw = order[0][2]
+        self.assertEqual(kw["command"], "type")
+        self.assertNotIn("secret", str(kw["parts"]) + kw["command"])
+
+    async def test_a_typed_line_tripwire_is_not_masked_by_a_return_that_asks(self):
+        gate, cmd = self.gate, self.cmd
+        gate.typed_overflow = True
+        once = gate.ordered_verdict(cmd, await gate.assess(cmd))
+        self.assertEqual(once.action, "confirm")
+        self.assertIn("the focused element is unknown", once.reason)
+        self.assertIn("too long to check", once.reason)
+        self.assertEqual(gate.ordered_verdict(cmd, once).reason, once.reason)  # idempotent
+
+    def test_reason_strings_sidekick_matches(self):
+        from freefall.safety import gate
+
+        with open(gate.__file__, encoding="utf-8") as f:
+            source = f.read()
+        self.assertIn("escape codes", gate.ESCAPED_REASON)
+        self.assertEqual(gate.CLOSE_REASON, "quits or closes")
+        for text in ["starts another Freefall agent", "too long to check", "no usable risk score",
+                     '"deletes: ', '"sends: ', "multiline text presses Return", "where Return may send"]:
+            self.assertIn(text.strip('"'), source, text)
 
 
 if __name__ == "__main__":

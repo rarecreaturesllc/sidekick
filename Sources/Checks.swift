@@ -249,6 +249,10 @@ extension App {
     precondition(!Self.showsMenu(.leftMouseUp, modifiers: []))
     precondition(Self.showsMenu(.rightMouseUp, modifiers: []))
     precondition(Self.showsMenu(.leftMouseUp, modifiers: .control))
+    precondition(Self.dashboardCloses(visible: true, onActiveSpace: true, miniaturized: false, inFront: true))
+    precondition(!Self.dashboardCloses(visible: true, onActiveSpace: true, miniaturized: false, inFront: false))
+    precondition(!Self.dashboardCloses(visible: false, onActiveSpace: true, miniaturized: false, inFront: true))
+    precondition(!Self.dashboardCloses(visible: true, onActiveSpace: true, miniaturized: true, inFront: true))
     for enabled in [true, false] {
       let rows = statusMenu(canCheck: enabled).items.filter { !$0.isSeparatorItem }
       precondition(rows.map(\.title) == ["Settings…", "Check for Updates…", "Report an Issue…", "Beta Diagnostics…", "Quit Sidekick"])
@@ -264,6 +268,9 @@ extension App {
     fixture.alphaValue = 0
     fixture.ignoresMouseEvents = true
     window = fixture
+    let inFront = windowInFront
+    windowInFront = { _ in true }
+    defer { windowInFront = inFront }
     for _ in 0..<2 {
       fixture.orderFrontRegardless()
       precondition(fixture.isVisible && fixture.isOnActiveSpace)

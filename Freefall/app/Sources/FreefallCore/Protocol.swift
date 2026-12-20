@@ -466,6 +466,10 @@ public struct FrameMeta: Codable, Equatable, Sendable {
     /// ts). The brain counts a frame captured after a command's `at` as
     /// showing it, even when the frame arrives before the acknowledgement.
     public var captured: Double?
+    /// The app in front when the frame was sent (display name, under the
+    /// rule `ClientState.frontmost_app` follows): the brain names it for the
+    /// turn planned on this frame, and the frame's keys go only to it.
+    public var front_app: String? = nil
     public init(seq: UInt32, width: Int, height: Int, display: UInt32, scale: Double, changedRect: [Int]?, region: [Double]? = nil,
                 windows: Int? = nil, captured: Double? = nil) {
         self.seq = seq
@@ -588,6 +592,31 @@ public struct SafetyEvent: Codable, Equatable, Sendable {
     /// A second `computer.safety.finished` for a line that showed a target
     /// but was not sent after all (stale target, repeat guard, declined).
     public var withdrawn: Bool?
+    /// On a confirm: what the gate asks about, structured (`reason` is the
+    /// same in words, for traces).
+    public var parts: [SafetyPart]?
+    /// On a confirm: the line with nothing typed and no coordinates (verb,
+    /// keys, element number), for diagnostics.
+    public var command: String?
+}
+
+/// One cause of a safety confirm: `kind` says which, the rest what it is
+/// about (see the protocol's `parts`).
+public struct SafetyPart: Codable, Equatable, Sendable {
+    public var kind: String
+    public var rule: String?
+    public var keys: [String]?
+    public var score: Double?
+    public var role: String?
+    public var names: [String]?
+    public var dialog: String?
+    public var in_dialog: Bool?
+    /// The gate's own classes of every name and the whole dialog text.
+    public var unreadable: Bool?
+    public var money: Bool?
+    public var credentials: Bool?
+    public var destructive: Bool?
+    public var discard: Bool?
 }
 
 public struct ConfirmRequest: Codable, Equatable, Sendable {

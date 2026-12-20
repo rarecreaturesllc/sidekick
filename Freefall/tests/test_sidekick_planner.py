@@ -101,8 +101,10 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         f = Replay(*parts)
         s = f.s
         self.addCleanup(s.tasks.close)
+        # No settle wait unless a test asks for one (tests/test_settle.py).
         cfg = BrainConfig(max_turns=turns, dry_run=mode.pop("dry_run", False), app_client=True,
-                          platform="macos", app_response_timeout_s=0, replan_check=False, **mode)
+                          platform="macos", app_response_timeout_s=0, replan_check=False,
+                          settle_quiet_s=mode.pop("settle_quiet_s", 0), **mode)
         sink = WireSink(s) if wire else f
         if wire:
             sink.execute = f.execute

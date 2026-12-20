@@ -19,7 +19,7 @@ from time import perf_counter_ns as ns
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT/'.build'
 BASE_SHA = 'f5ee3c357898d1ee6c794bba692c4a159aa2ee2190fc57679fe716dcb95c59f0'
-CORPUS_SHA = 'e6c8d3a9ba7f66d832c732253e3208b34428b935285b1053739d12f455c6a23e'
+CORPUS_SHA = '43add4998f339347727a2d53ec6178843705cd64174c648f5d5de67d38e29556'
 INPUT = BUILD/'bench-input.json'
 OLD = BUILD/'bench-legacy.json'
 NEW = BUILD/'bench-native.json'

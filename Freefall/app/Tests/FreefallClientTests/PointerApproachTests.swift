@@ -75,6 +75,29 @@ import FreefallCore
         }
     }
 
+    /// The protected check runs again where the pointer arrived: a protected
+    /// window that came under it during the flight gets no click.
+    @Test func aProtectedWindowThatAppearsDuringTheFlightGetsNothing() async throws {
+        for line in ["click 10 20", "double 10 20", "drag 10 20 80 80"] {
+            let (s, poster) = fixture()
+            var flown = false, asked: [[CGPoint]] = []
+            s.events.protectedTarget = { _, points in
+                asked.append(points)
+                return flown ? "System Settings" : nil
+            }
+            s.events.approach = { _, authorized in
+                #expect(authorized())
+                flown = true
+            }
+            var result: ExecOutcome?
+            s.events.commandDone = { _, out in result = out }
+            try await send(s, line: line)
+            #expect(flown && poster.log.isEmpty, "\(line)")
+            #expect(result?.error == "protected_app" && result?.localNote == "System Settings is protected", "\(line)")
+            #expect(asked.count == 2 && asked[1].first == point, "\(line)")
+        }
+    }
+
     @Test func changesDuringApproachInvalidateOnlyAffectedActions() async throws {
         for line in ["click 10 20", "double 10 20", "drag 10 20 300 180"] {
             for rect in [[], [8, 18, 4, 4], [298, 178, 4, 4], [370, 220, 5, 5]] {

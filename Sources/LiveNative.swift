@@ -67,7 +67,7 @@ struct LiveNativeResult: Sendable {
       guard action.isValid else { throw Failure.denied("Invalid command parameters") }
       if let binding {
         try run.require(binding.bundleID)
-        guard await isCurrent(binding) else { throw Failure.denied("The approved target changed") }
+        guard await isCurrent(binding) else { throw Failure.denied("The target changed") }
       }
       switch action {
       case .openApp(let name): try await openApp(name, run)

@@ -9,6 +9,7 @@ extension LiveNative {
     precondition(focusWait(cold: false, finishedLaunching: true) == 1500)
     checkWriteBoundaries()
     checkEditorOwnership()
+    checkWindowFolder()
     for current in [0, 1, 23, Int.max] {
       for approval: Int? in [nil, 0, 1, 23, Int.max] {
         for op in LiveAction.Edit.allCases {
@@ -142,6 +143,66 @@ extension LiveNative {
                  "https://example.org/path", "https://example.org/?query", "https://example.org#section"] {
       precondition(!Self.sameWebDocument(origin, link as CFString))
     }
+    // A visit: the requested site, wherever its front page redirects on that host.
+    let site = URL(string: "https://cnbc.com")!
+    for landed in ["https://cnbc.com/", "https://www.cnbc.com/", "https://www.cnbc.com/world/?region=world",
+                   "https://CNBC.com/markets"] {
+      precondition(Self.reachedSite(site, landed as CFString), landed)
+    }
+    precondition(Self.reachedSite(URL(string: "http://ign.com")!, "https://www.ign.com/" as CFString))
+    precondition(Self.reachedSite(URL(string: "https://www.hgtv.com/")!, "https://hgtv.com" as CFString))
+    for elsewhere in ["http://cnbc.com/", "https://cnbc.com.evil.org/", "https://evilcnbc.com/", "https://wwwcnbc.com/",
+                      "https://news.cnbc.com/", "https://a@cnbc.com/", "https://cnbc.com:8443/", "about:blank", ""] {
+      precondition(!Self.reachedSite(site, elsewhere as CFString), elsewhere)
+    }
+    let page = URL(string: "https://example.org/docs/intro?x=1")!
+    precondition(Self.reachedSite(page, "https://www.example.org/docs/intro/?x=1" as CFString))
+    for other in ["https://example.org/", "https://example.org/docs/other?x=1", "https://example.org/docs/intro",
+                  "https://example.org/docs/intro?x=2"] {
+      precondition(!Self.reachedSite(page, other as CFString), other)
+    }
+    precondition(!Self.reachedSite(URL(string: "https://www.")!, "https://www./" as CFString))
+    precondition(Self.reachedSite(site, URL(string: "https://www.cnbc.com/")! as CFURL))
+    for elsewhere in ["https://www.cnbc.com:443/", "https://www.www.cnbc.com/", "ftp://cnbc.com/", "https://cnbc.co/"] {
+      precondition(!Self.reachedSite(site, elsewhere as CFString), elsewhere)
+    }
+    // A cold launch has no look before it: a restored page elsewhere on the site is not proof.
+    for landed in ["https://cnbc.com", "https://www.cnbc.com/"] {
+      precondition(Self.reachedSite(site, landed as CFString, anyPage: false), landed)
+    }
+    for restored in ["https://www.cnbc.com/markets", "https://www.cnbc.com/world/?region=world", "https://www.cnbc.com/?x=1"] {
+      precondition(!Self.reachedSite(site, restored as CFString, anyPage: false), restored)
+    }
+    precondition(Self.reachedSite(page, "https://www.example.org/docs/intro/?x=1" as CFString, anyPage: false))
+    // Finder on macOS 27: a window newly titled with the folder's name.
+    precondition(Self.openedFolder(name: "Desktop", title: "Desktop", before: nil))
+    precondition(Self.openedFolder(name: "Desktop", title: "Desktop", before: "Downloads"))
+    for (name, title, before) in [("Desktop", "Desktop", "Desktop"), ("Desktop", "Documents", nil),
+                                  ("Desktop", "desktop", nil), ("Desktop", "Desktop — Local", nil), ("", "", nil)] {
+      precondition(!Self.openedFolder(name: name, title: title, before: before), title)
+    }
+    // Back and Forward: the same tab shows another document at another address.
+    precondition(Self.movedInHistory(from: "https://example.org/b", to: "https://example.org/a", newDocument: true))
+    precondition(Self.movedInHistory(from: "https://example.org/a#x", to: "https://example.org/a", newDocument: true))
+    precondition(!Self.movedInHistory(from: "https://example.org/a", to: "https://example.org/a", newDocument: true))
+    // A planned "open a new tab" step just before a visit step is dropped: the visit opens its own tab.
+    typealias Step = LivePlanBuilder.Proposal
+    func texts(_ steps: [Step]) -> [String] { LivePlanBuilder.oneTabPerVisit(steps).map(\.text) }
+    let chrome = "Google Chrome"
+    let planned = LivePlanBuilder.oneTabPerVisit([Step(kind: .action, text: "Open Chrome", app: chrome),
+      Step(kind: .action, text: "Open a new tab", app: chrome), Step(kind: .action, text: "Go to hgtv.com")])
+    precondition(planned.map(\.text) == ["Open Chrome", "Go to hgtv.com"] && planned.map(\.app) == [chrome, chrome])
+    precondition(texts([Step(kind: .action, text: "Go to hgtv.com"), Step(kind: .action, text: "Open a new tab")])
+      == ["Go to hgtv.com", "Open a new tab"])
+    precondition(texts([Step(kind: .action, text: "Open a new tab"), Step(kind: .action, text: "Scroll down")])
+      == ["Open a new tab", "Scroll down"])
+    precondition(texts([Step(kind: .action, text: "Open a new tab"), Step(kind: .wait, text: "Wait", seconds: 2),
+      Step(kind: .action, text: "Go to hgtv.com")]).count == 3)
+    precondition(texts([Step(kind: .action, text: "Open a new tab", app: "Safari"),
+      Step(kind: .action, text: "Go to hgtv.com", app: chrome)]).count == 2)
+    // The page rewrote its own address (pushState, a fragment): same document, no proof.
+    precondition(!Self.movedInHistory(from: "https://example.org/a", to: "https://example.org/a?page=2", newDocument: false))
+    precondition(!Self.movedInHistory(from: "https://example.org/a", to: "https://example.org/a#top", newDocument: false))
     precondition(Self.safeWebText("blue 💙 42"))
     for prefix in ["", "A", "💻", "👩🏽‍💻"] {
       for scalar in ["\u{200B}", "\u{200C}", "\u{200D}", "\u{202E}", "\u{2069}", "\u{FEFF}"] {
@@ -378,6 +439,29 @@ extension LiveNative {
         }
       }
     }
+  }
+
+  /// A Finder window's folder comes from a path it exposes, or from the
+  /// selected item's own URL when the window's title names its folder.
+  private static func checkWindowFolder() {
+    let name: (URL) -> String = { $0.path == "/Users/a/Documents" ? "Documents" : $0.lastPathComponent }
+    let docs = URL(fileURLWithPath: "/Users/a/Documents", isDirectory: true)
+    let file = URL(fileURLWithPath: "/Users/a/Documents/plan.txt")
+    // A path the window exposes wins, whatever is selected or titled.
+    precondition(windowFolder(path: docs, title: "", selected: nil, displayName: name) == docs)
+    // No path: the selection names the folder only when the title agrees.
+    precondition(windowFolder(path: nil, title: "Documents", selected: file, displayName: name)?.path == docs.path)
+    precondition(windowFolder(path: nil, title: "Downloads", selected: file, displayName: name) == nil)
+    precondition(windowFolder(path: nil, title: "", selected: file, displayName: name) == nil)
+    // Never from the title alone, and not from a non-file URL.
+    precondition(windowFolder(path: nil, title: "Documents", selected: nil, displayName: name) == nil)
+    precondition(windowFolder(path: nil, title: "Documents", selected: URL(string: "https://example.com/Documents/x"),
+                              displayName: name) == nil)
+    // A localized display name counts, as Finder titles the window with it.
+    let local: (URL) -> String = { $0.path == "/Users/a/Documents" ? "Dokumente" : $0.lastPathComponent }
+    precondition(windowFolder(path: nil, title: "Dokumente", selected: file, displayName: local)?.path == docs.path)
+    // A search or Recents window shows items from many folders: its title names none of them.
+    precondition(windowFolder(path: nil, title: "Recents", selected: file, displayName: name) == nil)
   }
 
   private static func checkMessageButtons() {

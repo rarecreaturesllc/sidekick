@@ -6,6 +6,8 @@ enum LiveAppCatalog {
     "com.apple.systempreferences", "com.apple.Passwords", "com.apple.keychainaccess",
     "com.apple.CoreServicesUIAgent", "com.apple.installer", "com.apple.UserNotificationCenter",
   ]
+  /// Native and planned actions share the same protected app boundary.
+  static let plannerRefused = protectedApps
   static let browsers: Set<String> = [
     "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "org.mozilla.firefox",
     "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "com.vivaldi.Vivaldi",

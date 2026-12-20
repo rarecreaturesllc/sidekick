@@ -5,7 +5,9 @@ import Foundation
 /// named ancestor. Pure rules, so they are testable without the
 /// Accessibility API.
 public enum ElementContext {
-    public static let dialogLimit = 200
+    /// The safety gate reads all of it (2000 characters): a charge or a
+    /// delete can sit late in the text.
+    public static let dialogLimit = 2000
     public static let nameLimit = 120
 
     /// A container whose title and text make the context of the buttons in

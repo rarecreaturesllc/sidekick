@@ -76,7 +76,7 @@ enum LiveRouter {
   }()
 
   /// Build once. Deliberate aliases only: never edit-distance match an application.
-  private static let applications: [String: String] = {
+  static let applications: [String: String] = {
     let names = [
       "Safari", "Spotify", "ChatGPT", "Codex", "Finder", "System Settings", "FaceTime", "Mail",
       "Messages", "Maps", "Notes", "Books", "Calendar", "Reminders", "Photos", "Music", "Podcasts",
@@ -402,6 +402,7 @@ enum LiveRouter {
     if withdrawal.matches(key) || interrupted.matches(key) { return negative }
     if let route = fixed[key] { return route }
     if let route = quitRoute(key) { return route }
+    if let route = appWindowRoute(key) { return route }
     if draftRequest.matches(request) {
       guard let body = draftLiteral.match(request)?[1] else { return malformed }
       return checked(.insertDraft(unquote(body) ?? body))
@@ -468,6 +469,12 @@ enum LiveRouter {
     for action in actions {
       if case .openApp(let name) = action { application = name }
       if case .webSearch = action, let application, !browsers.contains(application) { return .planner }
+    }
+    // A visit opens its page in a new tab of its own: a new tab asked for
+    // just before it would stay blank beside it.
+    actions = actions.indices.compactMap { i in
+      guard actions[i] == .browser(.newTab), i + 1 < actions.count, case .url = actions[i + 1] else { return actions[i] }
+      return nil
     }
     guard actions.count <= sequenceLimit, actions.allSatisfy(\.isValid) else { return malformed }
     return .actions(actions)
@@ -838,6 +845,20 @@ private extension LiveRouter {
           match[1] == "quit" || !browsers.contains(name), isRunning(name)
     else { return nil }
     return .actions([.quitApp(name)])
+  }
+
+  static let appWindow = Pattern(
+    #"^close (?:the |my )?(.+?)(?:['’]s)? (?:front |frontmost |current |active |open )?window$"#)
+
+  /// "Close the Finder window": bring that running app forward, then close
+  /// its front window, like "close this window" (the same review and window
+  /// evidence). Not for protected apps, or an app that is not running.
+  static func appWindowRoute(_ key: String) -> LiveRoute? {
+    guard let match = appWindow.match(key), let name = applications[match[1]],
+          !(LiveAppCatalog.identifiers[name.lowercased()] ?? []).contains(where: LiveAppCatalog.protectedApps.contains),
+          isRunning(name) else { return nil }
+    let actions: [LiveAction] = [.openApp(name), .window(.closeWindow)]
+    return actions.allSatisfy(\.isValid) ? .actions(actions) : nil
   }
 
   static func destination(_ key: String) -> LiveAction? {

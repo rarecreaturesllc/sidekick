@@ -192,8 +192,15 @@ extension LiveNative {
     if op == .closeTab {
       guard let before, before.tabs.count > 1,
         run.initialBinding.map({ $0.selectedTab == before.selected }) != false
-      else { throw Failure.denied("Check the approved tab and keep another tab open") }
+      else { throw Failure.denied("Keep another tab open and the same tab selected") }
     }
+    // Back and Forward change the selected tab's document: its page before
+    // the key, to compare with after it. Only a page that finished loading:
+    // a loading page can still change its own address (a redirect).
+    let history = op == .back || op == .forward
+    let page: (tab: Tab?, area: AXNode, address: String)? = history ? try await Self.background {
+      Self.pageAddress(in: target.window, loading: false).map { (Self.tabs(target.window)?.selected, $0.area, $0.address) }
+    } : nil
     let combo = Self.browserShortcut(op)
     // Cmd-Up/Down moves a caret in an editor instead of scrolling the page.
     let pageJump = op == .top || op == .bottom
@@ -231,10 +238,29 @@ extension LiveNative {
           return before.confirms(op, after: after)
         }
       }
+    } else if let page {
+      // Proof: the same tab shows another document (a new web area) at
+      // another address. No change (an empty history, a same-address entry,
+      // a slow load) or an address the page rewrote itself (pushState, a
+      // fragment) stays unproved.
+      run.verified = try await Self.until(Self.historyWait) {
+        try await Self.background {
+          guard (try? target.ready(sameDocument: false)) == true, Self.sameTab(page.tab, in: target.window),
+            let after = Self.pageAddress(in: target.window) else { return false }
+          return Self.movedInHistory(from: page.address, to: after.address,
+                                     newDocument: !CFEqual(page.area.element, after.area.element))
+        }
+      }
+      if run.verified { try run.require(target.app) }
     }
   }
 
   static let tabTransitionWait = 1500
+  static let historyWait = 1500
+
+  nonisolated static func movedInHistory(from before: String, to after: String, newDocument: Bool) -> Bool {
+    newDocument && after != before
+  }
 
   enum Search { case web, page, finder }
 
@@ -414,7 +440,7 @@ extension LiveNative {
                                               current: @autoclosure () -> Int) throws -> Int? {
     switch op {
     case .paste:
-      guard let approvedPaste, approvedPaste == current() else { throw Failure.denied("Review the clipboard again") }
+      guard let approvedPaste, approvedPaste == current() else { throw Failure.denied("The clipboard changed. Say paste again.") }
       return approvedPaste
     case .copy, .cut: return current()
     default: return nil

@@ -447,7 +447,10 @@ extension LiveController {
     guard operationID == id, consent, !Task.isCancelled else { throw CancellationError() }
     if let stats = reason.lastSample {
       if let latency = stats.firstMS { performance.measure("firstToken", Double(latency)) }
-      trace("Local model", "\(stats.inputTokens) input · \(stats.outputTokens) output · \(stats.totalMS) ms · peak \(stats.peakMiB) MiB")
+      let count = { (value: Int?) in value.map(String.init) ?? "?" }
+      trace("Local model", "\(count(stats.inputTokens)) input · \(count(stats.outputTokens)) output · \(stats.totalMS) ms · peak \(count(stats.peakMiB)) MiB")
+      // Counts and times only, never the question or the answer.
+      trace("Local model timing", "\(reason.answeredByBrain ? "brain" : "worker") · queue \(count(stats.queueMS)) ms · first \(count(stats.firstMS)) ms · total \(stats.totalMS) ms")
     }
     return result
   }

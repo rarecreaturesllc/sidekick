@@ -81,6 +81,12 @@ STOPPED_BEFORE_SEND = "stopped_before_send"
 # A keyboard line after a terminal confirmation whose target app could not be
 # brought back to the front (issue #236): refused, nothing typed.
 TARGET_NOT_IN_FRONT = "target app is not in front; nothing was typed"
+# The client refused keys because the app they were planned for is no longer
+# the one in front (ExecResult.detail "front_changed").
+FRONT_CHANGED_NOTE = (
+    "another app came to the front, or the last click or open changed what this key acts on. "
+    "Look at the new screenshot before sending keys."
+)
 # After an approved click while a refocus is due: how long to wait for the
 # app it brings forward to read back as frontmost (_retarget).
 RETARGET_WAIT_S = 0.5
@@ -178,6 +184,12 @@ class BrainConfig:
     # whole task while the next planner turn starts; at or above this the task
     # ends verified and that turn's commands never run. None disables it.
     early_done_threshold: float | None = 0.8
+    # After the first changed frame that follows an action, wait until no frame
+    # with a change that matters has arrived for `settle_quiet_s`, at most
+    # `settle_max_s` (0 turns the wait off). A client that sends at most 4
+    # frames a second delivers the next picture about 0.3 s after the first.
+    settle_quiet_s: float = 0.35
+    settle_max_s: float = 1.2
     replan_check: bool | None = None  # default: on in live mode only
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
@@ -307,6 +319,12 @@ def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
     return keys in GLOBAL_COMBOS[resolve_platform(platform)]
 
 
+def frame_front_app(frame: Frame) -> str | None:
+    """The app in front when the client sent `frame` (its metadata), or None."""
+    name = frame.meta.get("front_app") if frame is not None else None
+    return name if isinstance(name, str) else None
+
+
 def same_app(opened: str, front: str) -> bool:
     """Is `front` (the frontmost app's name) what `open "opened"` asked for?
     Loose: "Chrome" matches "Google Chrome"; a folder opens in Finder."""
@@ -328,6 +346,35 @@ class RunResult:
     # call itself failed (bad key, rate limit, network, a reply that could not
     # be read); "" for any other failure.
     failed_model: str = ""
+
+
+def turn_timing_line(turn: int, timing, early_ms: float | None) -> str:
+    """Where a planner turn's time went: prompt and picture tokens, prefill
+    (request to first token), generation (first token to done) and the
+    overlapping step_done check. Counts and times only, never text."""
+
+    def ms(a, b):
+        return f"{(b - a) * 1000:.0f}" if a is not None and b is not None else "-"
+
+    def n(v):
+        return "-" if v is None else str(v)
+
+    parts = [f"turn {turn} timing:"]
+    if timing is not None:
+        start = timing.headers_at if timing.headers_at is not None else timing.request_start
+        parts += [
+            f"prompt_tokens={n(timing.input_tokens)}",
+            f"image_tokens={n(getattr(timing, 'image_tokens', None))}",
+            f"images={getattr(timing, 'images', 0)}",
+            f"output_tokens={n(timing.output_tokens)}",
+            f"queue_ms={ms(timing.request_start, timing.headers_at)}",
+            f"prefill_ms={ms(start, timing.first_token_at)}",
+            f"gen_ms={ms(timing.first_token_at, timing.done_at)}",
+        ]
+    else:
+        parts.append("no planner call")
+    parts.append(f"step_done_check_ms={'-' if early_ms is None else f'{early_ms:.0f}'}")
+    return " ".join(parts)
 
 
 class Printer:
@@ -456,6 +503,9 @@ class Brain:
         self.killswitch = killswitch or executor.killswitch
         self.cfg = config or BrainConfig()
         self.print = printer or Printer(clock)
+        # One timing line per planner turn (the app's planner.log); None: off.
+        self.turn_log: Callable[[str], None] | None = None
+        self._early_ms: float | None = None
         self.cursor = cursor
         self.ax_chain = ax_chain
         self.user_idle = user_idle
@@ -1510,7 +1560,10 @@ class Brain:
             self._not_run(cmd)
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
-            self.feedback.append(f"{cmd.as_written} failed: {res.error}")
+            if res.detail == "front_changed":
+                self.feedback.append(f"{cmd.as_written} did not run: {FRONT_CHANGED_NOTE}")
+            else:
+                self.feedback.append(f"{cmd.as_written} failed: {res.error}")
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         self._finish_timing(timing)
 
@@ -1768,6 +1821,7 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            front_app=frame_front_app(frame),
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
@@ -2145,6 +2199,8 @@ class Brain:
             changed = await self.ring.wait_change_after(
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
+            if changed is not None:
+                await self._quiet(changed)
             moved = self._moved_since_mutation(self._last_posted_client_t)
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
@@ -2163,6 +2219,37 @@ class Brain:
                     )
             self._last_mutating_cmd = None
         return no_change
+
+    async def _quiet(self, first: Frame) -> None:
+        """The first changed frame after an action can show only its start.
+        0.2.41 live: a click brought another app forward, the frame captured
+        50 ms later still showed the old app in front, and the next turn
+        planned cmd+w on it, which closed a tab in the wrong app. Wait until
+        no frame with a change that matters has arrived for `settle_quiet_s`,
+        at most `settle_max_s` after the first one. A caret, a counter or the
+        pointer (`_small_change`) does not hold the turn back, and neither
+        does a stop."""
+        quiet, limit = self.cfg.settle_quiet_s, self.cfg.settle_max_s
+        if quiet <= 0 or limit <= 0:
+            return
+        loop = asyncio.get_running_loop()
+        end = loop.time() + limit
+        quiet_until = loop.time() + quiet
+        seen, waited = first.seq, loop.time()
+        while not self._stopping():
+            wait = min(quiet_until, end) - loop.time()
+            if wait <= 0:
+                break
+            f = await self.ring.wait_for(lambda f, seen=seen: f.seq > seen and f.changed, wait)
+            if f is None:
+                break
+            seen = f.seq
+            if "changed_rect" not in f.meta and not f.meta.get("meta_received"):
+                # The JPEG comes before its metadata: give the rectangle a moment.
+                await self.ring.wait_for(lambda g, seq=f.seq: g.seq == seq and bool(g.meta.get("meta_received")), 0.05)
+            if not self._small_change(f, first):
+                quiet_until = loop.time() + quiet
+        self._log("settle", waited_ms=round((loop.time() - waited) * 1000), frames=seen - first.seq)
 
     def _moved_since_mutation(self, client_t: float | None) -> bool:
         """The ring counted a changed frame since the last click or Return.
@@ -2243,6 +2330,11 @@ class Brain:
             return None
         return f'"{self._opened}" is not in front (the frontmost app is "{front}")'
 
+    def _log_turn_timing(self, turn: int, timing) -> None:
+        early, self._early_ms = self._early_ms, None
+        if self.turn_log is not None:
+            self.turn_log(turn_timing_line(turn, timing, early))
+
     async def _early_done(self) -> float | None:
         """step_done about the whole task on the settled frame."""
         if self._frames_held_now():
@@ -2252,12 +2344,16 @@ class Brain:
             return None
         if self._app_check():
             return 0.0
-        answers = await self._decide(
-            [dq.step_done()],
-            text=f"Task: {self.task}\nExpected effect: everything the task asks for is complete."
-            + await self._app_state(frame),
-            images=[frame],
-        )
+        started = time.monotonic()
+        try:
+            answers = await self._decide(
+                [dq.step_done()],
+                text=f"Task: {self.task}\nExpected effect: everything the task asks for is complete."
+                + await self._app_state(frame),
+                images=[frame],
+            )
+        finally:
+            self._early_ms = (time.monotonic() - started) * 1000
         if not answers or answers[0].probability is None:
             return None
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
@@ -2369,8 +2465,33 @@ class Brain:
             ):
                 # Overlap: the planner starts on the same frame while step_done
                 # judges it; the planner's commands wait for the answer.
-                self._hold = asyncio.Event()
                 early = asyncio.create_task(self._early_done())
+                if getattr(self.provider, "serial", False):
+                    # One local worker runs the verdict first and the planner
+                    # after it, so an overlapped turn would only plan on a
+                    # frame that is a verdict older (0.2.41 live: 1.9 s, taken
+                    # 50 ms after the click it followed). Wait for the verdict
+                    # and plan on the screen as it is then; no time is lost.
+                    p = await early
+                    early = None
+                    if p is not None and p >= self.cfg.early_done_threshold:
+                        self._log("early_done", turn=turn, p=p)
+                        self._log_turn_timing(turn, None)
+                        result.status, result.verified_p = "done", p
+                        result.summary = f"verified complete by step_done (p={p:.2f}) without another planner turn"
+                        turn -= 1  # no planner turn was started
+                        break
+                    if self.killswitch.stopped:
+                        result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                        turn -= 1
+                        break
+                    if (why := await self._wait_frames()) is not None:
+                        result.status, result.error = "error", f"the app stopped sending the screen: {why}"
+                        self.print(f"stopped: {result.error}")
+                        turn -= 1
+                        break
+                else:
+                    self._hold = asyncio.Event()
             self._turn_mutated = self._turn_yielded = False
             self._turn_acks = 0
             self._inspected = self._showed = self._refused_turn = False
@@ -2397,6 +2518,7 @@ class Brain:
                     await asyncio.gather(turn_task, return_exceptions=True)
                     self._hold = None
                     self._log("early_done", turn=turn, p=p)
+                    self._log_turn_timing(turn, None)
                     result.status, result.verified_p = "done", p
                     result.summary = f"verified complete by step_done (p={p:.2f}) without another planner turn"
                     turn -= 1  # that planner turn was abandoned before it acted
@@ -2455,6 +2577,7 @@ class Brain:
                     result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
                 break
             reread = blip_retried = False
+            self._log_turn_timing(turn, getattr(self.provider, "timing", None))
             result.commands += n
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"

@@ -27,6 +27,7 @@ import Foundation
       try await runner.generate(directory: root, system: "", prompt: text)
     }
     try checkPipes(root)
+    try await checkBrain(root)
     runner.prepare(directory: root)
     let first = try await call("ping")
     var previews: [String] = []
@@ -88,6 +89,93 @@ import Foundation
     try require(kill(child, 0) != 0 && errno == ESRCH, "Model was not released")
     try require(try await call("ping") != pid, "Model process was not restarted")
     print("Worker reuse, response guards, interruption, shutdown and restart passed.", args[1])
+  }
+
+  /// The planner brain answers first; the worker only after the brain has
+  /// let its model go. Never both: an idle worker goes before the brain is
+  /// asked, and nothing else starts while the brain answers.
+  @MainActor static func checkBrain(_ root: URL) async throws {
+    final class Log { var events: [String] = [] }
+    let log = Log()
+    let runner = LiveReason()
+    defer { runner.stop() }
+    runner.releaseBrain = { log.events.append("released") }
+    // An idle worker from an earlier question.
+    let worker = pid_t(try await runner.generate(directory: root, system: "", prompt: "ping"))!
+    runner.brain = { question in
+      for _ in 0..<50 where kill(worker, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+      log.events.append(kill(worker, 0) == 0 ? "two models" : "asked")
+      try require(question.prompt == "brain" && question.maxTokens == 64 && question.directory == root
+        && question.image == Data([1, 2]) && question.system == "Be brief.", "Question changed on the way")
+      question.partial?("From the")
+      for _ in 0..<100 where log.events.last != "From the" { try await Task.sleep(for: .milliseconds(5)) }
+      try require(log.events.last == "From the", "The preview was not visible before completion")
+      question.partial?("From the brain.")
+      return ("From the brain.", LiveReason.Sample(inputTokens: nil, outputTokens: nil, peakMiB: nil, queueMS: 4,
+                                                   firstMS: 30, totalMS: 90))
+    }
+    let answer = try await runner.generate(directory: root, system: "Be brief.", prompt: "brain",
+                                           image: Data([1, 2]), maxTokens: 64) { log.events.append($0) }
+    try require(answer == "From the brain." && runner.answeredByBrain && runner.lastSample?.queueMS == 4
+      && runner.lastSample?.inputTokens == nil && log.events == ["asked", "From the", "From the brain."], "The brain did not answer alone")
+
+    // No brain for this model, or no connection: the brain stops, then the worker answers.
+    log.events = []
+    runner.brain = { _ in log.events.append("asked"); throw LiveReason.Failure.unavailable }
+    let fallback = try await runner.generate(directory: root, system: "", prompt: "ping")
+    try require(pid_t(fallback) != nil && !runner.answeredByBrain && runner.lastSample?.queueMS == nil
+      && log.events == ["asked", "released"], "No worker fallback after the brain was released")
+
+    // Other refusals are the question's answer, not a reason to load a second model.
+    for failure in [LiveReason.Failure.invalid, .truncated, .inference, .timeout] {
+      log.events = []
+      runner.brain = { _ in throw failure }
+      do {
+        _ = try await runner.generate(directory: root, system: "", prompt: "ping")
+        throw Failure(description: "Accepted a refused answer")
+      } catch let error as LiveReason.Failure where error == failure {}
+      try require(log.events.isEmpty, "Released the brain for a refusal")
+    }
+
+    // While the brain answers, nothing else starts; stop() (a planner
+    // request, Stop, an interruption) cancels the answer, closing its socket.
+    final class Socket { var closed = false }
+    let socket = Socket()
+    runner.brain = { _ in
+      try await withTaskCancellationHandler {
+        try await Task.sleep(for: .seconds(30))
+        return ("late", LiveReason.Sample(inputTokens: 1, outputTokens: 1, peakMiB: 1, firstMS: 1, totalMS: 1))
+      } onCancel: { Task { @MainActor in socket.closed = true } }
+    }
+    let task = Task { try await runner.generate(directory: root, system: "", prompt: "slow") }
+    try await Task.sleep(for: .milliseconds(50))
+    do {
+      _ = try await LiveReason().generate(directory: root, system: "", prompt: "Busy")
+      throw Failure(description: "A second question ran beside the brain")
+    } catch LiveReason.Failure.busy {}
+    let start = ContinuousClock.now
+    runner.stop()
+    do {
+      _ = try await task.value
+      throw Failure(description: "Stopping lost the answer's cancellation")
+    } catch is CancellationError {}
+    try await Task.sleep(for: .milliseconds(20))
+    try require(socket.closed && start.duration(to: .now) < .seconds(1), "The answer's socket stayed open")
+
+    // Cancelling the question's task cancels the answer the same way.
+    socket.closed = false
+    let cancelled = Task { try await runner.generate(directory: root, system: "", prompt: "slow") }
+    try await Task.sleep(for: .milliseconds(50))
+    cancelled.cancel()
+    do {
+      _ = try await cancelled.value
+      throw Failure(description: "Cancellation lost")
+    } catch is CancellationError {}
+    try await Task.sleep(for: .milliseconds(20))
+    try require(socket.closed, "Cancellation left the answer's socket open")
+    runner.brain = nil
+    runner.releaseBrain = nil
+    print("Brain answers, worker fallback, one model at a time and answer cancellation passed.")
   }
 
   // Drive both production pipe configurations without starting either worker.

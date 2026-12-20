@@ -85,14 +85,14 @@ import SwiftUI
       guard listening != oldValue else { return }
       if listening {
         prepareObservation()
-        if observation.active && !working && models.mac.memory >= 16 {
-          reason.prepare(directory: models.directory)
-        }
+        if brainHooks != nil || (observation.active && !working && models.mac.memory >= 16) { prewarmBrain() }
       } else {
         stopObservation()
         answerSpeech.stop()
         reason.stop()
         if !working { guardrail.stop() }
+        if plannerIdle != nil { evictPlannerWhenIdle() }
+        if client == nil && !working { stopBrain() }
       }
     }
   }
@@ -155,6 +155,7 @@ import SwiftUI
     self.diagnostics = diagnostics ?? .shared
     models.changed = { [weak self] in
       self?.includeAudio = false
+      if self?.working == false { self?.stopBrain() }
       self?.objectWillChange.send()
     }
   }
@@ -178,7 +179,7 @@ import SwiftUI
   @Published var consent = false {
     didSet {
       guard consent != oldValue else { return }
-      if !consent { stop() }
+      if !consent { stop(); stopBrain() }
       else {
         if !working { status = listeningIssue ?? "Ready" }
         notifyIfReady()
@@ -289,17 +290,42 @@ import SwiftUI
   var benchmark: LiveBenchmarkSink?
   var currentRequestSpoken = false
 
+  /// One planner process (and its loaded model) per Live session: client
+  /// sessions come and go, the brain stays until Live ends, the model or
+  /// provider changes, memory runs low, a local question needs the memory,
+  /// or it sat idle for `brainIdleSeconds`.
   private var brain: BrainProcess?
+  /// What the running brain was started with: a different one restarts it.
+  private var brainSignature: String?
+  /// Stable for the brain's lifetime, so `ensure` reuses it.
+  private var brainURL: URL?
+  private var brainConfig: URL?
+  private var brainIdle: Task<Void, Never>?
+  nonisolated static let brainIdleSeconds = 600
+  /// Stand-ins for the brain process in the offline checks; nil in the app.
+  var brainHooks: BrainHooks?
   private var plannerLogs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Logs/Sidekick")
   private var client: ClientSession?
   private var generation = UUID()
   private var timeout: Task<Void, Never>?
   var approval: NSAlert?
+  /// The safety gate's causes for the line it is asking about (by cmd_id):
+  /// structured `parts` LiveIntent classes; `reason` is for traces.
+  private var asked: (id: String, parts: [LiveIntent.Part]?, why: String)?
+  /// The owner's own words for the request the planner works on: a line
+  /// with an effect he must ask for runs only if they name it (LiveIntent).
+  private var ownerWords = ""
+  /// A cmd+q already approved for this request: one quit per request.
+  private var quitApproved = false
   private var pending: String?
   private var pendingAfter: Double?
   private static let screenWait: Double = 4
-  private var queue: [(text: String, id: UUID, spoken: Bool)] = []
+  /// `front`: the app in front when the request arrived (never Sidekick).
+  private var queue: [(text: String, id: UUID, spoken: Bool, front: pid_t?)] = []
+  /// The app in front when the request the planner works on arrived: the
+  /// app its destructive keys are bound to when it names none.
+  private var requestFront: pid_t?
   var onFailedTurn: ((UUID) -> Void)?
   func markFailedTurn() {
     if let turnID { onFailedTurn?(turnID) }
@@ -429,7 +455,8 @@ import SwiftUI
     let request = queue.removeFirst()
     // Echo classification belongs to arrival. A later reply may
     // repeat an instruction already waiting in the queue.
-    submit(request.text, diagnosticID: request.id, spoken: request.spoken, settingsCheck: nil, queued: true)
+    submit(request.text, diagnosticID: request.id, spoken: request.spoken, settingsCheck: nil, queued: true,
+           heardIn: request.front)
   }
 
   private var processing = false
@@ -464,7 +491,7 @@ import SwiftUI
   private var loopDetected = false
   /// The same line failing with the same error, in a row this turn. Process-local hash only.
   private var failureStreak: (line: Int, verb: String, code: String, count: Int)?
-  static let repeatedFailureLimit = 3
+  nonisolated static let repeatedFailureLimit = 3
   private var slowTurn: Task<Void, Never>?
 
   func trace(_ stage: String, _ detail: String = "", suspected: Bool = false) {
@@ -514,6 +541,52 @@ import SwiftUI
     return "\(outcome): \(failureReason(verb: streak.verb, code: streak.code, count: streak.count)). Please try again."
   }
 
+  static func protectedMessage(_ name: String) -> String {
+    "I can’t click or type in \(name). Sidekick never controls protected apps like Passwords or Keychain Access."
+  }
+
+  /// A protected app the planner's input would land in. Pointer input
+  /// (`points`, Quartz global points; both ends of a drag): the app owning
+  /// the window under each point. Keys and text (no points): the app with
+  /// keyboard focus.
+  nonisolated static func protectedApp(at points: [CGPoint]) -> String? {
+    func name(_ pid: pid_t) -> String? {
+      let app = NSRunningApplication(processIdentifier: pid)
+      return LiveAppCatalog.plannerRefused.contains(app?.bundleIdentifier ?? "") ? (app?.localizedName ?? "this app") : nil
+    }
+    guard !points.isEmpty else {
+      // Waits at most 0.1 s and sets no timeout on the system-wide element
+      // (one there would apply to every Accessibility call Sidekick makes).
+      if let pid = FrontApp.focusedPID(), let app = name(pid) { return app }
+      return NSWorkspace.shared.frontmostApplication.flatMap { name($0.processIdentifier) }
+    }
+    guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                   kCGNullWindowID) as? [[String: Any]] else { return nil }
+    let me = ProcessInfo.processInfo.processIdentifier
+    for point in points {
+      if let pid = windowOwner(at: point, windows: windows, me: me, isProtected: { name($0) != nil }),
+         let app = name(pid) { return app }
+    }
+    return nil
+  }
+
+  /// The owner of the window a pointer lands in, front to back: the first
+  /// window under `point` that is a normal window (layer 0) or belongs to a
+  /// protected app at any layer. Other apps' overlays (menu bar extras,
+  /// floating click-through layers) and Sidekick's own windows are skipped.
+  nonisolated static func windowOwner(at point: CGPoint, windows: [[String: Any]], me: pid_t,
+                                      isProtected: (pid_t) -> Bool) -> pid_t? {
+    for w in windows {
+      guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+            (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+            let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+            CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(point)
+      else { continue }
+      if isProtected(pid) || (w[kCGWindowLayer as String] as? Int ?? 0) == 0 { return pid }
+    }
+    return nil
+  }
+
   static func waitsForUser(_ code: String) -> Bool { code == "user_active" || code == "user_active_partial" }
 
   static func repeatedFailureMessage(verb: String, code: String) -> String {
@@ -540,6 +613,8 @@ import SwiftUI
     }
     // Which frame check failed and the frame ages: local codes and seconds only.
     if let note = result.diagnostic?.prefix(160), !note.isEmpty { detail += " · \(note)" }
+    performance.frameCheck(error: result.error, diagnostic: result.diagnostic)
+    if let client { performance.displayLead(client.displayLead) }
     if !result.ok { actionFailed = true }
     let failureCode = String(result.error?.prefix { $0.isLowercase || $0 == "_" }.prefix(48) ?? "")
     if result.ok {
@@ -626,8 +701,11 @@ import SwiftUI
   }
 
   private func submit(_ text: String, diagnosticID: UUID?, spoken: Bool?, settingsCheck: LiveObjectiveRequest?,
-                      localAction: LiveAction? = nil, queued: Bool = false, capturedReplies: [[Int]]? = nil) {
+                      localAction: LiveAction? = nil, queued: Bool = false, capturedReplies: [[Int]]? = nil,
+                      heardIn: pid_t? = nil) {
     let start = LivePerformance.now()
+    // What "this tab" meant: the app in front when the request arrived.
+    let arrival = queued ? heardIn : Self.frontOtherThanSidekick()
     let fromSpeech = spoken ?? (diagnosticID != nil)
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !value.isEmpty else { return }
@@ -726,7 +804,7 @@ import SwiftUI
         log.finish(requestID, "Busy")
         return
       }
-      queue.append((value, requestID, fromSpeech))
+      queue.append((value, requestID, fromSpeech, arrival))
       consumeDraft()
       log.event("Queued behind current action", id: requestID)
       return
@@ -818,7 +896,10 @@ import SwiftUI
       else if let settingsCheck { beginObjective(settingsCheck, id: id, routeMS: routeMS) }
       return
     }
-    if !demo && routeLive(value, route: route, request: request, routeMS: routeMS,
+    requestFront = arrival
+    ownerWords = value
+    quitApproved = false
+    if !demo && routeLive(value, route: route, request: request, routeMS: routeMS, heardIn: arrival,
                           allowChatChoice: builtIn && fromSpeech && !queued) { return }
     beginPlanner(value)
   }
@@ -844,42 +925,16 @@ import SwiftUI
       return
     }
     status = "Starting Live"
+    // Before the new generation: replacing a brain closes a client session
+    // still connecting, which parks the request in the draft.
+    guard let (process, url, args) = prepareBrain() else { return }
+    if pending == nil {
+      pending = value
+      if draft == value { draft = "" }
+    }
     let id = UUID()
     generation = id
-    let process = BrainProcess()
-    brain = process
-    let dev = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Freefall/.venv/bin/python")
-    let bundled = BrainLaunch.bundledPython(bundlePath: Bundle.main.bundlePath)
-    guard FileManager.default.isExecutableFile(atPath: bundled)
-      || (Bundle.main.bundleURL.pathExtension != "app" && FileManager.default.isExecutableFile(atPath: dev.path))
-    else { end("Live runtime missing. Rebuild Sidekick with the bundled planner."); return }
-    process.install = BrainLaunch.Install(python: dev.path)
-    try? FileManager.default.createDirectory(at: plannerLogs, withIntermediateDirectories: true)
-    process.logURL = plannerLogs.appendingPathComponent("planner.log")
-    // Do not inherit a separate Freefall installation's provider, logs or endpoints.
-    process.baseEnvironment = process.baseEnvironment.filter {
-      ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
-    }
-    if mode == .drive && !demo { process.baseEnvironment["SIDEKICK_ROUTED"] = "1" }
-    process.baseEnvironment["FREEFALL_DATA_DIR"] = URL.applicationSupportDirectory.appending(path: "Sidekick/Planner").path
-    process.baseEnvironment["HF_HOME"] = URL.cachesDirectory.appending(path: "com.rarecreaturesllc.inputmethod.sidekick/HuggingFace").path
-    let config = FileManager.default.temporaryDirectory.appendingPathComponent("sidekick-\(id).toml")
-    do { try Data().write(to: config, options: .withoutOverwriting) }
-    catch { end(error.localizedDescription); return }
-    let spec = providerSpec
-    if builtIn {
-      process.baseEnvironment["HF_HUB_OFFLINE"] = "1"
-      process.baseEnvironment["HF_HUB_DISABLE_TELEMETRY"] = "1"
-    }
-    if usesAudio {
-      let folder = FileManager.default.temporaryDirectory.appending(path: "SidekickAudio-\(id)")
-      do {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-      } catch { try? FileManager.default.removeItem(at: config); end(error.localizedDescription); return }
-      audioFolder = folder
-      process.baseEnvironment["SIDEKICK_AUDIO_PATH"] = folder.appending(path: "context.wav").path
+    if usesAudio, audioFolder != nil {
       audioStart = Task { [weak self] in
         guard let self, self.generation == id else { return }
         do {
@@ -893,23 +948,16 @@ import SwiftUI
         }
       }
     }
-    let key = service.keyAccount.map { [$0: apiKey] } ?? [:]
-    let url = URL(string: "ws://127.0.0.1:\(Int.random(in: 49152...65535))/v1/session")!
-    // The local decider abstains on step_done, so every Drive task would end "unverified".
-    // Judge completion with the same in-process vision model (weights are shared by path).
-    let decider = builtIn && !demo ? "local+verify:\(spec)" : "local"
-    let args = ["--config", config.path, "--provider", spec, "--decider", decider, "--stt", "off", "--only-named-hosted"]
     timeout = Task { [weak self] in
       try? await Task.sleep(for: .seconds(40))
       guard !Task.isCancelled, self?.generation == id else { return }
       self?.end("Live timed out waiting for the first frame.")
     }
-    process.ensure(brainURL: url.absoluteString, providerSpec: spec, arguments: args, keys: { key }) {
-      [weak self] outcome in
-      try? FileManager.default.removeItem(at: config)
+    ensureBrain(process, url, args) { [weak self] outcome in
       guard let self, self.generation == id else { return }
-      if case .failed(let reason) = outcome { self.end(reason); return }
-      guard case .started = outcome, let owner = process.ownerConnection(for: url) else {
+      if case .failed(let reason) = outcome { self.stopBrain(); self.end(reason); return }
+      guard case .started = outcome, let owner = self.brainOwner(process, url) else {
+        self.stopBrain()
         self.end("Could not verify the local Live service.")
         return
       }
@@ -917,7 +965,159 @@ import SwiftUI
     }
   }
 
+  /// The brain for the current provider and mode: the running one when it
+  /// was started for them, else a new one (the old one stops). Its URL, port,
+  /// config path and arguments stay the same while it lives, so
+  /// `BrainProcess.ensure` reuses the process and its loaded model. nil after
+  /// `end` said why it cannot start.
+  private func prepareBrain(quiet: Bool = false) -> (BrainProcess, URL, [String])? {
+    brainIdle?.cancel()
+    brainIdle = nil
+    let spec = providerSpec
+    let signature = [spec, mode.rawValue, String(demo), String(usesAudio), plannerLogs.path].joined(separator: "|")
+    if brain != nil && brainSignature != signature { stopBrain() }
+    let dev = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("Freefall/.venv/bin/python")
+    let bundled = BrainLaunch.bundledPython(bundlePath: Bundle.main.bundlePath)
+    guard FileManager.default.isExecutableFile(atPath: bundled)
+      || (Bundle.main.bundleURL.pathExtension != "app" && FileManager.default.isExecutableFile(atPath: dev.path))
+    else { if !quiet { end("Live runtime missing. Rebuild Sidekick with the bundled planner.") }; return nil }
+    let process: BrainProcess
+    if let brain, brainURL != nil, brainConfig != nil {
+      process = brain
+    } else {
+      let brainID = UUID()
+      process = BrainProcess()
+      process.install = BrainLaunch.Install(python: dev.path)
+      try? FileManager.default.createDirectory(at: plannerLogs, withIntermediateDirectories: true)
+      process.logURL = plannerLogs.appendingPathComponent("planner.log")
+      // Do not inherit a separate Freefall installation's provider, logs or endpoints.
+      process.baseEnvironment = process.baseEnvironment.filter {
+        ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
+      }
+      if mode == .drive && !demo { process.baseEnvironment["SIDEKICK_ROUTED"] = "1" }
+      process.baseEnvironment["FREEFALL_DATA_DIR"] = URL.applicationSupportDirectory.appending(path: "Sidekick/Planner").path
+      process.baseEnvironment["HF_HOME"] = URL.cachesDirectory.appending(path: "com.rarecreaturesllc.inputmethod.sidekick/HuggingFace").path
+      if builtIn {
+        process.baseEnvironment["HF_HUB_OFFLINE"] = "1"
+        process.baseEnvironment["HF_HUB_DISABLE_TELEMETRY"] = "1"
+      }
+      if usesAudio {
+        // The brain reads this path for its whole life; each task rewrites the clip.
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SidekickAudio-\(brainID)")
+        do {
+          try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                  attributes: [.posixPermissions: 0o700])
+        } catch { if !quiet { end(error.localizedDescription) }; return nil }
+        audioFolder = folder
+        process.baseEnvironment["SIDEKICK_AUDIO_PATH"] = folder.appending(path: "context.wav").path
+      }
+      brain = process
+      brainSignature = signature
+      brainURL = URL(string: "ws://127.0.0.1:\(Int.random(in: 49152...65535))/v1/session")!
+      // Created once per brain, never over an existing file, and read again
+      // if `ensure` restarts the process: kept until `stopBrain`.
+      let config = FileManager.default.temporaryDirectory.appendingPathComponent("sidekick-\(brainID).toml")
+      do { try Data().write(to: config, options: .withoutOverwriting) }
+      catch { stopBrain(); if !quiet { end(error.localizedDescription) }; return nil }
+      brainConfig = config
+    }
+    guard let url = brainURL, let config = brainConfig else { return nil }
+    // The local decider abstains on step_done, so every Drive task would end "unverified".
+    // Judge completion with the same in-process vision model (weights are shared by path).
+    let decider = builtIn && !demo ? "local+verify:\(spec)" : "local"
+    let args = ["--config", config.path, "--provider", spec, "--decider", decider, "--stt", "off",
+                "--only-named-hosted", "--warm"]
+    return (process, url, args)
+  }
+
+  private func removeBrainConfig() {
+    if let brainConfig { try? FileManager.default.removeItem(at: brainConfig) }
+  }
+
+  /// Start the brain and load its model when a Live session starts
+  /// listening, so the first task does not wait for it. Failures are left
+  /// for that task to report.
+  func prewarmBrain() {
+    guard !demo, !working, client == nil, !requiresKey || !apiKey.isEmpty, !builtIn || localModelReady,
+      let (process, url, args) = prepareBrain(quiet: true) else { return }
+    if builtIn { reason.stop() }  // one copy of the local model at a time
+    ensureBrain(process, url, args) { [weak self] outcome in
+      guard let self, self.brain === process else { return }
+      if case .started = outcome { self.scheduleBrainStop() }
+      // A task waiting on this brain reports the failure itself.
+      else if self.client == nil && !self.working { self.stopBrain() }
+    }
+  }
+
+  /// While Live listens, an idle brain stays `brainIdleSeconds`; otherwise it
+  /// stops with the client session, as before.
+  func scheduleBrainStop() {
+    brainIdle?.cancel()
+    brainIdle = nil
+    guard brain != nil, client == nil else { return }
+    guard listening else { stopBrain(); return }
+    brainIdle = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(Self.brainIdleSeconds)) } catch { return }
+      guard let self, !self.working, self.client == nil else { return }
+      self.stopBrain()
+    }
+  }
+
+  /// The running brain for a local question about the model in `directory`,
+  /// started if needed. A question during warm-up waits for that same brain
+  /// instead of loading a second copy of the model. nil when this brain
+  /// cannot answer (another provider or model, or it did not start).
+  func answerBrain(for directory: URL) async -> (url: URL, token: String)? {
+    guard builtIn, localModelReady, providerSpec == "mlx:" + directory.path,
+      let (process, url, args) = prepareBrain(quiet: true) else { return nil }
+    // `ensure` runs one call at a time: behind a warm-up, this one reuses its brain.
+    let started = Handoff()
+    ensureBrain(process, url, args) { started.finish($0 == .started) }
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { started.wait($0) }
+    } onCancel: { started.finish(false) }
+    guard !Task.isCancelled, started.value, brain === process, let owner = brainOwner(process, url)
+    else { return nil }
+    return owner
+  }
+
+  /// A local question or objective step the brain answered counts as brain
+  /// activity: the idle stop starts again (`brainIdleSeconds` while Live
+  /// listens, a minute otherwise, as for the question worker).
+  func brainAnswered() {
+    brainIdle?.cancel()
+    brainIdle = nil
+    guard brain != nil, client == nil else { return }
+    let seconds = listening ? Self.brainIdleSeconds : 60
+    brainIdle = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+      guard let self, self.client == nil else { return }
+      if self.working { self.brainAnswered() } else { self.stopBrain() }
+    }
+  }
+
+  /// Stops the brain process and frees its model; closes a client session first.
+  func stopBrain() {
+    if client != nil { closePlanner(rearm: false) }
+    brainIdle?.cancel()
+    brainIdle = nil
+    removeBrainConfig()
+    if let brain { DispatchQueue.global().async { brain.stop() } }
+    brain = nil
+    brainSignature = nil
+    brainURL = nil
+    brainConfig = nil
+    if let audioFolder {
+      // Remove the recording even when the directory itself cannot be removed.
+      try? FileManager.default.removeItem(at: audioFolder.appending(path: "context.wav"))
+      try? FileManager.default.removeItem(at: audioFolder)
+    }
+    audioFolder = nil
+  }
+
   private func open(_ owner: (url: URL, token: String)) {
+    asked = nil
     var config = SessionConfig()
     config.brainURL = owner.url
     config.ownerToken = owner.token
@@ -978,6 +1178,8 @@ import SwiftUI
     session.events.label = { [weak self] event in
       guard let self, self.generation == id, self.pending == nil, self.processing else { return }
       if self.status != event.known.rawValue { self.trace("Planner state", event.known.rawValue) }
+      // Approval prompts have their own UI.
+      if event.known == .waiting { self.working = true; return }
       switch event.known {
       case .thinking, .working, .waiting:
         self.working = true
@@ -1057,17 +1259,31 @@ import SwiftUI
       self.trace("Accessibility query", "\(count) elements · \(ms.rounded()) ms")
     }
     session.events.safety = { [weak self] event, finished in
-      guard let self, self.generation == id, finished, event.withdrawn == true else { return }
-      self.trace("Action withdrawn", "Planner did not send the action", suspected: true)
+      guard let self, self.generation == id, finished else { return }
+      // Sent just before the gate asks about the same line.
+      if event.outcome == "confirm" {
+        // For the trace: the line without its text, and the gate's reason.
+        let why = ([event.command ?? "?"] + (event.parts ?? []).map(Self.traced)).joined(separator: " · ")
+        self.asked = (event.cmd_id, event.parts.map(Self.intentParts), String(why.prefix(240)))
+      }
+      if event.withdrawn == true { self.trace("Action withdrawn", "Planner did not send the action", suspected: true) }
     }
     session.events.commandStarting = { [weak self] command in
       guard let self, self.generation == id, self.processing, self.controlEnabled,
         let hint = Self.hint(command) else { return }
       self.showAction(hint)
     }
+    // A simulation posts nothing, so it needs no refusal.
+    if mode == .drive && !demo { session.events.protectedTarget = { _, points in Self.protectedApp(at: points) } }
     session.events.commandDone = { [weak self] command, result in
       guard let self, self.generation == id else { return }
       self.recordAction(command, result)
+      if result.error == "protected_app" {
+        // Never driven: say so at once instead of letting the planner retry.
+        let name = result.localNote.map { String($0.dropLast(" is protected".count)) } ?? "that app"
+        self.end(Self.protectedMessage(name), outcome: "Protected app")
+        return
+      }
       if let streak = self.failureStreak, streak.count >= Self.repeatedFailureLimit {
         // The planner would keep sending it until it ran out of turns.
         self.trace("Repeated failure", "\(streak.verb) failed \(streak.count) times · \(streak.code)", suspected: true)
@@ -1080,9 +1296,21 @@ import SwiftUI
       self.onClick?(CGPoint(x: point.x, y: screen.frame.maxY - point.y))
     }
     session.events.approval = { [weak self] request, reply in
-      guard let self, self.generation == id else { return }
+      guard let self, self.generation == id else { reply(false); return }
+      // Intent is a veto. A matching request still needs one-time approval.
+      guard self.processing, self.consent, self.controlEnabled, self.guardrail.desktopAvailable,
+            self.approval == nil else { reply(false); return }
+      if case .refuse(let outcome, let message) = self.decide(request) {
+        self.trace("Approval", "Declined · " + outcome + self.askedAbout(request), suspected: true)
+        reply(false)
+        if self.generation == id && self.processing { self.end(message, outcome: outcome) }
+        return
+      }
+      let turn = self.turnID
       self.ask(request) { [weak self] approved in
-        if self?.generation == id { self?.trace("Approval", approved ? "Allowed" : "Declined or expired") }
+        guard let self, self.generation == id, self.turnID == turn, self.processing,
+              self.consent, self.controlEnabled, self.guardrail.desktopAvailable else { reply(false); return }
+        self.trace("Approval", approved ? "Allowed once" : "Declined or expired")
         reply(approved)
       }
     }
@@ -1137,9 +1365,69 @@ import SwiftUI
     pendingAfter = nil
     timeout?.cancel()
     self.pending = nil
+    // Destructive keys from the planner post only while an app this request
+    // names is in front; when it names none, the app it was said in.
+    client.requestApp = Self.namedApp(in: pending, running: NSWorkspace.shared.runningApplications.compactMap {
+      guard $0.activationPolicy == .regular, let id = $0.bundleIdentifier else { return nil }
+      return ($0.localizedName ?? "", id)
+    }) ?? requestFront.flatMap(Self.requestApp(pid:))
+    if let named = client.requestApp { trace("Request names", named.description) }
     processing = true
     status = "Thinking"
     submit(pending, to: client)
+  }
+
+  /// The apps a request names ("close the Finder window", "go to Spotify and
+  /// search for an artist", "copy the title from Safari and paste it in
+  /// Notes"): by a spoken name the router knows ("chrome", "vs code", "spot
+  /// ify"), a catalog key or a running app's name, in one of the phrases
+  /// below. Longest name first; a name matched is not read again as a
+  /// shorter name inside it. Several apps: all of them. Destructive keys
+  /// from the planner post only while one of them is in front.
+  nonisolated static func namedApp(in text: String, running: [(name: String, bundle: String)]) -> RequestApp? {
+    let norm = RequestApp.normalized
+    var words = " " + norm(text) + " "
+    // Normalized name -> display names it can mean.
+    var spoken: [String: Set<String>] = [:]
+    for (name, shown) in LiveRouter.applications { spoken[norm(name), default: []].insert(shown) }
+    for key in LiveAppCatalog.identifiers.keys where spoken[norm(key)] == nil {
+      spoken[norm(key)] = [running.first { LiveAppCatalog.identifiers[key]!.contains($0.bundle) }?.name ?? key.capitalized]
+    }
+    for app in running where !norm(app.name).isEmpty { spoken[norm(app.name), default: []].insert(app.name) }
+    var shown: Set<String> = [], bundles: Set<String> = [], names: Set<String> = []
+    for key in spoken.keys.sorted(by: { ($0.count, $1) > ($1.count, $0) }) {
+      let phrases = [" \(key) window", " \(key) tab", " \(key) app ", " \(key) document",
+                     " in \(key) ", " in the \(key) ", " from \(key) ", " of \(key) ", " \(key)'s ", " \(key)’s ",
+                     " quit \(key) ", " close \(key) ", " open \(key) ", " reopen \(key) ", " launch \(key) ",
+                     " start \(key) ", " go to \(key) ", " switch to \(key) ", " bring up \(key) ",
+                     " search \(key) for ", " on \(key) and "]
+      guard phrases.contains(where: words.contains) || words.hasSuffix(" on \(key) ") else { continue }
+      words = words.replacingOccurrences(of: " \(key) ", with: " \u{1} ")
+        .replacingOccurrences(of: " \(key)'", with: " \u{1}'").replacingOccurrences(of: " \(key)’", with: " \u{1}’")
+      for app in spoken[key] ?? [] {
+        let n = norm(app)
+        var ids = Set(LiveAppCatalog.identifiers[n] ?? [])
+        ids.formUnion(running.filter { norm($0.name) == n }.map(\.bundle))
+        shown.insert(running.first { norm($0.name) == n }?.name ?? app)
+        if ids.isEmpty { names.insert(n) } else { bundles.formUnion(ids) }
+      }
+    }
+    guard !shown.isEmpty else { return nil }
+    return RequestApp(name: shown.sorted().joined(separator: ", "), bundles: bundles, names: names)
+  }
+
+  /// The frontmost app's pid, unless it is Sidekick.
+  static func frontOtherThanSidekick() -> pid_t? {
+    let front = NSWorkspace.shared.frontmostApplication
+    return front == .current ? nil : front?.processIdentifier
+  }
+
+  /// A running app as the app a request was said in.
+  static func requestApp(pid: pid_t) -> RequestApp? {
+    guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
+    let name = app.localizedName ?? ""
+    if let bundle = app.bundleIdentifier { return RequestApp(name: name, bundles: [bundle]) }
+    return name.isEmpty ? nil : RequestApp(name: name, bundles: [], names: [RequestApp.normalized(name)])
   }
 
   private func submit(_ text: String, to client: ClientSession) {
@@ -1203,6 +1491,12 @@ import SwiftUI
     let field: AXNode?
     let role: String
     let routine: Bool
+    /// The field's own title, description, placeholder, help and id: a
+    /// card or password field is refused whatever he asked.
+    var names: [String] = []
+    /// The whole text of a dialog, sheet or web modal around the field (nil
+    /// when there is none; empty when it could not be read whole).
+    var dialog: String?
 
     static func read(app: NSRunningApplication, bundle: String, classify: Bool) -> ReturnTarget? {
       let deadline = ProcessInfo.processInfo.systemUptime + 0.25
@@ -1248,9 +1542,44 @@ import SwiftUI
         LiveNative.Target(app: app, id: bundle, root: root, window: window, focus: field, document: 0)
           .ownsFocus(field, requireWindow: true) else { return nil }
       let reported = AXSearch.reportedRole(role: role, subrole: subrole)
+      // An unreadable name is a veto, like the other metadata here.
+      var names: [String] = []
+      for key in [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue", kAXHelpAttribute,
+                  kAXIdentifierAttribute] {
+        guard let name = metadata(field, key) else { return nil }
+        if !name.isEmpty { names.append(String(name.prefix(500))) }
+      }
       let routine = classify && field.pid == pid && ElementContext.layer(role: role, subrole: subrole) == nil
         && recognized(field, role: reported, window: window, bundle: bundle, pid: pid, deadline: deadline)
-      return ReturnTarget(window: window, field: field, role: reported, routine: routine)
+      return ReturnTarget(window: window, field: field, role: reported, routine: routine, names: names,
+                          dialog: dialogAround(field, deadline: deadline))
+    }
+
+    /// The dialog, sheet or web modal (role=dialog) the field sits in, read
+    /// whole: nil when there is none within 64 parents; empty when its text
+    /// runs past 300 nodes or the deadline, so it counts as unreadable.
+    private static func dialogAround(_ field: AXNode, deadline: Double) -> String? {
+      var node = field.parent.map(LiveNative.Target.bounded)
+      for _ in 0..<64 {
+        guard let a = node else { return nil }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return "" }
+        let role = a.role, own = a.title.isEmpty ? a.label : a.title
+        if ElementContext.isDialog(role: role, subrole: a.subrole, title: own) {
+          var texts: [String] = [], stack = Array(a.children.reversed()), seen = 0
+          while let next = stack.popLast() {
+            seen += 1
+            guard seen <= 300, ProcessInfo.processInfo.systemUptime < deadline else { return "" }
+            let n = LiveNative.Target.bounded(next)
+            if ElementContext.isSecure(role: n.role, subrole: n.subrole) { continue }
+            if n.role == "AXStaticText", let v = n.value, !v.isEmpty { texts.append(v) }
+            stack.append(contentsOf: n.children.reversed())
+          }
+          return ElementContext.dialogText(title: own, texts: texts, limit: .max)
+        }
+        if role == "AXWindow" || role == "AXApplication" { return nil }
+        node = a.parent.map(LiveNative.Target.bounded)
+      }
+      return nil
     }
 
     private static func recognized(_ field: AXNode, role: String, window: AXNode, bundle: String,
@@ -1309,12 +1638,72 @@ import SwiftUI
     }
   }
 
+  /// One part for a Declined trace (it reaches Send Debug Logs): its kind,
+  /// rule and keys, or a target's role and the first 24 characters of its
+  /// own name. Never dialog text.
+  static func traced(_ part: SafetyPart) -> String {
+    let flags = [("money", part.money), ("credentials", part.credentials), ("destructive", part.destructive),
+                 ("discard", part.discard), ("unreadable", part.unreadable)].filter { $0.1 == true }.map(\.0)
+    var out = [part.kind, part.rule, part.keys?.joined(separator: "+")].compactMap { $0 }
+    if ["target", "return_field"].contains(part.kind) {
+      out += [part.role ?? "", "\"" + String((part.names?.first ?? "").prefix(24)) + "\""]
+    }
+    return (out + flags).joined(separator: " ")
+  }
+
+  static func intentParts(_ parts: [SafetyPart]) -> [LiveIntent.Part] {
+    parts.map {
+      LiveIntent.Part(kind: $0.kind, rule: $0.rule, keys: $0.keys, score: $0.score, role: $0.role, names: $0.names,
+                      dialog: $0.dialog, in_dialog: $0.in_dialog, unreadable: $0.unreadable, money: $0.money,
+                      credentials: $0.credentials, destructive: $0.destructive, discard: $0.discard)
+    }
+  }
+
+  /// The gate's question about `request`, answered from the owner's words.
+  /// `returnTarget`: a Return's class from a fresh read of its target, and
+  /// `returnNames` its names.
+  private func decide(_ request: ConfirmRequest, routine: Bool = false, returnTarget: LiveEffect? = nil,
+                      returnNames: [String] = [], returnDialog: String? = nil) -> LiveIntent.Decision {
+    let front = NSWorkspace.shared.frontmostApplication
+    let apps = NSWorkspace.shared.runningApplications
+      .filter { $0.activationPolicy == .regular }.compactMap(\.localizedName)
+    let parts = asked?.id == request.cmd_id ? asked?.parts : nil
+    let decision = LiveIntent.decide(parts: parts, request: ownerWords,
+                             drive: mode == .drive, routine: routine, returnTarget: returnTarget,
+                             returnNames: returnNames, returnDialog: returnDialog,
+                             pressesReturn: request.recheck_return != nil,
+                             front: front == .current ? nil : front?.localizedName, apps: apps,
+                             saidIn: requestFront.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName })
+    // One quit per request: "quit" never quits a second app.
+    if decision == .run, parts?.contains(where: { $0.kind == "key" && Set($0.keys ?? []) == ["cmd", "q"] }) == true {
+      if quitApproved { return .refuse(outcome: "Not asked: quit", message: LiveEffect.quit.notDone) }
+      quitApproved = true
+    }
+    return decision
+  }
+
+  /// " · press cmd+w · quits or closes: cmd+w": what the gate asked about,
+  /// with nothing typed, for a Declined trace.
+  private func askedAbout(_ request: ConfirmRequest) -> String {
+    guard let asked, asked.id == request.cmd_id else { return " · no gate detail" }
+    return " · " + asked.why
+  }
+
   private func reviewReturn(_ request: ConfirmRequest, generation id: UUID,
     reply: @escaping ((() -> Bool)?) -> Void) {
+    // Tripwire lines and Background stop before anything is read.
+    if case .refuse(let outcome, let message) = decide(request, routine: true) {
+      reply(nil)
+      if generation == id, processing {
+        trace("Return", "Declined · " + outcome + askedAbout(request), suspected: true)
+        end(message, outcome: outcome)
+      }
+      return
+    }
     guard let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier,
       app != .current, let classify = request.recheck_return else { reply(nil); return }
     func current() -> Bool {
-      generation == id && consent && mode == .drive && controlEnabled && guardrail.desktopAvailable &&
+      generation == id && processing && consent && mode == .drive && controlEnabled && guardrail.desktopAvailable &&
         approval == nil && ReturnTarget.ready(app) && NSWorkspace.shared.frontmostApplication == app &&
         (targetName.isEmpty || AXSearch.app(target: targetName) == app) &&
         client?.reviewingReturn(request, app: app) == true
@@ -1326,6 +1715,19 @@ import SwiftUI
       }.value
       guard let target, current() else { reply(nil); return }
       let automatic = classify && target.routine
+      // A Return that may send runs only if he asked to send (or named the
+      // key); the focus recheck right before the key stays for every Return.
+      // Any text input that is not a recognized search, address or media
+      // field may send; any other focus is a Return Live cannot class.
+      let textInput = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(target.role)
+      if case .refuse(let outcome, let message) = decide(request, routine: automatic,
+                                                         returnTarget: textInput ? .send : .unclear,
+                                                         returnNames: target.names, returnDialog: target.dialog) {
+        reply(nil)
+        trace("Return", "Declined · " + outcome + askedAbout(request), suspected: true)
+        if processing { end(message, outcome: outcome) }
+        return
+      }
       @MainActor func finish(_ approved: Bool) {
         guard approved, current() else { reply(nil); return }
         reply { target.stillFocused(app: app, bundle: bundle, automatic: automatic) }
@@ -1341,7 +1743,8 @@ import SwiftUI
 
   func ask(_ request: ConfirmRequest, reply: @escaping @MainActor (Bool) -> Void) {
     trace("Approval requested")
-    guard approval == nil else { reply(false); return }
+    guard approval == nil, NSApp.modalWindow == nil, request.countdown_s.isFinite,
+          request.countdown_s > 0 else { reply(false); return }
     let alert = NSAlert()
     alert.messageText = "Allow this Live action?"
     alert.informativeText = request.summary
@@ -1427,12 +1830,8 @@ import SwiftUI
     audioStart?.cancel()
     audioStart = nil
     sound.stop()
-    if let audioFolder {
-      // Remove the recording even when the directory itself cannot be removed.
-      try? FileManager.default.removeItem(at: audioFolder.appending(path: "context.wav"))
-      try? FileManager.default.removeItem(at: audioFolder)
-    }
-    audioFolder = nil
+    // The folder lives with the brain; this session's clip does not.
+    if let audioFolder { try? FileManager.default.removeItem(at: audioFolder.appending(path: "context.wav")) }
     timeout?.cancel()
     if approval != nil { approval = nil; NSApp.abortModal() }
     pendingAfter = nil
@@ -1443,11 +1842,11 @@ import SwiftUI
     client?.userStop()
     client?.close()
     client = nil
-    if let brain { DispatchQueue.global().async { brain.stop() } }
-    brain = nil
     connected = false
     sharing = observation.active
     if rearm && listening && !observation.active { prepareObservation() }
+    // Only the client session closes here; the brain and its model stay.
+    scheduleBrainStop()
     if rearm && listening && !ensureEmergencyStop() { onEndSession?() }
   }
 
@@ -1462,10 +1861,17 @@ import SwiftUI
     return true
   }
 
+  /// How long an idle client session (screen capture, input tap,
+  /// connection) stays connected. Closing it leaves the brain and its model
+  /// running (`scheduleBrainStop`).
+  nonisolated static func plannerKeepWarm(listening: Bool) -> Int { listening ? 90 : 18 }
+
   func evictPlannerWhenIdle() {
     guard !demo else { return }
+    plannerIdle?.cancel()
+    let seconds = Self.plannerKeepWarm(listening: listening)
     plannerIdle = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(18)) } catch { return }
+      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
       guard let self, !self.working else { return }
       self.closePlanner()
       if self.status == "Done" { self.status = "Ready" }
@@ -1500,6 +1906,12 @@ import SwiftUI
     precondition(!routineReturn(bundle: "com.spotify.client", focus: ("AXRow", "", "Confirm")))
     precondition(!routineReturn(bundle: "com.openai.chat", focus: ("AXTextArea", "Message", "")))
     print("Live Return focus and approval checks passed")
+    checkProtectedWindows()
+    checkRequestApp()
+    checkPlannerApprovals()
+    checkFrameCounters()
+    checkBrainLifetime()
+    checkBrainAnswers()
     let name = UUID().uuidString
     let dir = URL.temporaryDirectory.appending(path: name)
     let prefs = UserDefaults(suiteName: name)!
@@ -1540,6 +1952,7 @@ import SwiftUI
       == "Stopped: “open” kept failing because the screen changed or was not captured in time. Please try again.")
     precondition(plannerFailureOutcome("max_turns") == "Ran out of steps before finishing")
     precondition(plannerFailureOutcome("model_error") == nil)
+    precondition(plannerKeepWarm(listening: true) > plannerKeepWarm(listening: false))
     precondition(plannerFailureMessage("Ran out of steps before finishing", code: "max_turns", message: "x",
                                        streak: ("click", "stale_target", 1))
       == "Ran out of steps before finishing: “click” failed because the screen changed or was not captured in time. Please try again.")
@@ -1927,6 +2340,456 @@ private struct SoundStatus: View {
 }
 
 extension LiveController {
+  /// Local questions through the brain that holds the model, with stand-ins
+  /// for the brain process and its socket (never a process or a model): a
+  /// question during warm-up waits for that brain, every way out of an
+  /// answer starts the idle stop again, and a planner request closes an
+  /// answer in flight.
+  static func checkBrainAnswers() {
+    /// Plays the brain on /v1/answer: proves the token, then sends `after`
+    /// once the request is in. A pending receive wakes on close.
+    final class Socket: BrainAnswer.Socket, @unchecked Sendable {
+      static let token = String(repeating: "t", count: 64)
+      private let lock = NSLock()
+      private var inbox: [BrainAnswer.Message] = []
+      private var waiter: CheckedContinuation<BrainAnswer.Message, Error>?
+      private(set) var sent = 0
+      private(set) var closed = false
+      let after: [BrainAnswer.Message]
+      init(_ after: [BrainAnswer.Message]) { self.after = after }
+
+      static func event(_ type: String, _ data: [String: Any]) -> BrainAnswer.Message {
+        .text(String(decoding: try! JSONSerialization.data(withJSONObject: ["type": type, "data": data]), as: UTF8.self))
+      }
+
+      func send(_ message: BrainAnswer.Message) async throws {
+        let count: Int? = lock.withLock {
+          if closed { return nil }
+          sent += 1
+          return sent
+        }
+        guard let count else { throw URLError(.networkConnectionLost) }
+        if count == 1, case .text(let text) = message,
+          let hello = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+          let nonce = (hello["data"] as? [String: Any])?["owner_nonce"] as? String {
+          push(Self.event("answer.ready", ["owner_proof": BrainLaunch.ownerProof(token: Self.token, role: .brain, nonce: nonce)]))
+        } else if count == 2 {
+          after.forEach(push)
+        }
+      }
+
+      private func push(_ message: BrainAnswer.Message) {
+        lock.lock()
+        if let waiting = waiter { waiter = nil; lock.unlock(); waiting.resume(returning: message); return }
+        inbox.append(message)
+        lock.unlock()
+      }
+
+      func receive() async throws -> BrainAnswer.Message {
+        try await withCheckedThrowingContinuation { continuation in
+          lock.lock()
+          if !inbox.isEmpty { let message = inbox.removeFirst(); lock.unlock(); continuation.resume(returning: message); return }
+          if closed { lock.unlock(); continuation.resume(throwing: URLError(.networkConnectionLost)); return }
+          waiter = continuation
+          lock.unlock()
+        }
+      }
+
+      func close() {
+        lock.lock()
+        closed = true
+        let waiting = waiter
+        waiter = nil
+        lock.unlock()
+        waiting?.resume(throwing: URLError(.networkConnectionLost))
+      }
+    }
+    final class Fake {
+      var ensured: [BrainProcess] = []
+      var waiting: [(BrainProcess.Outcome) -> Void] = []
+      var warm = false
+      var next: [BrainAnswer.Message] = []
+      var sockets: [Socket] = []
+      var answer: Result<String, Error>?
+    }
+    let fake = Fake()
+    let live = LiveController(diagnostics: Diagnostics(directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
+                                                       defaults: UserDefaults(suiteName: UUID().uuidString)!))
+    live.plannerLogs = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    live.brainHooks = BrainHooks(
+      ensure: { process, done in
+        fake.ensured.append(process)
+        if fake.warm { done(.started) } else { fake.waiting.append(done) }
+      },
+      owner: { ($0, Socket.token) },
+      socket: {
+        let socket = Socket(fake.next)
+        fake.sockets.append(socket)
+        return socket
+      })
+    live.reason.brain = { try await live.askBrain($0) }
+    // The worker would load the real model: no question here may reach it.
+    live.reason.releaseBrain = { preconditionFailure("A question fell back to the worker") }
+    func wait(_ what: String, _ done: () -> Bool) {
+      let by = Date().addingTimeInterval(5)
+      while !done() {
+        precondition(Date() < by, what)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+      }
+    }
+    func ask(_ after: [BrainAnswer.Message]) -> Task<String, Error> {
+      fake.next = after
+      return Task { @MainActor in try await live.reason.generate(directory: live.models.directory, system: "", prompt: "What is open?") }
+    }
+    func answer(_ task: Task<String, Error>) -> Result<String, Error> {
+      fake.answer = nil
+      Task { @MainActor in fake.answer = await task.result }
+      wait("No answer") { fake.answer != nil }
+      return fake.answer!
+    }
+    func cancelled(_ result: Result<String, Error>) -> Bool {
+      if case .failure(let error) = result { return error is CancellationError }
+      return false
+    }
+
+    live.listening = true  // the session's warm-up
+    guard let brain = live.brain, fake.ensured.count == 1 else {
+      print("Skipped the brain answer checks: no bundled runtime")
+      live.listening = false
+      return
+    }
+    // A question during warm-up waits for that brain: no second process, no answer yet.
+    let first = ask([Socket.event("answer.done", ["text": "Two windows.", "totalMS": 90])])
+    wait("The question did not wait on the warming brain") { fake.ensured.count == 2 }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    precondition(fake.ensured.allSatisfy { $0 === brain } && fake.sockets.isEmpty, "A question started a second brain")
+    fake.warm = true
+    fake.waiting.forEach { $0(.started) }
+    fake.waiting = []
+    precondition((try? answer(first).get()) == "Two windows." && live.reason.answeredByBrain && live.brain === brain)
+    precondition(live.brainIdle != nil, "An answer left the brain without its idle stop")
+
+    // A refusal, or a cancelled question, still starts the idle stop again.
+    let failed = answer(ask([Socket.event("answer.error", ["code": "inference"])]))
+    guard case .failure(LiveReason.Failure.inference) = failed else { preconditionFailure("The refusal changed") }
+    precondition(live.brain === brain && live.brainIdle != nil, "A refused answer left the brain without its idle stop")
+    let hung = ask([])
+    wait("The request was not sent") { fake.sockets.count == 3 && fake.sockets[2].sent == 2 }
+    hung.cancel()
+    precondition(cancelled(answer(hung)) && fake.sockets[2].closed, "Cancelling left the answer's socket open")
+    precondition(live.brain === brain && live.brainIdle != nil, "A cancelled answer left the brain without its idle stop")
+
+    // Another model, or another directory, is not this brain's to answer.
+    let other = Task { @MainActor in await live.answerBrain(for: URL(fileURLWithPath: "/tmp/another-model")) == nil }
+    fake.answer = nil
+    Task { @MainActor in fake.answer = .success(String(await other.value)) }
+    wait("No answer") { fake.answer != nil }
+    precondition((try? fake.answer?.get()) == "true" && fake.ensured.count == 4, "Asked the brain about another model")
+
+    // A planner request closes the answer in flight and plans with the same brain.
+    let inflight = ask([])
+    wait("The request was not sent") { fake.sockets.count == 4 && fake.sockets[3].sent == 2 }
+    fake.warm = false  // the planner's session never opens here
+    live.beginPlanner("Open the notes")
+    precondition(cancelled(answer(inflight)) && fake.sockets[3].closed, "A planner request left the answer open")
+    precondition(fake.ensured.count == 6 && fake.ensured.allSatisfy { $0 === brain } && live.brain === brain,
+                 "The planner started a second brain")
+    live.closePlanner(rearm: false)
+    live.listening = false
+    precondition(live.brain == nil && live.brainIdle == nil)
+    live.reason.stop()
+    print("Live brain answer checks passed")
+  }
+
+  /// A client session closing leaves the brain (and its model) running while
+  /// Live listens; the session's end, or a close outside Live, stops it.
+  /// Never starts a process: the brain here is one that never ran.
+  static func checkBrainLifetime() {
+    let live = LiveController(diagnostics: Diagnostics(directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
+                                                       defaults: UserDefaults(suiteName: UUID().uuidString)!))
+    live.provider = "Demo"  // no pre-warm
+    func fake() {
+      live.brain = BrainProcess()
+      live.brainSignature = "fixture"
+      live.brainURL = URL(string: "ws://127.0.0.1:1/v1/session")
+      live.brainConfig = URL.temporaryDirectory.appending(path: "sidekick-\(UUID()).toml")
+    }
+    fake()
+    live.listening = true
+    live.closePlanner()
+    precondition(live.brain != nil && live.brainIdle != nil && live.client == nil && !live.connected && !live.processing)
+    live.end("Task failed")  // a failed task keeps the brain too
+    precondition(live.brain != nil && live.brainIdle != nil)
+    live.listening = false  // Live ended
+    precondition(live.brain == nil && live.brainIdle == nil && live.brainURL == nil && live.brainSignature == nil)
+    fake()
+    live.closePlanner()  // outside Live: the brain goes with the client session, as before
+    precondition(live.brain == nil)
+    // A local answer counts as brain activity: the idle stop starts again.
+    fake()
+    live.listening = true
+    live.brainAnswered()
+    precondition(live.brain != nil && live.brainIdle != nil)
+    live.listening = false
+    precondition(live.brain == nil && live.brainIdle == nil)
+    // Only "model" and a lost or unproven connection send a question to the worker.
+    precondition([BrainAnswer.Failure.unreachable, .unverified, .refused("model")].allSatisfy {
+      reasonFailure($0) == .unavailable
+    })
+    precondition(reasonFailure(.refused("invalid")) == .invalid && reasonFailure(.refused("busy")) == .busy
+      && reasonFailure(.refused("length")) == .truncated && reasonFailure(.refused("empty")) == .inference
+      && reasonFailure(.refused("inference")) == .inference && reasonFailure(.malformed) == .inference
+      && reasonFailure(.timeout) == .timeout)
+    // The config is created once per brain (never over a file) and kept until stopBrain.
+    live.plannerLogs = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    if let (_, _, arguments) = live.prepareBrain(quiet: true), let config = live.brainConfig {
+      precondition(FileManager.default.fileExists(atPath: config.path))
+      precondition(live.prepareBrain(quiet: true)?.2 == arguments && live.brainConfig == config)
+      precondition(FileManager.default.fileExists(atPath: config.path))
+      live.stopBrain()
+      precondition(!FileManager.default.fileExists(atPath: config.path))
+    } else {
+      print("Skipped the brain config check: no bundled runtime")
+    }
+    fake()
+    live.stopBrain()
+    precondition(live.brain == nil && live.audioFolder == nil)
+    precondition(brainIdleSeconds == 600 && plannerKeepWarm(listening: true) == 90)
+    print("Live brain lifetime checks passed")
+  }
+
+  /// The request names the app destructive keys need in front.
+  /// The planner eligibility check precedes the approval UI.
+  static func checkPlannerApprovals() {
+    typealias Part = LiveIntent.Part
+    func decide(_ parts: [Part]?, _ request: String, drive: Bool = true, returns: Bool = false,
+                returnTarget: LiveEffect? = nil, returnNames: [String] = [], front: String? = nil,
+                apps: [String] = []) -> LiveIntent.Decision {
+      LiveIntent.decide(parts: parts, request: request, drive: drive, returnTarget: returnTarget,
+                        returnNames: returnNames, pressesReturn: returns, front: front, apps: apps)
+    }
+    func refused(_ decision: LiveIntent.Decision) -> String? {
+      if case .refuse(let outcome, _) = decision { return outcome }
+      return nil
+    }
+    func key(_ rule: String, _ keys: [String]) -> [Part] { [Part(kind: "key", rule: rule, keys: keys)] }
+    func button(_ names: [String], dialog: String = "", inDialog: Bool = false) -> Part {
+      Part(kind: "target", role: "button", names: names, dialog: dialog, in_dialog: inDialog)
+    }
+    // Every cause the real gate sends, with requests that must and must not
+    // unlock it (Freefall/tests/test_approval_reasons.py writes the file).
+    struct Case: Decodable {
+      let reason: String
+      let parts: [Part]
+      let presses_return: Bool
+      let requests: [[String]]
+      let return_target: String?
+      let return_names: [String]?
+      let front_app: String?
+      let apps: [String]?
+      let said_in: String?
+      let return_dialog: String?
+    }
+    struct Fixture: Decodable { let cases: [Case] }
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Freefall/protocol/approval-reasons.json")
+    guard let data = try? Data(contentsOf: url), let fixture = try? JSONDecoder().decode(Fixture.self, from: data),
+      fixture.cases.count >= 60 else {
+      preconditionFailure("approval-reasons.json is missing or malformed")
+    }
+    var checked = 0
+    for item in fixture.cases {
+      let fresh = item.return_target.map { LiveEffect(rawValue: $0)! }
+      for pair in item.requests {
+        let got = LiveIntent.decide(parts: item.parts, request: pair[0], drive: true, returnTarget: fresh,
+                                    returnNames: item.return_names ?? [], returnDialog: item.return_dialog,
+                                    pressesReturn: item.presses_return, front: item.front_app, apps: item.apps ?? [],
+                                    saidIn: item.said_in)
+        let want: LiveIntent.Decision? = pair[1] == "run" ? .run : pair[1] == "unchecked" ? LiveIntent.uncheckedStop : nil
+        if let want {
+          precondition(got == want, "\(item.reason) · \(pair[0]) → \(got)")
+        } else {
+          precondition(refused(got) == "Not asked: \(pair[1])", "\(item.reason) · \(pair[0]) → \(got)")
+        }
+        checked += 1
+      }
+    }
+    // The verb counts only as a command to Sidekick.
+    for request in ["type the email to Bob, I'll send it myself", "I don't want you to send it yet", "read Anna's reply",
+                    "type a reply", "never send it", "don't open Mail and send it"] {
+      precondition(!LiveIntent.asked(.send, in: request), request)
+    }
+    for request in ["send it", "please send it", "can you send it", "open Mail and send it", "ok, go ahead and send it",
+                    "write hi to Sam, then send it", "Reply to Anna: on my way"] {
+      precondition(LiveIntent.asked(.send, in: request), request)
+    }
+    precondition(!LiveIntent.asked(.close, in: "find a café close to me") && !LiveIntent.asked(.quit, in: "exit full screen"))
+    precondition(LiveIntent.asked(.close, in: "close the tab") && LiveIntent.asked(.quit, in: "quit Safari"))
+    for request in ["remove the background from this photo", "delete the last word", "remove the red-eye"] {
+      precondition(!LiveIntent.asked(.delete, in: request), request)
+    }
+    precondition(LiveIntent.asked(.delete, in: "delete this photo") && LiveIntent.asked(.delete, in: "remove the old files"))
+    precondition(LiveIntent.namedChords("Press command W") == [["cmd", "w"]])
+    precondition(LiveIntent.namedChords("hit cmd-shift-q") == [["cmd", "shift", "q"]])
+    precondition(LiveIntent.namedChords("don't press command W").isEmpty)
+    precondition(LiveIntent.words("sendMessage pay-now purchase_item e-transfer com.app.Delete")
+      == ["send", "message", "pay", "now", "purchase", "item", "e", "transfer", "com", "app", "delete"])
+    // Quit and close only for exactly cmd+q and cmd+w; any other variant is
+    // refused whatever he says.
+    precondition(refused(decide(key("closes", ["cmd", "q", "shift"]), "press command shift Q")) == "Not asked: other")
+    // A held key, a system or custom rule, a part of a kind Live does not
+    // know, and a part missing its fields never run.
+    for parts in [[Part(kind: "held")], key("system", ["cmd", "l"]), [Part(kind: "rule")], [Part(kind: "new")],
+                  [Part(kind: "target", role: "button")], [Part(kind: "key", rule: "closes")],
+                  [Part(kind: "return_field")]] {
+      precondition(refused(decide(parts, "send it and close the tab")) == "Not asked: other", parts.first!.kind)
+    }
+    // The score speaks only when nothing names the target, and stops the
+    // step unless he asked for an effect by name.
+    let risk = Part(kind: "risk", score: 0.81)
+    precondition(refused(decide([risk], "type please send me the report")) == "Not asked: risk")
+    precondition(decide([button(["Send"]), risk], "send it") == .run)
+    // Names are classed apart: a name cannot carry another cause.
+    precondition(refused(decide([button(["Send; risk 0.10 >= 0.6", "Pay"])], "send it")) == "Not asked: payment")
+    precondition(refused(decide([button(["OK"], dialog: "", inDialog: true)], "click OK")) == "Not asked: other")
+    // A fresh read of the Return target replaces an unknown focus.
+    let unknown = [Part(kind: "focus_unknown")]
+    precondition(decide(unknown, "search for socks", returns: true, returnTarget: .send)
+      == .refuse(outcome: "Not asked: send", message: LiveEffect.send.notDone))
+    precondition(LiveIntent.decide(parts: unknown, request: "search for socks", drive: true, routine: true,
+                                   pressesReturn: true) == .run)
+    // ...but a card or password field is refused even as a routine Return.
+    precondition(refused(LiveIntent.decide(parts: unknown, request: "send it", drive: true, routine: true,
+                                           returnNames: ["Card number"], pressesReturn: true)) == "Not asked: payment")
+    // Tripwires and missing or empty parts stop, in Drive and Background.
+    for parts in [[Part(kind: "tripwire")], [risk, Part(kind: "tripwire")], [], nil] as [[Part]?] {
+      precondition(decide(parts, "send it") == LiveIntent.uncheckedStop, "\(String(describing: parts))")
+      precondition(decide(parts, "send it", drive: false) == LiveIntent.uncheckedStop, "\(String(describing: parts))")
+    }
+    precondition(decide(key("closes", ["cmd", "w"]), "close the window", drive: false) == LiveIntent.backgroundStop)
+    precondition(checked >= 250, "\(checked)")
+    print("Live planner approval checks passed")
+  }
+
+  static func checkRequestApp() {
+    // An Esc marked on the tap's thread is seen at once by a read on main.
+    let escape = LiveGuard.EscapeTime()
+    DispatchQueue.global().sync { escape.mark(5) }
+    precondition(escape.value == 5)
+    escape.mark(3)
+    precondition(escape.value == 5)
+    // A waiting sensitive action runs only in the app it was said in.
+    let close = [LiveAction.browser(.closeTab)], open = [LiveAction.openApp("Safari"), .window(.closeWindow)]
+    precondition(heardElsewhere(close, heardIn: 10, front: 11) && !heardElsewhere(close, heardIn: 10, front: 10))
+    precondition(!heardElsewhere(close, heardIn: nil, front: 11))
+    precondition(!heardElsewhere(open, heardIn: 10, front: 11))  // names and opens its app first
+    precondition(!heardElsewhere([.browser(.back)], heardIn: 10, front: 11))  // not sensitive
+    precondition(heardElsewhere([.edit(.paste)], heardIn: 10, front: nil))
+    // Every sensitive action counts, not only the first.
+    precondition(heardElsewhere([.browser(.back), .browser(.closeTab)], heardIn: 10, front: 11))
+    precondition(!heardElsewhere([.browser(.back), .browser(.closeTab)], heardIn: 10, front: 10))
+    let running = [(name: "Zed", bundle: "dev.zed.Zed"), (name: "Finder", bundle: "com.apple.finder")]
+    precondition(namedApp(in: "Close the Finder window", running: running)
+      == RequestApp(name: "Finder", bundles: ["com.apple.finder"]))
+    precondition(namedApp(in: "quit Zed please", running: running) == RequestApp(name: "Zed", bundles: ["dev.zed.Zed"]))
+    precondition(namedApp(in: "delete the last line in TextEdit", running: running)?.bundles == ["com.apple.TextEdit"])
+    precondition(namedApp(in: "close finder windows", running: running)?.name == "Finder")
+    precondition(namedApp(in: "close the active tab in Safari", running: running)?.bundles == ["com.apple.Safari"])
+    precondition(namedApp(in: "close this window", running: running) == nil)
+    precondition(namedApp(in: "play some music", running: running) == nil)
+    // Spoken spellings the router knows, catalog keys, running names.
+    let spotify: Set<String> = ["com.spotify.client"]
+    for (request, bundles) in [("close the chrome window", ["com.google.Chrome"]),
+                               ("close the tab in vs code", ["com.microsoft.VSCode"]),
+                               ("delete the line in text edit", ["com.apple.TextEdit"]),
+                               ("close the spot ify window", ["com.spotify.client"]),
+                               ("quit Google Chrome", ["com.google.Chrome"])] {
+      precondition(namedApp(in: request, running: running)?.bundles == Set(bundles), request)
+    }
+    // Opening phrases, "on X" at the end or before "and", "search X for".
+    for request in ["go to Spotify and search for an artist", "reopen Spotify and find another artist",
+                    "open Spotify and search for Daft Punk", "launch spotify", "start Spotify now",
+                    "switch to Spotify", "bring up Spotify", "play Daft Punk on Spotify",
+                    "play Daft Punk on Spotify and turn it up", "search Spotify for Daft Punk"] {
+      precondition(namedApp(in: request, running: running)?.bundles == spotify, request)
+    }
+    precondition(namedApp(in: "turn on spotify radio", running: running) == nil)
+    // A running app's name, normalized like the text.
+    let busy = running + [(name: "Zoom.us", bundle: "us.zoom.xos")]
+    precondition(namedApp(in: "close the zoom us window", running: busy)?.bundles == ["us.zoom.xos"])
+    // Installed but not running, outside the catalog: by its display name.
+    let slack = namedApp(in: "open Slack and close the thread", running: running)
+    precondition(slack?.bundles == [] && slack?.names == ["slack"])
+    precondition(slack?.accepts(FrontApp(pid: 9, bundle: "com.tinyspeck.slackmacgap", name: "Slack")) == true)
+    precondition(slack?.accepts(FrontApp(pid: 9, bundle: "dev.zed.Zed", name: "Zed")) == false)
+    // A longer name is not read again as a shorter one inside it.
+    precondition(namedApp(in: "close the Safari Technology Preview window", running: running)?.name
+      == "Safari Technology Preview")
+    // Several apps: all of them.
+    let both = namedApp(in: "copy the title from Safari and paste it in Notes", running: running)
+    precondition(both?.bundles == ["com.apple.Safari", "com.apple.Notes"] && both?.name == "Notes, Safari")
+    print("Live request app checks passed")
+  }
+
+  /// Diagnostics count stale_target reasons and commands that ran only
+  /// because of changed cells, from the commands' local diagnostics.
+  static func checkFrameCounters() {
+    var performance = LivePerformance()
+    performance.frameCheck(error: "stale_target", diagnostic: "region_changed · frame_age 0.2s · sample_age 0.1s")
+    performance.frameCheck(error: "stale_target", diagnostic: "front_changed:moved · frame_age 0.2s · sample_age 0.1s")
+    performance.frameCheck(error: nil, diagnostic: "region_cells_passed · frame_age 0.2s · sample_age 0.1s")
+    performance.frameCheck(error: nil, diagnostic: "frame_age 0.2s · sample_age 0.1s")
+    performance.frameCheck(error: "stale_target", diagnostic: nil)
+    precondition(performance.summary.contains(
+      "Frame checks · region_cells_passed 1 · stale:front_changed 1 · stale:region_changed 1"), performance.summary)
+    precondition(!performance.summary.contains("display lead"))
+    performance.displayLead((max: 0.012, drops: 0))
+    performance.displayLead((max: 0.004, drops: 2))
+    precondition(performance.summary.contains(
+      "Capture · largest display lead 12.0 ms · up to 2 frames dropped ahead in one session"), performance.summary)
+    print("Live frame check counters passed")
+  }
+
+  /// Pointer refusals follow the window under the point, not the frontmost app.
+  static func checkProtectedWindows() {
+    func window(_ pid: pid_t, _ rect: CGRect, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
+      [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha,
+       kCGWindowBounds as String: ["X": rect.minX, "Y": rect.minY, "Width": rect.width, "Height": rect.height]]
+    }
+    let me: pid_t = 1, settings: pid_t = 2, safari: pid_t = 3, overlay: pid_t = 4
+    let isProtected = { (pid: pid_t) in pid == settings }
+    // Front to back: Sidekick's pill, another app's click-through overlay,
+    // System Settings on the left, Safari on the right.
+    let windows = [window(me, CGRect(x: 0, y: 0, width: 2000, height: 40), layer: 25),
+                   window(overlay, CGRect(x: 0, y: 0, width: 2000, height: 2000), layer: 101),
+                   window(settings, CGRect(x: 0, y: 0, width: 600, height: 800)),
+                   window(safari, CGRect(x: 500, y: 0, width: 1000, height: 800)),
+                   window(settings, CGRect(x: 1600, y: 0, width: 200, height: 100), layer: 8, alpha: 0)]
+    func owner(_ x: CGFloat, _ y: CGFloat) -> pid_t? {
+      windowOwner(at: CGPoint(x: x, y: y), windows: windows, me: me, isProtected: isProtected)
+    }
+    precondition(owner(900, 400) == safari)  // Safari with System Settings open beside it
+    precondition(owner(100, 400) == settings && owner(10, 10) == settings)  // under Sidekick's pill
+    precondition(owner(550, 400) == settings)  // overlapping: the front window wins
+    precondition(owner(1700, 50) == nil)  // invisible protected window, overlay only
+    // A protected app's panel above normal windows refuses at any layer.
+    let sheet = [window(settings, CGRect(x: 800, y: 300, width: 200, height: 200), layer: 8)] + windows
+    precondition(windowOwner(at: CGPoint(x: 900, y: 400), windows: sheet, me: me, isProtected: isProtected) == settings)
+    // An overlay of an unprotected app at a high layer is skipped, not trusted.
+    let float = [window(safari, CGRect(x: 0, y: 0, width: 300, height: 300), layer: 3)] + windows
+    precondition(windowOwner(at: CGPoint(x: 100, y: 100), windows: float, me: me, isProtected: isProtected) == settings)
+    precondition(protectedMessage("Passwords") == "I can’t click or type in Passwords. Sidekick never controls protected apps like Passwords or Keychain Access.")
+    precondition(LiveAppCatalog.plannerRefused.contains("com.apple.systempreferences"))
+    precondition(LiveAppCatalog.protectedApps.contains("com.apple.systempreferences"))
+    for id in ["com.apple.Passwords", "com.apple.keychainaccess", "com.apple.SecurityAgent", "com.apple.loginwindow"] {
+      precondition(LiveAppCatalog.plannerRefused.contains(id), id)
+    }
+    precondition(LiveAppCatalog.plannerRefused == LiveAppCatalog.protectedApps)
+    print("Live protected window checks passed")
+  }
+}
+
+extension LiveController {
   private static func checkSpokenControls(_ log: Diagnostics) {
     // A delayed final transcript may stop work after a predecessor failed.
     // Neither a timed wait, resumption nor literal text is a safety control.
@@ -1946,7 +2809,7 @@ extension LiveController {
       test.working = true
       test.draft = manual
       let ids = (0..<depth).map { _ in UUID() }
-      test.queue = ids.enumerated().map { ("", $0.element, $0.offset.isMultiple(of: 2)) }
+      test.queue = ids.enumerated().map { ("", $0.element, $0.offset.isMultiple(of: 2), nil) }
       let spoken = test.queue.filter { $0.spoken }.map { $0.id }
       test.completeTurn(UUID(), outcome: "Stale", message: "")
       precondition(test.working && test.queue.map({ $0.id }) == ids && failures.isEmpty)

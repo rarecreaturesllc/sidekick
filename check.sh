@@ -34,6 +34,7 @@ done
 plutil -replace InputMethodConnectionName -string "${identity}_Connection" "$app/Contents/Info.plist"
 codesign --force --sign - --entitlements Sidekick.entitlements "$app"
 codesign --verify --strict --deep "$app"
+./scripts/check-no-harness.sh "$app"
 "$app/Contents/Resources/brain/python/bin/python3" -IB -m unittest discover -s Freefall/tests -p test_instant_sidekick.py
 HF_HUB_OFFLINE=1 "$app/Contents/Resources/brain/python/bin/python3" -IB scripts/test-mlx.py
 cmp scripts/mlx-dictation.py "$app/Contents/Resources/mlx-dictation.py"
@@ -44,6 +45,10 @@ say -v Samantha -o "$work/fixture.aiff" 'Please schedule the meeting for Tuesday
 "$app/Contents/MacOS/Sidekick" --test-audio "$work/fixture.aiff"
 "$app/Contents/MacOS/Sidekick" --test-live
 ./scripts/test-live-engine.sh --focus-only
+# The grammar's offline checks (also in scripts/test-live-properties.sh).
+xcrun swiftc -parse-as-library -swift-version 5 -enable-bare-slash-regex -j 2 \
+    Sources/Live{Grammar,Route,NativeCatalog}.swift Tests/LiveGrammarChecks.swift -o "$work/check-grammar"
+"$work/check-grammar"
 # Exercise the same conversation driver against isolated AppKit controls.
 # This test never opens a real chat or controls the user's desktop.
 swiftc -parse-as-library -swift-version 5 -warnings-as-errors \

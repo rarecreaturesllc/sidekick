@@ -23,6 +23,9 @@ import Testing
             opens.calls.append((t, activate))
             return nil
         }
+        // Drive: the app it opened is running and has focus.
+        e.runningPID = { _ in 4242 }
+        e.liveFrontPID = { 4242 }
         return e
     }
 

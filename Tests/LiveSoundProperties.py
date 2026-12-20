@@ -72,9 +72,11 @@ final class ClientSession {
     let id = generation
 """,
     extract(controller, "    session.events.say =", "    session.events.label ="),
+    "  }\n  func closeSession() {\n",
+    extract(controller, "    // The folder lives with the brain; this session's clip does not.\n", "    timeout?.cancel()"),
     "  }\n  func cleanup() {\n",
-    extract(controller, "    if let audioFolder {", "    timeout?.cancel()"),
-    "  }\n",
+    extract(controller, "    if let audioFolder {\n      // Remove the recording even", "    audioFolder = nil\n"),
+    "    audioFolder = nil\n  }\n",
     extract(controller, "  private func submit(_ text: String, to client:", "  typealias Focus"),
     r"""
   static func main() throws {
@@ -113,6 +115,9 @@ final class ClientSession {
             precondition(client.sent == (ok ? ["request"] : []) && p.ended != ok)
             precondition(p.draft == (ok ? "" : "request") && p.sound.output!.reads == (ok ? 1 : 0))
             precondition(fs.removed == [clip] && fs.written == (ok && !silent ? [clip] : []))
+            // A client session closing keeps the brain's folder, not the clip.
+            fs.removed = []; p.closeSession()
+            precondition(fs.removed == [clip] && p.audioFolder != nil)
             fs.removed = []; p.cleanup()
             precondition(fs.removed == [clip, "/session"] && p.audioFolder == nil)
           }
