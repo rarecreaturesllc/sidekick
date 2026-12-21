@@ -147,8 +147,58 @@ struct Clock {
   }
 }
 
+/// What a finished planner task is called, from the real failure tracking.
+final class Turn {
+  // @ending
+  static let repeatedFailureLimit = 3
+  // @limits
+
+  struct Parsed { let isGuideSafe: Bool }
+  struct Command { let line: String }
+  struct Result { let ok: Bool; var error: String? }
+  typealias Streak = (line: Int, verb: String, code: String, count: Int)
+  var actionFailed = false, actionSent = false, failureStreak: Streak?
+
+  static func waitsForUser(_ code: String) -> Bool { code == "user_active" || code == "user_active_partial" }
+
+  func record(_ line: String, _ error: String? = nil) {
+    let command = Command(line: line), result = Result(ok: error == nil, error: error)
+    let verb = String(line.prefix { $0 != " " }), parsed: Parsed? = Parsed(isGuideSafe: verb == "say")
+    // @tracking
+  }
+
+  func ending(_ confirmed: Bool, click: Bool = false, input: Bool = false, looped: Bool = false) -> PlannerEnding {
+    Self.plannerEnding(confirmed: confirmed, needsInput: input, clickSent: click, sent: actionSent,
+                       failed: actionFailed, looped: looped)
+  }
+
+  static func check() {
+    for lines in [[("click 1 1", "stale_target"), ("click 1 1", nil)], [("click 1 1", nil), ("click 1 1", "user_active")],
+                  [("click 1 1", nil), ("type a", "user_active_partial")]] as [[(String, String?)]] {
+      let turn = Turn()
+      for (line, error) in lines { turn.record(line, error) }
+      // A retry or his own typing is never reported as a failure.
+      precondition(turn.ending(true) == .done && turn.ending(true, looped: true) == .done)
+      precondition(turn.ending(true, input: true) == .needsInput)
+      // Unconfirmed is never done.
+      precondition(turn.ending(false) == .stepsSent && turn.ending(false, click: true) == .clickSent)
+      precondition(turn.ending(false, looped: true) == .repeated)
+    }
+    let failed = Turn()
+    failed.record("click 1 1"); failed.record("click 2 2", "ax_failed"); failed.record("say hi")
+    precondition(failed.ending(false) == .unfinished && failed.ending(false, click: true) == .unfinished)
+    precondition(Turn().ending(false) == .unfinished)
+    // A line too late for its screen never ends the turn before the planner judges it.
+    for count in 1..<9 {
+      precondition(endsTurn(failures: count, code: "ax_failed") == (count >= 3))
+      precondition(!endsTurn(failures: count, code: "stale_target"))
+    }
+  }
+}
+
 @main enum Properties {
   static func main() {
+    Turn.check()
     for mask in 0..<32 {
       let notice = "Download your model in Live settings."
       for old in [notice, notice + " ", "Ready", "Paused", "Interrupted"] {
@@ -165,6 +215,6 @@ struct Clock {
     App.check()
     Companion.check()
     for live in [false, true] { Clock(live: live).check() }
-    print("Live readiness, startup, reply ownership and recording clock properties passed")
+    print("Live task endings, readiness, startup, reply ownership and recording clock properties passed")
   }
 }

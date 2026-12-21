@@ -73,6 +73,21 @@ import SwiftUI
       .contains(where: text.hasPrefix)
   }
 
+  /// How a finished planner task is reported.
+  enum PlannerEnding { case done, needsInput, clickSent, stepsSent, repeated, unfinished }
+
+  /// The planner reports "done" only after checking the settled screen, so a
+  /// retried or repeated step on the way there is not a failure. Without that
+  /// check nothing is called done, and steps that were sent are not called failed.
+  /// `failed`: the last action failed. `sent`: at least one action was posted.
+  nonisolated static func plannerEnding(confirmed: Bool, needsInput: Bool, clickSent: Bool, sent: Bool,
+                                        failed: Bool, looped: Bool) -> PlannerEnding {
+    if confirmed { return needsInput ? .needsInput : .done }
+    if looped { return .repeated }
+    if failed || !sent { return .unfinished }
+    return clickSent && !needsInput ? .clickSent : .stepsSent
+  }
+
   @Published var status = "Ready"
   private static let downloadNotice = "Download your model in Live settings."
   func refreshReadiness() {
@@ -357,13 +372,19 @@ import SwiftUI
     }
   }
 
-  func rememberReply(_ text: String) {
+  /// A line heard from now on. A streamed answer registers each line as it
+  /// plays, so its guard ends soon after that line does.
+  func rememberPlayedReply(_ text: String) { rememberReply(text, from: nil) }
+
+  /// A line the planner's speaker plays after those already queued.
+  func rememberReply(_ text: String) { rememberReply(text, from: spokenReplies.last?.until) }
+
+  private func rememberReply(_ text: String, from start: TimeInterval?) {
     let now = ProcessInfo.processInfo.systemUptime
     spokenReplies.removeAll { $0.until <= now }
     let tokens = Self.replyTokens(text)
     guard !tokens.isEmpty else { return }
-    let start = spokenReplies.last?.until ?? now
-    let until = min(now + 45, start + 2 + Double(text.count) / 10)
+    let until = min(now + 45, max(now, start ?? now) + 2 + Double(text.count) / 10)
     if spokenReplies.count >= 8 { spokenReplies.removeFirst() }
     let key = text.utf8.count <= 512 ? Self.replyKey(LiveRouter.route(text)) : nil
     spokenReplies.append((tokens, key, until))
@@ -439,7 +460,8 @@ import SwiftUI
     }
   }
 
-  private var actionFailed = false
+  /// The last action failed / any action was posted, this turn.
+  private(set) var actionFailed = false, actionSent = false
 
   func discardQueue(_ reason: String) {
     for request in queue {
@@ -516,6 +538,7 @@ import SwiftUI
     case "max_turns": return "Ran out of steps before finishing"
     case "stuck": return "Stuck on the same step"
     case "timeout": return "Took too long"
+    case "stopped": return "Stopped before finishing"
     default: return nil
     }
   }
@@ -589,6 +612,13 @@ import SwiftUI
 
   static func waitsForUser(_ code: String) -> Bool { code == "user_active" || code == "user_active_partial" }
 
+  /// The same line failed the same way too often to go on. Not for a line that
+  /// came too late for its screen: the planner looks again, since an earlier
+  /// step may have finished the task, and has its own limits.
+  static func endsTurn(failures count: Int, code: String) -> Bool {
+    count >= repeatedFailureLimit && code != "stale_target"
+  }
+
   static func repeatedFailureMessage(verb: String, code: String) -> String {
     "Stopped: " + failureReason(verb: verb, code: code) + ". Please try again."
   }
@@ -615,12 +645,16 @@ import SwiftUI
     if let note = result.diagnostic?.prefix(160), !note.isEmpty { detail += " · \(note)" }
     performance.frameCheck(error: result.error, diagnostic: result.diagnostic)
     if let client { performance.displayLead(client.displayLead) }
-    if !result.ok { actionFailed = true }
     let failureCode = String(result.error?.prefix { $0.isLowercase || $0 == "_" }.prefix(48) ?? "")
     if result.ok {
       failureStreak = nil
+      if parsed?.isGuideSafe != true {
+        actionFailed = false
+        actionSent = true
+      }
     } else if !Self.waitsForUser(failureCode) {
       // A line held back while the user works is not a failure of the line.
+      actionFailed = true
       let code = failureCode
       let key = command.line.hashValue
       let count = failureStreak.map { $0.line == key && $0.code == code ? $0.count + 1 : 1 } ?? 1
@@ -664,6 +698,7 @@ import SwiftUI
       localDraft = text
       currentRequestSpoken = false
       actionFailed = false
+      actionSent = false
       turnStarted = LivePerformance.now()
       turnID = diagnostics.begin("MCP")
       working = true
@@ -841,6 +876,7 @@ import SwiftUI
       return
     }
     actionFailed = false
+    actionSent = false
     turnID = requestID
     turnStarted = start
     currentRequestSpoken = fromSpeech
@@ -895,6 +931,7 @@ import SwiftUI
       }
     } else {
       if builtIn {
+        models.refresh()  // its files can be deleted while Sidekick runs
         guard models.isReady else { blocked("Download a local model in Live settings"); return }
       }
       guard onRequestLive?() == true else { blocked("Could not switch to Live"); return }
@@ -1209,7 +1246,7 @@ import SwiftUI
     session.events.label = { [weak self] event in
       guard let self, self.generation == id, self.pending == nil, self.processing else { return }
       if self.status != event.known.rawValue { self.trace("Planner state", event.known.rawValue) }
-      // Approval prompts have their own UI.
+      // The wait has its own status (yielding).
       if event.known == .waiting { self.working = true; return }
       switch event.known {
       case .thinking, .working, .waiting:
@@ -1226,6 +1263,7 @@ import SwiftUI
     var plannerTask: String?
     var retired = Set<String>()
     var unverified = false
+    var blocked = false
     session.events.task = { [weak self] task in
       guard let self, self.generation == id, self.processing, !self.guardrail.interruptionPending else { return }
       // The server can repeat a completed task with additional notes or
@@ -1253,31 +1291,36 @@ import SwiftUI
         acted: !self.actionHint.isEmpty)
       let failure = uncertain || task.click_sent == true || Self.endedWithoutVerification(self.answer) ||
         Self.endedWithoutVerification(task.notes?.last ?? "")
-      if self.actionFailed || self.loopDetected || failure {
-        let clickSent = uncertain && task.state == "stopped" && task.startedByUser &&
-          task.click_sent == true && task.needs_input != true && self.controlEnabled &&
-          !self.actionFailed && !self.loopDetected
-        if clickSent {
+      let ending = Self.plannerEnding(confirmed: !failure, needsInput: task.needs_input == true,
+        clickSent: uncertain && task.state == "stopped" && task.startedByUser && task.click_sent == true,
+        sent: self.actionSent && self.controlEnabled, failed: self.actionFailed, looped: self.loopDetected)
+      switch ending {
+      case .clickSent, .stepsSent, .repeated, .unfinished:
+        if ending == .clickSent {
           self.showAction("")
-          self.status = "Click sent. Check the result."
-        } else {
-          if !self.actionHint.isEmpty { self.finishAction("Check the result") }
-          self.status = self.loopDetected ? "Repeated action. Please try again." :
-            failure ? "Task unfinished. Check the result." : "An action failed. Please try again."
+        } else if !self.actionHint.isEmpty {
+          self.finishAction("Check the result")
+        }
+        switch ending {
+        case .clickSent: self.status = "Click sent. Check the result."
+        case .stepsSent: self.status = "Steps sent. Check the result."
+        case .repeated: self.status = "Repeated action. Please try again."
+        default: self.status = "Task unfinished. Check the result."
         }
         self.answer = self.status
         self.discardQueue(self.status)
         self.markFailedTurn()
-        self.finishTrace(clickSent ? "Click sent · unverified" : "Action failed", suspected: true)
+        self.finishTrace(ending == .clickSent ? "Click sent · unverified" :
+          ending == .stepsSent ? "Steps sent · unverified" : "Action failed", suspected: true)
         self.onFinished?(false)
-      } else if task.needs_input == true {
+      case .needsInput:
         self.status = self.answer.isEmpty ? "Waiting for your reply" : self.answer
         self.showAction("")
         self.discardQueue("Waiting for your reply")
         self.markFailedTurn()
         self.finishTrace("Planner requested input")
         self.onFinished?(false)
-      } else {
+      case .done:
         self.status = self.answer.isEmpty ? (self.controlEnabled ? "Done" : "Simulation complete") : self.answer
         self.finishAction()
         self.finishTrace(self.controlEnabled ? "Planner reported done" : "Simulation complete")
@@ -1291,6 +1334,7 @@ import SwiftUI
     }
     session.events.safety = { [weak self] event, finished in
       guard let self, self.generation == id, finished else { return }
+      if event.withdrawn != true { blocked = event.outcome == "block" }
       // Sent just before the gate asks about the same line.
       if event.outcome == "confirm" {
         // For the trace: the line without its text, and the gate's reason.
@@ -1315,7 +1359,7 @@ import SwiftUI
         self.end(Self.protectedMessage(name), outcome: "Protected app")
         return
       }
-      if let streak = self.failureStreak, streak.count >= Self.repeatedFailureLimit {
+      if let streak = self.failureStreak, Self.endsTurn(failures: streak.count, code: streak.code) {
         // The planner would keep sending it until it ran out of turns.
         self.trace("Repeated failure", "\(streak.verb) failed \(streak.count) times · \(streak.code)", suspected: true)
         self.end(Self.repeatedFailureMessage(verb: streak.verb, code: streak.code), outcome: "Repeated failure")
@@ -1328,7 +1372,8 @@ import SwiftUI
     }
     session.events.approval = { [weak self] request, reply in
       guard let self, self.generation == id else { reply(false); return }
-      // Intent is a veto. A matching request still needs one-time approval.
+      // No prompt: a line his request names runs at once. Any other is refused
+      // and ends the task, saying what was not done and what to say.
       guard self.processing, self.consent, self.controlEnabled, self.guardrail.desktopAvailable,
             self.approval == nil else { reply(false); return }
       if case .refuse(let outcome, let message) = self.decide(request) {
@@ -1337,20 +1382,12 @@ import SwiftUI
         if self.generation == id && self.processing { self.end(message, outcome: outcome) }
         return
       }
-      let turn = self.turnID
-      self.ask(request) { [weak self] approved in
-        guard let self, self.generation == id, self.turnID == turn, self.processing,
-              self.consent, self.controlEnabled, self.guardrail.desktopAvailable else { reply(false); return }
-        self.trace("Approval", approved ? "Allowed once" : "Declined or expired")
-        reply(approved)
-      }
+      self.trace("Approval", "Allowed · no prompt")
+      reply(true)
     }
     session.events.reviewReturn = { [weak self] request, reply in
       guard let self, self.generation == id else { reply(nil); return }
       self.reviewReturn(request, generation: id, reply: reply)
-    }
-    session.events.cancelReturn = { [weak self] in
-      if let self, self.generation == id, self.approval != nil { NSApp.abortModal() }
     }
     session.events.emergencyStop = { [weak self] in
       guard let self, self.generation == id else { return }
@@ -1368,7 +1405,9 @@ import SwiftUI
         return
       }
       self.trace("Planner error", error.code, suspected: true)
-      if let outcome = Self.plannerFailureOutcome(error.code) {
+      if error.code == "stopped", blocked {
+        self.end("Stopped. That step was blocked for safety and was not done.", outcome: "Blocked step")
+      } else if let outcome = Self.plannerFailureOutcome(error.code) {
         self.end(Self.plannerFailureMessage(outcome, code: error.code, message: error.message,
                                             streak: self.failureStreak.map { ($0.verb, $0.code, $0.count) }),
                  outcome: outcome)
@@ -1759,58 +1798,9 @@ import SwiftUI
         if processing { end(message, outcome: outcome) }
         return
       }
-      @MainActor func finish(_ approved: Bool) {
-        guard approved, current() else { reply(nil); return }
-        reply { target.stillFocused(app: app, bundle: bundle, automatic: automatic) }
-      }
-      if automatic {
-        trace("Routine Return", "Live · search or media selection")
-        finish(true)
-      } else {
-        ask(request, reply: finish)
-      }
-    }
-  }
-
-  func ask(_ request: ConfirmRequest, reply: @escaping @MainActor (Bool) -> Void) {
-    trace("Approval requested")
-    guard approval == nil, NSApp.modalWindow == nil, request.countdown_s.isFinite,
-          request.countdown_s > 0 else { reply(false); return }
-    let alert = NSAlert()
-    alert.messageText = "Allow this Live action?"
-    alert.informativeText = request.summary
-    alert.addButton(withTitle: "Cancel")
-    alert.addButton(withTitle: "Allow once")
-    approval = alert
-    DispatchQueue.main.asyncAfter(deadline: .now() + min(10, max(1, request.countdown_s))) {
-      [weak self, weak alert] in
-      if let alert, self?.approval === alert { NSApp.abortModal() }
-    }
-    let previous = NSWorkspace.shared.frontmostApplication
-    NSApp.activate(ignoringOtherApps: true)
-    let lost = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
-      object: NSApp, queue: .main) { _ in NSApp.abortModal() }
-    let result = alert.runModal()
-    NotificationCenter.default.removeObserver(lost)
-    guard approval === alert else { return }
-    approval = nil
-    let allowed = result == .alertSecondButtonReturn && !InjectedInput.shared.posting
-      && !InjectedInput.isOurs(NSApp.currentEvent?.cgEvent)
-    guard NSApp.isActive else { reply(false); return }
-    guard let previous, previous != .current else { reply(allowed); return }
-    previous.activate(options: [])
-    guard allowed else { reply(false); return }
-    let id = generation
-    Task { @MainActor [weak self] in
-      for _ in 0..<20 {
-        guard self?.generation == id, !previous.isTerminated else { reply(false); return }
-        if previous.isActive && NSWorkspace.shared.frontmostApplication == previous {
-          reply(true)
-          return
-        }
-        try? await Task.sleep(for: .milliseconds(25))
-      }
-      reply(false)
+      trace(automatic ? "Routine Return" : "Return",
+            automatic ? "Live · search or media selection" : "Live · focus held, no prompt")
+      reply { target.stillFocused(app: app, bundle: bundle, automatic: automatic) }
     }
   }
 
@@ -1911,6 +1901,24 @@ import SwiftUI
 
   /// Exercises the bundled planner and signed owner handshake without opening
   /// the microphone, capturing a screen, reading API keys or posting input.
+  static func checkPlannerEnding() {
+    func ending(_ confirmed: Bool, input: Bool = false, click: Bool = false, sent: Bool = true,
+                failed: Bool = false, looped: Bool = false) -> PlannerEnding {
+      plannerEnding(confirmed: confirmed, needsInput: input, clickSent: click, sent: sent, failed: failed, looped: looped)
+    }
+    // A screen check outranks a failed or repeated step on the way there.
+    precondition(ending(true) == .done && ending(true, failed: true) == .done && ending(true, looped: true) == .done)
+    precondition(ending(true, input: true, failed: true) == .needsInput)
+    // Without it nothing is done, and only a failed or missing action is called unfinished.
+    precondition(ending(false) == .stepsSent && ending(false, click: true) == .clickSent)
+    precondition(ending(false, failed: true) == .unfinished && ending(false, click: true, failed: true) == .unfinished)
+    precondition(ending(false, sent: false) == .unfinished && ending(false, looped: true) == .repeated)
+    precondition(plannerFailureMessage(plannerFailureOutcome("stopped")!, code: "stopped", message: "Task stopped: command failed or denied",
+                                       streak: ("click", "ax_failed", 1))
+      == "Stopped before finishing: “click” failed because it was refused (ax_failed). Please try again.")
+    print("Planner ending checks passed")
+  }
+
   static func runOfflineChecks() -> Never {
     LiveScreen.checkEpoch()
     LiveAnswerSpeech.check()
@@ -1984,6 +1992,18 @@ import SwiftUI
     precondition(live.failureStreak?.count == 1)
     live.recordAction(WireCommand(cmdID: "f5", line: "open \"Notes\""), ExecOutcome(ok: true, via: "workspace"))
     precondition(live.failureStreak == nil)
+    precondition(live.actionSent && !live.actionFailed)
+    // His typing holds a line back: never a failed task.
+    live.recordAction(WireCommand(cmdID: "f6", line: "click 21 30"), ExecOutcome(ok: false, error: "user_active", via: "none"))
+    precondition(!live.actionFailed)
+    live.recordAction(WireCommand(cmdID: "f7", line: "click 21 30"), stale)
+    live.recordAction(WireCommand(cmdID: "f8", line: "say \"Hi\""), ExecOutcome(ok: true, via: "none"))
+    precondition(live.actionFailed)  // speech does not make up for a failed click
+    live.recordAction(WireCommand(cmdID: "f9", line: "click 21 30"), ExecOutcome(ok: true, via: "cgevent"))
+    precondition(!live.actionFailed)
+    checkPlannerEnding()
+    precondition(endsTurn(failures: 3, code: "ax_failed") && !endsTurn(failures: 2, code: "ax_failed"))
+    precondition(!endsTurn(failures: 9, code: "stale_target"))
     precondition(repeatedFailureMessage(verb: "open", code: "stale_target")
       == "Stopped: “open” kept failing because the screen changed or was not captured in time. Please try again.")
     precondition(plannerFailureOutcome("max_turns") == "Ran out of steps before finishing")
@@ -2464,7 +2484,7 @@ extension LiveController {
   }
 
   /// The request names the app destructive keys need in front.
-  /// The planner eligibility check precedes the approval UI.
+  /// A planner line runs without a prompt or is refused; Live never asks.
   static func checkPlannerApprovals() {
     typealias Part = LiveIntent.Part
     func decide(_ parts: [Part]?, _ request: String, drive: Bool = true, returns: Bool = false,
@@ -2684,8 +2704,9 @@ extension LiveController {
     let float = [window(safari, CGRect(x: 0, y: 0, width: 300, height: 300), layer: 3)] + windows
     precondition(windowOwner(at: CGPoint(x: 100, y: 100), windows: float, me: me, isProtected: isProtected) == settings)
     precondition(protectedMessage("Passwords") == "I can’t click or type in Passwords. Sidekick never controls protected apps like Passwords or Keychain Access.")
-    precondition(LiveAppCatalog.plannerRefused.contains("com.apple.systempreferences"))
-    precondition(LiveAppCatalog.protectedApps.contains("com.apple.systempreferences"))
+    // System Settings is driven like any other app.
+    precondition(!LiveAppCatalog.plannerRefused.contains("com.apple.systempreferences"))
+    precondition(!LiveAppCatalog.protectedApps.contains("com.apple.systempreferences"))
     for id in ["com.apple.Passwords", "com.apple.keychainaccess", "com.apple.SecurityAgent", "com.apple.loginwindow"] {
       precondition(LiveAppCatalog.plannerRefused.contains(id), id)
     }
@@ -2723,6 +2744,16 @@ extension LiveController {
       precondition(test.draft.utf8.elementsEqual(manual.utf8))
     }
     test.onFailedTurn = nil
+    // A streamed answer's guard ends with its last line. Queued lines add up.
+    for queued in [false, true] {
+      let now = ProcessInfo.processInfo.systemUptime
+      for _ in 0..<5 {
+        let line = String(repeating: "word ", count: 20)
+        if queued { test.rememberReply(line) } else { test.rememberPlayedReply(line) }
+      }
+      precondition((test.spokenReplies.last!.until > now + 20) == queued)
+      test.spokenReplies.removeAll()
+    }
     // Echoes belong to capture, even if playback expires or starts during decode.
     for (phrase, fragment) in [("Open Notes", false), ("In blue.", true)] {
       for echo in [false, true] {

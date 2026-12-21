@@ -270,7 +270,9 @@ extension LiveController {
   /// objective owns the request. A planner handoff happens only before input.
   func routeLive(_ value: String, route: LiveRoute, request selected: LiveObjectiveRequest?,
                  routeMS: Double, heardIn: pid_t? = nil, allowChatChoice: Bool = false) -> Bool {
-    let request = selected ?? LivePlanBuilder.detect(value, route: route)
+    // Only Drive with the built-in model and no app audio can run a detected plan.
+    let request = selected
+      ?? (mode == .drive && builtIn && !usesAudio ? LivePlanBuilder.detect(value, route: route) : nil)
     let id = UUID()
     operationID = id
     if let request {
@@ -528,31 +530,18 @@ extension LiveController {
         completeTurn(id, outcome: "Unverified dependency", message: "Check the previous step before changing anything.")
         return
       }
-      // Consent applies to one clipboard generation. Never load the contents.
+      // A paste request applies to one clipboard generation. Never load the contents.
       let approvedPaste = action == .edit(.paste) ? NSPasteboard.general.changeCount : nil
-      if action.descriptor.risk == .sensitive {
-        if case .runRecipe(let label) = action {
-          guard actions.count == 1, pinned == nil, validDrive(id) else {
-            completeTurn(id, outcome: "Scope mismatch", message: "Request a single approved build or test.")
-            return
-          }
-          await runRecipe(label, id: id)
+      if case .runRecipe(let label) = action {
+        guard actions.count == 1, pinned == nil, validDrive(id) else {
+          completeTurn(id, outcome: "Scope mismatch", message: "Request a single approved build or test.")
           return
         }
-        if action.needsForeground {
-          let binding = await native.bindFront()
-          guard binding != nil, binding?.pid == target?.processIdentifier else {
-            completeTurn(id, outcome: "No stable target", message: "Focus the exact item or text field first.")
-            return
-          }
-        }
-        guard validDrive(id), await review(title: "Allow this Live action?",
-          detail: action.reviewText(target?.localizedName), accept: "Allow once", id: id) else {
-          completeTurn(id, outcome: "Declined", message: "Cancelled", suspected: false)
-          return
-        }
+        await runRecipe(label, id: id)
+        return
       }
-      // Keep a short cancellation window after review for actions without spoken undo.
+      // No prompt: the owner asked for it. An action with no spoken undo first
+      // shows what it is about to do for a moment; "stop" or Esc cancels it.
       var noticeShown: Double?
       if let notice = action.notice, LiveGuard.noticeSeconds > 0 {
         showAction(notice)
@@ -801,22 +790,6 @@ extension LiveAction {
     }
   }
 
-  func reviewText(_ app: String?) -> String {
-    let scope = app.map { " in " + $0 } ?? ""
-    switch self {
-    case .insert(let value): return "Insert text\(scope)\n\n" + value
-    case .replaceSelection(let value): return "Replace selected text\(scope) with\n\n" + value
-    case .screenshot: return "Save a screenshot of your display to your configured screenshot destination."
-    case .rename(let name): return "Rename the selected item\(scope) to “\(name)”."
-    case .newFolder(let name): return "Create a folder named “\(name)”\(scope)."
-    case .openProject(let path, let editor): return "Open \(path) in \(editor ?? "the default application")."
-    case .browser(.closeTab): return "Close the active tab\(scope)."
-    case .window(.closeWindow): return "Close the active window\(scope)."
-    case .edit(let edit): return "Use \(edit.rawValue)\(scope)."
-    default: return "\(descriptor.id)\(scope)"
-    }
-  }
-
   /// The non-modal notice shown for `LiveGuard.noticeSeconds` before a
   /// sensitive action with no spoken undo; nil runs it at once.
   var notice: String? {
@@ -849,7 +822,7 @@ extension LiveController {
         Alias  \(request.alias)
         Query  \(request.query)
         """
-      guard await review(title: "Allow this MCP lookup?", detail: detail, accept: "Allow once", id: id),
+      guard await review(title: "Allow this MCP lookup?", detail: detail, accept: "Run once", id: id),
             ready() else {
         completeTurn(id, outcome: "MCP declined", message: "Cancelled", suspected: false)
         return
