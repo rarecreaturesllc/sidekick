@@ -198,9 +198,11 @@ struct CaptureOptions {
 final class ScreenCapturer: @unchecked Sendable {
   static var last: ScreenCapturer?
   let options: CaptureOptions
+  let deliver: (CapturedFrame) -> Void
   var onGap: (() -> Void)?, onError: ((String) -> Void)?
   init(options: CaptureOptions, clock: SessionClock, frame: @escaping (CapturedFrame) -> Void) {
     self.options = options
+    deliver = frame
     Self.last = self
   }
   func start() async throws {}
@@ -208,12 +210,20 @@ final class ScreenCapturer: @unchecked Sendable {
   func interact(refresh: Bool = false) {}
 }
 struct ProcessIdentity: Equatable { let pid: pid_t; static func of(_ pid: pid_t) -> Self? { Self(pid: pid) } }
-enum Apps { static func find(_ name: String) -> NSRunningApplication? { nil } }
+enum Apps { static var frontmost: NSRunningApplication? { nil }; static func find(_ name: String) -> NSRunningApplication? { nil } }
 enum Displays {
   struct Display { let id: UInt32 }
   static var pointer: UInt32 = 1
   static func containing(_ id: UInt32) -> Display? { Display(id: id) }
 }
+final class SecureFieldMask {
+  enum Scope { case screen(front: pid_t?) }
+  enum Verdict { case mask([CGRect]), hold }
+  static let shared = SecureFieldMask()
+  var held = false
+  func verdict(_ scope: Scope) -> Verdict { held ? .hold : .mask([]) }
+}
+enum LiveVisualRead { static func warm() async {} }
 var secure = false, shared = true
 func CGPreflightScreenCaptureAccess() -> Bool { shared }
 func AXIsProcessTrusted() -> Bool { true }
@@ -231,12 +241,15 @@ func IsSecureEventInputEnabled() -> Bool { secure }
   static func main() {
     LiveAnswerSpeech.check()
     let live = LiveController()
-    live.replies = [["version", "3", "1", "is", "available"].map(\.hashValue)]
-    live.interruptAnswer(for: "version three")
+    live.replies = [["the", "meeting", "is", "on", "tuesday", "at", "noon"].map(\.hashValue)]
+    live.interruptAnswer(for: "the meeting is on choose day at noon")
     precondition(live.stopped == 0, "The answer interrupted itself")
-    live.interruptAnswer(for: "wait")
-    live.interruptAnswer(for: "version three stop")
-    precondition(live.stopped == 2)
+    live.interruptAnswer(for: "Is Tuesday free")
+    live.interruptAnswer(for: "What is on Tuesday")
+    live.interruptAnswer(for: "the meeting is on Tuesday stop")
+    precondition(live.stopped == 3, "The user could not interrupt")
+    live.interruptAnswer(for: "the meeting is on choose day at noon", accepted: true)
+    precondition(live.stopped == 4, "An accepted request left the old answer playing")
 
     let screen = LiveObservation()
     screen.start(target: "")
@@ -249,18 +262,39 @@ func IsSecureEventInputEnabled() -> Bool { secure }
     Displays.pointer = 1
     screen.interact()
     precondition(screen.valid(answering))
+    ScreenCapturer.last!.onGap!()
+    precondition(screen.valid(answering), "Starting the new display's stream lost the answer")
+    ScreenCapturer.last!.deliver(CapturedFrame())
+    ScreenCapturer.last!.onGap!()  // a secure field or lost frame on the new display
+    precondition(!screen.valid(answering), "A gap kept the earlier display's picture")
+    Displays.pointer = 2
+    screen.interact()
+    precondition(!screen.valid(answering), "A later move revived it")
+    screen.stop()
+    screen.start(target: "")
+    let next = screen.epoch
+    Displays.pointer = 1
+    screen.interact()
+    precondition(screen.valid(next))
+    SecureFieldMask.shared.held = true  // before the new display's first frame
+    ScreenCapturer.last!.onGap!()
+    precondition(!screen.valid(next), "A hidden password screen kept the earlier picture")
+    SecureFieldMask.shared.held = false
+    let last = screen.epoch
+    precondition(screen.valid(last))
     secure = true
-    precondition(!screen.valid(answering))
+    precondition(!screen.valid(last))
     secure = false
     shared = false
-    precondition(!screen.valid(answering))
+    precondition(!screen.valid(last))
     shared = true
     let current = screen.epoch
+    ScreenCapturer.last!.deliver(CapturedFrame())
     ScreenCapturer.last!.onGap!()
     precondition(!screen.valid(current), "A capture gap kept its picture")
     screen.stop()
     screen.start(target: "")
-    precondition(!screen.valid(answering) && screen.valid(screen.epoch))
+    precondition(!screen.valid(last) && screen.valid(screen.epoch))
     screen.stop()
     print("PASS Live answer barge-in and display changes")
   }
