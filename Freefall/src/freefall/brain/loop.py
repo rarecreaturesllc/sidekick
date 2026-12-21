@@ -577,6 +577,7 @@ class Brain:
         self._turn_yielded = False
         self._turn_acks = 0
         self._yielded_turns = 0
+        self.on_user_wait: Callable[[float], None] | None = None  # told how long a given-back turn took
         self._model_failed = False  # the last turn ended because the model call failed
         self._turn_commands = 0  # command lines of the current turn handed to the dispatcher
         self._blip_sleep = asyncio.sleep  # the wait before planning a turn again after a model blip; tests replace it
@@ -2646,7 +2647,8 @@ class Brain:
                 result.status = "stopped"
                 result.summary = self.killswitch.reason or "stopped"
                 break
-            if self.clock.now() - start > self.cfg.max_seconds:
+            turn_began = self.clock.now()
+            if turn_began - start > self.cfg.max_seconds:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
@@ -2810,6 +2812,11 @@ class Brain:
                     result.error = "waiting for you to pause took too long"
                     break
                 turn -= 1
+                # Waiting for the user is not the task's own time.
+                waited = self.clock.now() - turn_began
+                start += waited
+                if self.on_user_wait is not None:
+                    self.on_user_wait(waited)
                 continue
             self._yielded_turns = 0  # something ran, so the user is not in the way
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
