@@ -101,7 +101,7 @@ extension LiveController {
         let candidate = front == .current ? native.mostRecent : front
         guard let app = next.app, candidate?.bundleIdentifier == app,
               let restored = await restoreDesktop(initial: front), restored.bundleIdentifier == app else {
-          if guardrail.userActive && validDrive(id) { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
+          if status == LiveGuard.waitingForPause && validDrive(id) { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
           throw LiveFailure("Focus the approved app for step \(next.index + 1) before continuing.")
         }
       }
@@ -363,9 +363,6 @@ extension LiveController {
       throw CancellationError()
     }
     guard validDrive(id) else { throw CancellationError() }
-    let began = Date()
-    let expires = min(plan.endsAt, began.addingTimeInterval(120))
-    let permitted: () -> Bool = { authorized() && Date() < expires }
     if previous == nil {
       try LiveFiles.write(Data("Awaiting verified destination · \(ticket)".utf8), to: file)
     }
@@ -377,6 +374,10 @@ extension LiveController {
       throw CancellationError()
     }
     guard validDrive(id) else { throw CancellationError() }
+    // Counted from here: waiting for the user takes nothing from the time to send.
+    let began = Date()
+    let expires = min(plan.endsAt, began.addingTimeInterval(120))
+    let permitted: () -> Bool = { authorized() && Date() < expires }
     driveInProgress = true
     defer { if operationID == id { driveInProgress = false } }
     var intent = false
@@ -506,7 +507,9 @@ extension LiveController {
         let front = NSWorkspace.shared.frontmostApplication
         let pid = front?.processIdentifier
         let verified = target.isEmpty || pid == observation.boundPID ? pid : nil
-        let read = await LiveVisualRead.inspect(value, image: image, pid: verified)
+        let display = sample.current.display
+        let read = await LiveVisualRead.inspect(value, image: image, pid: verified,
+          area: CGRect(x: display.x, y: display.y, width: display.widthPt, height: display.heightPt))
         guard allowed() else { throw unavailable }
         if let detail = read.detail { image = detail; source += ", requested region only" }
         if let answer = read.answer {
@@ -515,7 +518,10 @@ extension LiveController {
         }
       case .previous, .comparison:
         guard let previous = sample.previous else {
-          throw LiveFailure("I don't have two recent views of the shared screen to compare.")
+          // The screen has not changed since sharing began, or only just did.
+          if view == .comparison { direct = "I haven't seen the screen change in the last few seconds." }
+          else { source += ", current view only, nothing earlier was kept" }
+          break
         }
         if view == .previous {
           image = previous.jpeg
@@ -549,12 +555,12 @@ extension LiveController {
           if !self.streamingAnswer { self.performance.measure("firstVisible", LivePerformance.ms(self.turnStarted)) }
           self.answer = text
           self.streamingAnswer = true
-          if self.speak { self.answerSpeech.update(text, id: id, final: false, remember: self.rememberReply) }
+          if self.speak { self.answerSpeech.update(text, id: id, final: false, remember: self.rememberPlayedReply) }
         }
       }
       guard allowed() else { throw unavailable }
       if !streamingAnswer { performance.measure("firstVisible", LivePerformance.ms(turnStarted)) }
-      if speak { answerSpeech.update(result, id: id, final: true, remember: rememberReply) }
+      if speak { answerSpeech.update(result, id: id, final: true, remember: rememberPlayedReply) }
       rememberExchange(LiveExchange(epoch: epoch, time: LivePerformance.now(), question: value, answer: result))
       completeTurn(id, outcome: "Answered from screen", message: result, success: true)
     } catch {

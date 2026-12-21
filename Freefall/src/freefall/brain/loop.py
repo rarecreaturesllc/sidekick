@@ -124,6 +124,17 @@ RETARGET_POLL_S = 0.05
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
 
 
+# Keys that take the cursor on to the next field, row or cell.
+CARET_KEYS = {"tab", "up", "down", "left", "right"}
+
+
+def inserts_text(cmd: Command) -> bool:
+    """A line whose second copy would put the same text in twice: typing or a paste."""
+    return cmd.verb in ("type", "el_type") or (
+        cmd.verb == "press" and "v" in cmd.args["keys"] and bool(chord_keys(cmd.args["keys"]) & CHORD_MODIFIERS)
+    )
+
+
 def moves_focus(cmd: Command) -> bool:
     """A line after which keyboard focus may be somewhere else: the client's
     last focus report no longer counts until a newer one arrives."""
@@ -566,6 +577,7 @@ class Brain:
         self._turn_yielded = False
         self._turn_acks = 0
         self._yielded_turns = 0
+        self.on_user_wait: Callable[[float], None] | None = None  # told how long a given-back turn took
         self._model_failed = False  # the last turn ended because the model call failed
         self._turn_commands = 0  # command lines of the current turn handed to the dispatcher
         self._blip_sleep = asyncio.sleep  # the wait before planning a turn again after a model blip; tests replace it
@@ -595,7 +607,14 @@ class Brain:
         # in part: an identical plan never types them a second time.
         self._turn_inserts: set[str] = set()
         self._prev_inserts: set[str] = set()
+        # Whether the cursor has gone on to another field since the last text:
+        # None once something may have sent or used that text, then for good.
+        self._caret_moved: bool | None = False
+        self._last_click = self._insert_click = ""  # the last click, and the one before the last text
+        self._partial_text = ""  # a type line the user cut short: never typed whole on top of its own start
+        self._repeat_ended = False  # a skipped repeat ended this turn
         self._focus_chord: tuple[int, set[str]] | None = None  # (turn, keys) while nothing has run since
+        self._chord_focus: dict | None = None  # the box it focused, as the client reported it that turn
         self._acted = False  # an acting line was acknowledged in this run
         self._stale_turn = False  # this turn's refusal was a screen that changed first, nothing else
         self._line_failed = False  # a client failure (not a safety refusal) stopped the run
@@ -1431,6 +1450,12 @@ class Brain:
             self.print(f"  SKIPPED {cmd.raw}: repeated")
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
+            if inserts_text(cmd):
+                # The rest was planned for a field that holds the whole text:
+                # a Return could send half of it. Look at the screen first.
+                self._repeat_ended = self._refused_turn = True
+                self._done_summary = None
+                self.interrupt("repeated text")
             return
         self._showed = True
         if cmd.verb == "inspect":
@@ -1579,8 +1604,8 @@ class Brain:
                 self._focus_chord = None
                 if cmd.verb == "press" and (keys := chord_keys(cmd.args["keys"])) in FOCUS_CHORDS:
                     self._focus_chord = (timing.turn, keys)
-                if cmd.verb in ("type", "el_type"):
-                    self._turn_inserts.add(cmd.as_written)
+                    self._chord_focus = None
+                self._note_insert(cmd)
                 self._last_needs_receipt = needs_receipt(cmd, reviewed, held)
                 self._turn_needs_receipt |= self._last_needs_receipt
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
@@ -1603,6 +1628,13 @@ class Brain:
                 self._opened = res.opened_app or cmd.args["text"]
         if res.error:
             timing.extra["error"] = res.error
+            if cmd.verb in MUTATING:
+                self._focus_chord = None  # the user or the screen got in the way: the box may have lost the cursor
+            if res.error == "user_active_partial" and inserts_text(cmd):
+                self._turn_inserts.add(cmd.as_written)
+                self._caret_moved = None
+                if cmd.verb != "press":
+                    self._partial_text = cmd.as_written
             if res.detail is not None:
                 timing.extra["detail"] = res.detail
             self._not_run(cmd)
@@ -2109,34 +2141,76 @@ class Brain:
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
 
+    def _note_insert(self, cmd: Command) -> None:
+        """After an acting line ran: whether the last text may still be in the
+        field with the cursor. Keys to the next field and a click into another
+        text input move on; Return, a button or a shortcut may have sent it."""
+        moved = False
+        if inserts_text(cmd):
+            self._turn_inserts.add(cmd.as_written)
+            self._caret_moved, self._insert_click, self._partial_text = False, self._last_click, ""
+            return
+        if cmd.verb == "press":
+            keys = chord_keys(cmd.args["keys"])
+            if keys == {"cmd", "a"}:
+                self._partial_text = ""  # the next text replaces it
+            moved = len(keys - {"shift"}) == 1 and keys - {"shift"} <= CARET_KEYS
+        elif cmd.verb in ("click", "double", "el_focus"):
+            el = cmd.args.get("element") if cmd.verb == "el_focus" else self._hit(cmd.args["x"], cmd.args["y"])
+            self._last_click = cmd.as_written
+            if cmd.as_written == self._insert_click:
+                return  # the same place again
+            moved = isinstance(el, dict) and el.get("role") in TEXT_ROLES
+        elif cmd.verb in ("scroll", "copy"):
+            return
+        if not moved:
+            self._caret_moved = None
+        elif self._caret_moved is not None:
+            self._caret_moved = True
+        if moved:
+            self._partial_text = ""
+
     def _repeats(self, cmd: Command, turn: int) -> str | None:
         """Record an action line; why it should not run, or None. The last two
         turns ran these same actions and this turn is starting a third copy;
-        or the last turn already typed this text in the same plan (even when
-        the screen changed: a second copy would insert or send it twice); or
-        the line presses the shortcut for a search box again with nothing run
-        since."""
+        or the last turn already typed or pasted this in the same plan and the
+        cursor has not gone on to another field (even when the screen changed:
+        a second copy would insert or send it twice); or the line presses the
+        shortcut for a search box that is still known to have the cursor."""
         i = len(self._turn_actions)
         self._turn_actions.append(cmd.as_written)
-        if self._turn_actions == self._prev_actions[: i + 1]:
-            if self._repeat_streak >= 1:
-                return "the same action already ran in the last two turns"
-            if not self._prev_inserts.isdisjoint(self._turn_actions):
-                self.feedback.append(
-                    "Your last turn already typed that text, in whole or in part, so the same lines did not run again. "
-                    "If the task is complete, write done. If text is missing, click where it belongs and type only "
-                    "what is missing."
-                )
-                return "the last turn already typed this"
+        same = self._turn_actions == self._prev_actions[: i + 1]
+        if same and self._repeat_streak >= 1:
+            return "the same action already ran in the last two turns"
+        if inserts_text(cmd) and (
+            cmd.as_written == self._partial_text
+            or (
+                same
+                and cmd.as_written in self._prev_inserts
+                and (not self._caret_moved or cmd.verb == "el_type")  # `type #N` names its field
+            )
+        ):
+            self.feedback.append(
+                "Your last turn already typed that text, in whole or in part, so it was not typed again and the rest of "
+                "the turn did not run. Look at what the field holds now. If the task is complete, write done. If text is "
+                "missing, click where it belongs and type only what is missing."
+            )
+            return "the last turn already typed this"
         if cmd.verb == "press" and self._focus_chord is not None:
             pressed, keys = self._focus_chord
-            if pressed < turn and chord_keys(cmd.args["keys"]) == keys:
+            if pressed < turn and chord_keys(cmd.args["keys"]) == keys and self._box_focused():
                 self.feedback.append(
-                    f"{cmd.as_written} already ran and was not pressed again. If the search box has the cursor, type; "
-                    "if not, click the box."
+                    f"{cmd.as_written} already ran and was not pressed again: the search box has the cursor, so type."
                 )
-                return "this shortcut already ran and nothing has happened since"
+                return "this shortcut already ran and its box has the cursor"
         return None
+
+    def _box_focused(self) -> bool:
+        """The client still reports the named text box that had the cursor
+        when the shortcut's own turn ended. Unknown is no: pressing again is
+        safer than typing somewhere else."""
+        f = self.client_focus()
+        return f is not None and f == self._chord_focus and f.get("role") in TEXT_ROLES and bool(f.get("title"))
 
     def _after_repeat(self, changes0: int | None, result: RunResult) -> bool:
         """After a turn: update the repeat streak, warn on the first repeat.
@@ -2157,7 +2231,9 @@ class Brain:
         else:
             self._repeat_streak = 0
         self._prev_actions = list(acts)
-        blocked, before = len(self._repeat_blocked) == len(acts), self._blocked_before
+        if self._focus_chord is not None and not self._repeat_blocked:
+            self._chord_focus = self.client_focus()
+        blocked, before = self._repeat_ended or len(self._repeat_blocked) == len(acts), self._blocked_before
         self._blocked_before = blocked
         self._prev_inserts = self._turn_inserts | (self._prev_inserts if self._repeat_blocked else set())
         if blocked and (third or before):
@@ -2571,7 +2647,8 @@ class Brain:
                 result.status = "stopped"
                 result.summary = self.killswitch.reason or "stopped"
                 break
-            if self.clock.now() - start > self.cfg.max_seconds:
+            turn_began = self.clock.now()
+            if turn_began - start > self.cfg.max_seconds:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
@@ -2638,6 +2715,7 @@ class Brain:
             self._stroke_capped = False
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked, self._turn_inserts = [], [], set()
+            self._repeat_ended = False
             changes0 = getattr(self.ring, "changes", None)
             self._model_failed = False
             self._turn_commands = 0
@@ -2734,6 +2812,11 @@ class Brain:
                     result.error = "waiting for you to pause took too long"
                     break
                 turn -= 1
+                # Waiting for the user is not the task's own time.
+                waited = self.clock.now() - turn_began
+                start += waited
+                if self.on_user_wait is not None:
+                    self.on_user_wait(waited)
                 continue
             self._yielded_turns = 0  # something ran, so the user is not in the way
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):

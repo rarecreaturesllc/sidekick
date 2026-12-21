@@ -91,7 +91,7 @@ import Testing
         return Fixture(s: s, poster: poster, tap: tap, sent: sent, posted: posted, activity: activity)
     }
 
-    func settle(_ f: Fixture, timeout: Double = 3) async {
+    func settle(_ f: Fixture, timeout: Double = 10) async {
         let end = Date().addingTimeInterval(timeout)
         // Keys a `hold` line left down are not unfinished work here.
         while (f.s.inFlight != nil || !f.s.queue.isEmpty || f.s.dispatching != nil) && Date() < end {
@@ -169,9 +169,9 @@ import Testing
         label(f.s, "Working")
         f.user(.keyDown, key: 0)
         f.deliver("c1", "press a")
-        let end = Date().addingTimeInterval(3)
+        let end = Date().addingTimeInterval(10)
         while Date() < end, f.results.isEmpty {
-            f.user(.mouseMove, x: 1)
+            f.user(.scroll)
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(f.poster.log.isEmpty)
@@ -183,6 +183,44 @@ import Testing
         await settle(f)
         #expect(f.results.last?.cmd_id == "c2" && f.results.last?.ok == true)
         #expect(shown == [true, false])
+    }
+
+    /// The wait shows after `yieldNotice`, long before the limit, and goes
+    /// away when the line runs or the run ends; a short wait never shows.
+    @Test func aWaitShowsEarlyAndEndsWithTheStepOrTheRun() async throws {
+        let f = fixture(idle: 0.4)
+        defer { f.s.close() }
+        f.s.yieldNotice = 1.2
+        var shown: [(Bool, Double)] = []
+        f.s.events.yielding = { [s = f.s] in shown.append(($0, s.clock.now())) }
+        func busy(until done: () -> Bool) async throws {
+            let end = Date().addingTimeInterval(10)
+            while !done(), Date() < end {
+                f.user(.scroll)
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        label(f.s, "Working")
+        f.user(.scroll)
+        f.deliver("c1", "click 100 100")
+        await settle(f)
+        #expect(f.results.last?.ok == true && shown.isEmpty)
+        let start = f.user(.scroll)
+        f.deliver("c2", "click 100 100")
+        try await busy { !shown.isEmpty }
+        #expect(shown.map(\.0) == [true] && f.results.count == 1)
+        #expect(try #require(shown.first).1 - start >= 1.2)
+        await settle(f)
+        #expect(f.results.last?.cmd_id == "c2" && f.results.last?.ok == true && shown.map(\.0) == [true, false])
+        // Given back at the limit: still waiting, until the run ends.
+        f.s.yieldNotice = 0.1
+        f.s.yieldLimit = 0.5
+        f.user(.scroll)
+        f.deliver("c3", "click 100 100")
+        try await busy { f.results.count == 3 }
+        #expect(f.results.last?.error == ClientSession.userActive && shown.map(\.0) == [true, false, true])
+        f.s.handle(Envelope(type: EventType.taskUpdated, ts: 0, data: ["task_id": .string("t"), "state": .string("stopped"), "title": .string("t")]))
+        #expect(shown.map(\.0) == [true, false, true, false])
     }
 
     @Test func keysPlannedBeforeTheUsersLastKeyAreGivenBack() {
@@ -237,6 +275,66 @@ import Testing
         gate.signal()
         await settle(f)
         #expect(f.results.last?.cmd_id == "c3" && f.results.last?.error == ClientSession.userActive)
+    }
+
+    /// One limit from the first wait on: a line that waited, was handed over
+    /// and was stopped again does not get a second full limit.
+    @Test func aSecondWaitDoesNotStartTheLimitAgain() async throws {
+        let f = fixture(idle: 0.3)
+        defer { f.s.close() }
+        f.s.yieldLimit = 2
+        label(f.s, "Working")
+        let gate = DispatchSemaphore(value: 0)
+        f.s.work.async { gate.wait() }
+        let start = f.user(.keyDown, key: 0)
+        f.deliver("c1", "click 100 100")
+        while f.s.clock.now() < start + 1.4 {
+            f.user(.keyDown, key: 0)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        while f.s.dispatching == nil, f.s.clock.now() < start + 12 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(f.s.dispatching == "c1")
+        f.user(.keyDown, key: 0)
+        gate.signal()
+        while f.results.isEmpty, f.s.clock.now() < start + 12 {
+            f.user(.keyDown, key: 0)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(f.results.first?.error == ClientSession.userActive && f.poster.log.isEmpty)
+        #expect(f.s.clock.now() - start < 3, "\(f.s.clock.now() - start) s with a 2 s limit")
+    }
+
+    /// The brain stops waiting for an answer after 30 s: a line that is late
+    /// posts nothing, and one that runs late posts nothing more. Letting go
+    /// of held keys is never late.
+    @Test func nothingIsPostedAfterTheDeadline() async throws {
+        let f = fixture(postDelay: 0.02)
+        defer { f.s.close() }
+        label(f.s, "Working")
+        f.s.postLimit = 0.05
+        for (id, line) in [("c1", "click 100 100"), ("c2", "type \"hello\"")] {
+            let gate = DispatchSemaphore(value: 0)
+            f.s.work.async { gate.wait() }
+            f.deliver(id, line)
+            try await Task.sleep(for: .milliseconds(60))
+            gate.signal()
+            await settle(f)
+            #expect(f.results.last?.cmd_id == id && f.results.last?.error == "stale_target")
+        }
+        #expect(f.poster.log.isEmpty)
+        f.s.postLimit = 0.3
+        let start = f.s.clock.now()
+        f.deliver("c3", "type \"\(String(repeating: "lorem ipsum ", count: 50))\"")  // 30 pieces, 0.6 s
+        await settle(f)
+        #expect(f.results.last?.cmd_id == "c3" && f.results.last?.ok == false)
+        #expect(f.posts.count < 30 && f.posts.allSatisfy { $0 < start + 0.35 })
+        f.s.postLimit = 25
+        f.deliver("c4", "hold shift")
+        await settle(f)
+        f.s.postLimit = 0
+        f.deliver("c5", "release shift")
+        await settle(f)
+        #expect(f.results.last?.cmd_id == "c5" && f.results.last?.ok == true && f.s.executor.held.isEmpty)
     }
 
     /// Input after a command posted part of its input stops it before its

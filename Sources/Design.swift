@@ -40,6 +40,12 @@ struct InterfacePalette {
   var bright: Color { theme.tones.1.mix(with: theme.accent, by: 0.60) }
   var deep: Color { theme.tones.0.mix(with: .black, by: 0.21) }
   var accent: Color { dark ? bright : deep }
+  /// Filled controls. White text keeps 4.5:1 on every light theme.
+  var fill: LinearGradient {
+    LinearGradient(colors: dark ? [bright.mix(with: .white, by: 0.14), bright]
+                                : [theme.tones.0, theme.tones.0.mix(with: .black, by: 0.14)],
+                   startPoint: .top, endPoint: .bottom)
+  }
   var onAccent: Color { dark ? ink : .white }
   var highlight: Color { accent }
   var text: Color { dark ? Color(white: 0.96) : Color(white: 0.10) }
@@ -49,6 +55,17 @@ struct InterfacePalette {
   var sidebar: Color {
     Color(white: dark ? 0.052 : 0.975).mix(with: theme.tones.1, by: dark ? 0.032 : 0.07)
   }
+  var panel: Color {
+    Color(white: dark ? 0.135 : 1).mix(with: theme.tones.1, by: dark ? 0.045 : 0.006)
+  }
+  var field: Color {
+    Color(white: dark ? 0.065 : 0.985).mix(with: theme.tones.1, by: dark ? 0.03 : 0.025)
+  }
+  /// Panels that float over other apps stay opaque enough to read on any page.
+  var floating: Color {
+    Color(white: dark ? 0.12 : 0.995).mix(with: theme.tones.1, by: dark ? 0.07 : 0.02)
+  }
+  var good: Color { dark ? Color(red: 0.42, green: 0.88, blue: 0.62) : Color(red: 0.05, green: 0.46, blue: 0.28) }
   var raised: Color { dark ? Color(white: 0.22).mix(with: bright, by: 0.10) : .white }
   var wash: Color { accent.opacity(dark ? 0.12 : 0.09) }
   var selection: Color { accent.opacity(dark ? 0.24 : 0.15) }
@@ -89,48 +106,57 @@ private struct Cap: View {
     Text(key).font(.system(size: 13, weight: .semibold, design: .rounded))
       .padding(.horizontal, 9).frame(minWidth: 29, minHeight: 25)
       .background {
+        RoundedRectangle(cornerRadius: 7).fill(scheme.text.opacity(scheme.dark ? 0.30 : 0.20)).offset(y: 1.5)
         RoundedRectangle(cornerRadius: 7).fill(scheme.raised)
-          .shadow(color: ink.opacity(0.17), radius: 0, y: 2)
+        RoundedRectangle(cornerRadius: 7).strokeBorder(scheme.hairline)
       }
-      .overlay(RoundedRectangle(cornerRadius: 7).stroke(scheme.hairline))
+  }
+}
+
+/// The voice, drawn from the microphone while it is on and at rest otherwise.
+/// Only this canvas observes the meter.
+private struct StageWave: View {
+  @InterfaceColors private var scheme
+  @ObservedObject var meter: Meter
+  let listening: Bool
+  private static let rest: [CGFloat] = [0.10, 0.16, 0.30, 0.58, 0.34, 0.14, 0.24, 0.50, 0.80, 0.46, 0.26, 0.14, 0.09]
+
+  var body: some View {
+    let levels = meter.levels.suffix(Self.rest.count).map { CGFloat(min(1, max($0, 0))) }
+    Canvas { context, size in
+      let count = Self.rest.count, step = size.width / CGFloat(count), width: CGFloat = 5
+      for index in 0..<count {
+        // The newest level sits beside the companion and travels outward.
+        let value = listening && levels.count == count ? max(0.07, levels[index]) : Self.rest[index]
+        let height = max(width, size.height * value)
+        let bar = CGRect(x: (CGFloat(index) + 0.5) * step - width / 2, y: (size.height - height) / 2,
+                         width: width, height: height)
+        let fade = 0.16 + 0.44 * Double(index + 1) / Double(count)
+        context.fill(Path(roundedRect: bar, cornerRadius: width / 2),
+                     with: .color((scheme.dark ? scheme.bright : scheme.deep).opacity(scheme.dark ? fade : fade * 0.72)))
+      }
+    }.frame(height: 92).accessibilityHidden(true)
   }
 }
 
 private struct Banner: View {
   @InterfaceColors private var scheme
+  @ObservedObject var session: Session
+
+  private var listening: Bool { !session.liveMode && session.phase == .listening }
 
   var body: some View {
-    VStack(spacing: -2) {
-      ZStack {
-        HStack(spacing: 0) {
-          wave
-          Spacer(minLength: 162)
-          wave.scaleEffect(x: -1)
-        }
-        CompanionFace().frame(width: 144, height: 144)
-          .background(Circle().fill(scheme.dark ? scheme.bright : .clear).padding(5))
-      }
-      Text("Dictation").font(.system(size: 35, weight: .black, design: .rounded)).tracking(-1.2)
+    VStack(spacing: 8) {
+      HStack(spacing: 22) {
+        StageWave(meter: session.meter, listening: listening)
+        CompanionPortrait(size: 138, state: listening ? "Listening" : "Idle").fixedSize()
+        StageWave(meter: session.meter, listening: listening).scaleEffect(x: -1)
+      }.padding(.horizontal, Metrics.margin)
+      Text("Dictation").font(.system(size: 32, weight: .heavy, design: .rounded)).tracking(-0.8)
         .accessibilityAddTraits(.isHeader)
     }
-    .frame(maxWidth: .infinity).frame(height: 224)
-    .background(
-      LinearGradient(
-        colors: scheme.dark
-          ? [scheme.canvas.mix(with: scheme.bright, by: 0.27), scheme.canvas.mix(with: scheme.bright, by: 0.08)]
-          : [scheme.canvas.mix(with: scheme.bright, by: 0.22), scheme.bright],
-        startPoint: .topLeading, endPoint: .bottomTrailing)
-    )
-  }
-
-  private var wave: some View {
-    let bars: [CGFloat] = [16, 31, 62, 37, 13, 23, 54, 87, 49, 29, 14, 9]
-    return HStack(spacing: 6) {
-      ForEach(bars.indices, id: \.self) { index in
-        Capsule().fill(scheme.dark ? scheme.bright.opacity(0.39) : Color.white.opacity(0.60))
-          .frame(width: 5, height: bars[index])
-      }
-    }.accessibilityHidden(true)
+    .frame(maxWidth: .infinity).padding(.top, 34).padding(.bottom, 14)
+    .background(Stage())
   }
 }
 
@@ -148,8 +174,8 @@ struct Home: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Banner()
-      VStack(spacing: 16) {
+      Banner(session: session)
+      VStack(spacing: 14) {
         Group {
           if setup {
             setupInstructions
@@ -162,17 +188,13 @@ struct Home: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         Button(action: primaryAction) {
           primaryLabel
-            .font(.system(size: 15, weight: .bold, design: .rounded))
-            .foregroundStyle(scheme.onAccent)
-            .frame(maxWidth: .infinity).frame(height: 46)
-            .background(scheme.accent, in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(Pressable())
+        .buttonStyle(PrimaryButton(height: 48, wide: true))
         .disabled(session.busy && session.phase != .listening && !downloading)
         Label("On device  ·  US English  ·  No audio saved", systemImage: "lock.fill")
           .font(.system(size: 12, weight: .medium)).foregroundStyle(scheme.detail)
       }
-      .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 25)
+      .padding(.horizontal, Metrics.margin).padding(.top, 10).padding(.bottom, 24)
     }.foregroundStyle(scheme.text).background(scheme.canvas)
   }
 
@@ -206,7 +228,7 @@ struct Home: View {
 
   private var setupInstructions: some View {
     VStack(alignment: .leading, spacing: 18) {
-      Text("One-time setup").font(.system(size: 20, weight: .bold, design: .rounded))
+      Text("One-time setup").font(.system(size: 18, weight: .bold, design: .rounded))
       step(
         1, ready: session.prepared, title: "Set up voice",
         detail: session.prepared
@@ -258,11 +280,8 @@ struct Home: View {
         session.retryShortcut()
         shortcutRetried = !session.shortcut
       } label: {
-        Label("Retry \(session.binding.spokenName)", systemImage: "arrow.clockwise").fontWeight(
-          .semibold
-        )
-        .foregroundStyle(scheme.highlight).padding(.vertical, 4)
-      }.buttonStyle(Pressable()).disabled(session.busy)
+        Label("Retry \(session.binding.spokenName)", systemImage: "arrow.clockwise")
+      }.buttonStyle(QuietButton()).disabled(session.busy)
     }
   }
 
@@ -274,26 +293,30 @@ struct Home: View {
           : "Click a text field, then use these shortcuts."
       )
       .font(.system(size: 14, weight: .medium)).foregroundStyle(scheme.detail)
-      .padding(.bottom, 10)
-      shortcut(
-        auto ? "Press or hold to talk" : (hold ? "Hold to talk" : "Start talking"),
-        symbol: "mic"
-      ) {
-        dictationKeys(expanded: true)
+      .padding(.leading, 4).padding(.bottom, 12)
+      Panel(padding: 0) {
+        VStack(spacing: 0) {
+          shortcut(
+            auto ? "Press or hold to talk" : (hold ? "Hold to talk" : "Start talking"),
+            symbol: "mic"
+          ) {
+            dictationKeys(expanded: true)
+          }
+          RowDivider(inset: 32)
+          shortcut("Insert text", symbol: "character.cursor.ibeam") {
+            if hold && !auto {
+              Text("Release or").foregroundStyle(scheme.detail)
+              Cap("Return ↩").help("Return or keypad Enter")
+            } else {
+              Cap("Return ↩").help("Return or keypad Enter")
+              Text("or").foregroundStyle(scheme.detail)
+              dictationKeys(expanded: false)
+            }
+          }
+          RowDivider(inset: 32)
+          shortcut("Discard", symbol: "xmark") { Cap("Esc") }
+        }.padding(.horizontal, 16).padding(.vertical, 4)
       }
-      Divider()
-      shortcut("Insert text", symbol: "character.cursor.ibeam") {
-        if hold && !auto {
-          Text("Release or").foregroundStyle(scheme.detail)
-          Cap("Return ↩").help("Return or keypad Enter")
-        } else {
-          Cap("Return ↩").help("Return or keypad Enter")
-          Text("or").foregroundStyle(scheme.detail)
-          dictationKeys(expanded: false)
-        }
-      }
-      Divider()
-      shortcut("Discard", symbol: "xmark") { Cap("Esc") }
       if auto {
         Text("When you hold the shortcut, release it to insert.")
           .foregroundStyle(scheme.detail).padding(.top, 4)
@@ -314,13 +337,13 @@ struct Home: View {
   private func shortcut<Keys: View>(_ label: String, symbol: String, @ViewBuilder keys: () -> Keys)
     -> some View
   {
-    HStack(spacing: 6) {
+    HStack(spacing: 8) {
       Image(systemName: symbol).font(.system(size: 14, weight: .medium))
-        .foregroundStyle(scheme.highlight).frame(width: 20).accessibilityHidden(true)
+        .foregroundStyle(scheme.highlight).frame(width: 24).accessibilityHidden(true)
       Text(label).font(.system(size: 14, weight: .semibold))
       Spacer()
       keys()
-    }.frame(height: 47).accessibilityElement(children: .combine)
+    }.frame(height: 50).accessibilityElement(children: .combine)
   }
 }
 
@@ -445,12 +468,13 @@ struct Overlay: View {
     .font(.system(size: 14, weight: .semibold, design: .rounded))
     .buttonStyle(Pressable()).foregroundStyle(scheme.text)
     .background(
-      RoundedRectangle(cornerRadius: 24)
-        .fill(scheme.dark ? Color(red: 0.17, green: 0.16, blue: 0.23) : scheme.canvas)
-        .shadow(color: scheme.dark ? .black.opacity(0.16) : ink.opacity(0.12), radius: 4, y: 1)
+      RoundedRectangle(cornerRadius: 24, style: .continuous).fill(scheme.floating)
+        .shadow(color: .black.opacity(scheme.dark ? 0.34 : 0.16), radius: 6, y: 2)
     )
     .overlay {
-      if scheme.dark { RoundedRectangle(cornerRadius: 24).strokeBorder(scheme.hairline) }
+      RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(
+        LinearGradient(colors: [.white.opacity(scheme.dark ? 0.28 : 0.9), modeTint.opacity(scheme.dark ? 0.22 : 0.20)],
+                       startPoint: .top, endPoint: .bottom))
     }
     .padding(.vertical, 9)
     .frame(width: 414, height: 174, alignment: top ? .top : .bottom)
@@ -535,7 +559,7 @@ struct Overlay: View {
       } label: {
         Image(systemName: "checkmark")
           .font(.system(size: 15, weight: .bold)).foregroundStyle(scheme.onAccent)
-          .frame(width: 32, height: 32).background(modeTint, in: Circle())
+          .frame(width: 32, height: 32).background(modeTint.gradient, in: Circle())
           .contentShape(Circle())
       }.help(session.liveMode ? "Send to Live" : "Finish and insert").accessibilityLabel(session.liveMode ? "Send to Live" : "Finish and insert")
         .buttonStyle(RecorderFinishStyle()).disabled(!listening).fixedSize()
@@ -633,7 +657,7 @@ struct Overlay: View {
   private func action(_ title: String, perform: @escaping () -> Void) -> some View {
     Button(action: perform) {
       Text(title).foregroundStyle(scheme.onAccent).padding(.horizontal, 14)
-        .frame(height: 32).background(modeTint, in: Capsule()).contentShape(Capsule())
+        .frame(height: 32).background(modeTint.gradient, in: Capsule()).contentShape(Capsule())
     }.fixedSize()
   }
 }
@@ -748,8 +772,8 @@ struct RecorderSurface: View {
         }
         .buttonStyle(.plain).foregroundStyle(scheme.text)
         .padding(.leading, 10).padding(.trailing, controls ? 4 : 10)
-        .background(scheme.canvas.opacity(0.97), in: Capsule())
-        .overlay(Capsule().strokeBorder(tint.opacity(0.4), lineWidth: 1).allowsHitTesting(false))
+        .background(scheme.floating.opacity(0.97), in: Capsule())
+        .overlay(Capsule().strokeBorder(tint.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
         .contentShape(Capsule())
         .onHover { hovering = !standalone && $0 }
         .onDisappear { hovering = false }

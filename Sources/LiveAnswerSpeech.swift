@@ -100,12 +100,13 @@ import Foundation
     }
   }
 
-  /// Whether a transcript is a reply being played back, allowing for a
-  /// misheard word ("version three" for "Version 3.1"). Any control word is
-  /// the user. Tokens match LiveController.replyTokens.
+  /// Whether a transcript of five words or more is a reply being played
+  /// back, allowing for a misheard word in four. A shorter one must match
+  /// exactly (isSpokenReply): "Is Tuesday free" is the user. So is any
+  /// control word. Tokens match LiveController.replyTokens.
   static func echoes(_ text: String, replies: [[Int]]) -> Bool {
     let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(\.hashValue)
-    guard words.count >= 2, words.count <= 200, !LiveRouter.containsControlWord(text) else { return false }
+    guard (5...200).contains(words.count), !LiveRouter.containsControlWord(text) else { return false }
     return replies.contains { reply in
       // Longest common subsequence: the same words in the same order.
       var row = [Int](repeating: 0, count: reply.count + 1)
@@ -117,7 +118,7 @@ import Foundation
           corner = above
         }
       }
-      return row[reply.count] > 0 && words.count - row[reply.count] <= max(1, words.count / 4)
+      return words.count - row[reply.count] <= words.count / 4
     }
   }
 
@@ -125,13 +126,13 @@ import Foundation
     let reply = ["Version 3.1 is available for your Mac today"].map {
       $0.lowercased().split { !$0.isLetter && !$0.isNumber }.map(\.hashValue)
     }
-    for heard in ["version three", "Version 3.1 is a available", "version 3.1 is available for you Mac today"] {
+    for heard in ["Version 3.1 is a available", "version 3.1 is available for you Mac today"] {
       precondition(echoes(heard, replies: reply), heard)
     }
-    for spoken in ["Wait", "what about tomorrow", "version stop", "version 3.1 is available what about the other one", "open the notes"] {
+    for spoken in ["Wait", "version three", "is a Mac free", "what about tomorrow", "version stop", "version 3.1 is available what about the other one", "open the notes"] {
       precondition(!echoes(spoken, replies: reply), spoken)
     }
-    precondition(!echoes("version three", replies: []))
+    precondition(!echoes("Version 3.1 is a available", replies: []))
     var buffer = Buffer()
     let id = UUID()
     buffer.append("Version 3.", id: id, final: false)
@@ -150,9 +151,10 @@ import Foundation
 
 extension LiveController {
   /// A preview may mute speech, never submit a request or authorize input.
-  func interruptAnswer(for transcript: String) {
-    guard speak, !transcript.isEmpty, !isSpokenReply(transcript),
-          !LiveAnswerSpeech.echoes(transcript, replies: activeSpokenReplies()) else { return }
+  /// `accepted`: the final request, already checked against the replies.
+  func interruptAnswer(for transcript: String, accepted: Bool = false) {
+    guard speak, !transcript.isEmpty, accepted || (!isSpokenReply(transcript) &&
+          !LiveAnswerSpeech.echoes(transcript, replies: activeSpokenReplies())) else { return }
     answerSpeech.stop(suppressing: operationID)
     stopPlannerSpeech()
   }

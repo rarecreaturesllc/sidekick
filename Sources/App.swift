@@ -71,7 +71,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     LiveRouter.isRunning = { !LiveNative.runningApps($0).isEmpty }
     Insertion.shared.liveActive = { [weak self] in self?.live.active == true }
     #if SIDEKICK_LIVE_HARNESS
-    if CommandLine.arguments.contains("--live-harness") { LiveHarness.start(); return }
+    // "--ui" starts the ordinary app and attaches the harness to it at the end.
+    let harnessed = CommandLine.arguments.contains("--live-harness")
+    if harnessed && !CommandLine.arguments.contains("--ui") { LiveHarness.start(); return }
+    #else
+    let harnessed = false
     #endif
     if CommandLine.arguments.contains("--test-diagnostics") {
       Task {
@@ -93,6 +97,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     UserDefaults.standard.register(defaults: ["top": true])
     // After a Sparkle update, keep uninstall and DMG reinstall able to verify this copy.
     DispatchQueue.global(qos: .utility).async { InstallReceipt.refresh() }
+    #if SIDEKICK_SHOTS
+    if let index = CommandLine.arguments.firstIndex(of: "--shots"), index + 1 < CommandLine.arguments.count {
+      let dir = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+      Task { await shots(dir); exit(0) }
+      return
+    }
+    #endif
     if CommandLine.arguments.contains("--render") {
       render()
       exit(0)
@@ -131,7 +142,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     (Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system)
       .apply()
     Diagnostics.shared.start()
-    Insertion.shared.start()
+    if !harnessed { Insertion.shared.start() }
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(inputSourcesChanged),
       name: Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String), object: nil)
@@ -201,6 +212,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+    #if SIDEKICK_LIVE_HARNESS
+    if harnessed { LiveHarness.start(self) }
+    #endif
   }
 
   func register(_ requested: DictationShortcut? = nil) {
@@ -404,7 +418,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     guide.titleVisibility = .hidden
     guide.isReleasedWhenClosed = false
     guide.delegate = self
-    guide.setContentSize(NSSize(width: 690, height: 560))
+    guide.setContentSize(Metrics.setup)
     guide.center()
     setupWindow = guide
     if session.phase == .error { panel.orderOut(nil) }

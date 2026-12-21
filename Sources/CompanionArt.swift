@@ -48,50 +48,6 @@ struct CompanionFace: View {
   }
 }
 
-struct CompanionSettings: View {
-  @AppStorage("sidekickCharacter") private var character = CompanionKind.orb
-  @AppStorage("sidekickTheme") private var theme = CompanionTheme.ocean
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        ForEach(CompanionKind.allCases, id: \.self) { kind in
-          Button {
-            character = kind
-          } label: {
-            HStack(spacing: 10) {
-              CompanionArt(kind: kind, theme: theme).frame(width: 48, height: 48)
-              Text(kind.rawValue).fontWeight(.medium)
-              if character == kind {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
-              }
-            }.frame(maxWidth: .infinity).padding(.vertical, 8)
-              .background(
-                .primary.opacity(character == kind ? 0.11 : 0.045), in: .rect(cornerRadius: 14))
-          }.buttonStyle(.plain).accessibilityAddTraits(character == kind ? .isSelected : [])
-        }
-      }
-      HStack(spacing: 10) {
-        ForEach(CompanionTheme.allCases, id: \.self) { tone in
-          Button {
-            theme = tone
-          } label: {
-            Circle().fill(
-              LinearGradient(
-                colors: [tone.tones.1, tone.tones.2], startPoint: .top, endPoint: .bottom)
-            )
-            .frame(width: 21, height: 21).padding(3)
-            .overlay(Circle().strokeBorder(theme == tone ? Color.primary : .clear, lineWidth: 1.5))
-          }.buttonStyle(.plain).help(tone.rawValue).accessibilityLabel(tone.rawValue)
-            .accessibilityAddTraits(theme == tone ? .isSelected : [])
-        }
-        Text(theme.rawValue).fontWeight(.medium)
-      }
-      Text("Hover to show controls. Drag to move. Drag the upper-right dot to resize. Double-click to flag an issue. Option-double-click to recenter.")
-        .font(.caption).foregroundStyle(.secondary)
-    }
-  }
-}
-
 // A common 100-point design space keeps expressions and highlights aligned at every size.
 struct CompanionArt: View {
   let kind: CompanionKind
@@ -134,20 +90,32 @@ struct CompanionArt: View {
           ball,
           with: .radialGradient(
             Gradient(colors: [deep, mid, light]), center: CGPoint(x: -13, y: -20), startRadius: 2,
-            endRadius: 72))
-        ctx.fill(
+            endRadius: 74))
+        var glass = ctx
+        glass.clip(to: ball)
+        // Light passes through the glass and pools at the far side.
+        glass.fill(
           ball,
           with: .radialGradient(
-            Gradient(colors: [.clear, .white.opacity(0.18), .white.opacity(0.76)]), center: .zero,
-            startRadius: 30, endRadius: 49))
-        ctx.stroke(ball, with: .color(.white.opacity(0.75)), lineWidth: 1)
-        var reflections = ctx
-        reflections.rotate(by: .degrees(-34))
-        for y: CGFloat in [-41, 37] {
-          reflections.fill(
-            Path(ellipseIn: CGRect(x: -15, y: y, width: 29, height: y < 0 ? 7 : 4)),
-            with: .color(.white.opacity(0.86)))
-        }
+            Gradient(colors: [.white.opacity(0.62), light.opacity(0.5), light.opacity(0)]),
+            center: CGPoint(x: 16, y: 45), startRadius: 0, endRadius: 46))
+        glass.fill(
+          ball,
+          with: .radialGradient(
+            Gradient(stops: [
+              .init(color: .clear, location: 0), .init(color: .white.opacity(0.10), location: 0.55),
+              .init(color: .white.opacity(0.70), location: 1),
+            ]), center: .zero, startRadius: 34, endRadius: 49))
+        // A window of sky across the top, then one crisp glint.
+        glass.fill(
+          Path(ellipseIn: CGRect(x: -35, y: -46, width: 70, height: 44)),
+          with: .linearGradient(
+            Gradient(colors: [.white.opacity(0.66), .white.opacity(0)]),
+            startPoint: CGPoint(x: 0, y: -46), endPoint: CGPoint(x: 0, y: -8)))
+        glass.rotate(by: .degrees(-34))
+        glass.fill(
+          Path(ellipseIn: CGRect(x: -14, y: -42, width: 25, height: 6)), with: .color(.white.opacity(0.92)))
+        ctx.stroke(ball, with: .color(.white.opacity(0.7)), lineWidth: 0.8)
       }
       let eye = pip ? light : Color(rgb: 0x061637)
       let blink = !reduced && Self.blink(at: t).closed

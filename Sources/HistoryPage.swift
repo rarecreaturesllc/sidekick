@@ -6,53 +6,52 @@ struct HistoryPage: View {
   let session: Session
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 15) {
-      HStack(alignment: .firstTextBaseline) {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
         heading("History")
         Spacer()
         Button(role: .destructive) {
           history.clear()
         } label: {
           Label("Delete All", systemImage: "trash")
-            .fontWeight(.medium).foregroundStyle(scheme.critical)
         }
-        .buttonStyle(Pressable())
+        .buttonStyle(QuietButton(critical: true))
         .disabled(history.entries.isEmpty && history.problem == nil)
         .help("Delete every transcript immediately, including hidden search results.")
+      }.padding(.top, 34).padding(.bottom, 16)
+      Text("Keep transcripts").font(.system(size: 13, weight: .semibold, design: .rounded))
+        .foregroundStyle(scheme.detail).padding(.leading, 4).padding(.bottom, 8)
+      Segments(options: Retention.allCases, selected: history.retention, choose: history.set) {
+        Text($0.label)
       }
-      VStack(alignment: .leading, spacing: 8) {
-        Text("Keep transcripts").font(.system(size: 14, weight: .semibold))
-        Segments(options: Retention.allCases, selected: history.retention, choose: history.set) {
-          Text($0.label)
-        }
-        Text("A shorter period deletes older transcripts immediately. Off clears all history.")
-          .font(.callout).foregroundStyle(scheme.detail).lineSpacing(2)
-          .fixedSize(horizontal: false, vertical: true)
-      }
+      Text("A shorter period deletes older transcripts immediately. Off clears all history.")
+        .font(.system(size: 13)).foregroundStyle(scheme.detail)
+        .fixedSize(horizontal: false, vertical: true).padding(.top, 8).padding(.leading, 4)
       if let problem = history.problem {
         Text(problem).foregroundStyle(scheme.critical).fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 10)
       }
       if history.entries.isEmpty {
-        Divider()
         empty
       } else {
-        Transcripts(history: history, session: session)
+        Transcripts(history: history, session: session).padding(.top, 18)
       }
-    }.padding(.horizontal, 28).onAppear { history.expire() }
+    }.padding(.horizontal, Metrics.margin).onAppear { history.expire() }
   }
 
   private var empty: some View {
-    VStack(spacing: 9) {
+    VStack(spacing: 6) {
       Spacer()
-      CompanionFace().frame(width: 90, height: 90).background(
-        Circle().fill(scheme.dark ? scheme.bright : .clear))
+      CompanionPortrait(size: 104).padding(.bottom, 8)
       Text(history.retention == .off ? "History is off" : "No transcripts yet")
-        .font(.system(size: 17, weight: .bold, design: .rounded))
+        .font(.system(size: 18, weight: .bold, design: .rounded))
       Text(
         history.retention == .off
           ? "New dictations won’t appear here."
-          : "Search and reuse your dictations here.\nSidekick never saves audio."
-      ).foregroundStyle(scheme.detail).multilineTextAlignment(.center).lineSpacing(3)
+          : "Dictate something with \(session.binding.label) and it will show up here."
+      )
+      .font(.system(size: 14)).foregroundStyle(scheme.detail).multilineTextAlignment(.center)
+      Spacer()
       Spacer()
     }.frame(maxWidth: .infinity)
   }
@@ -96,10 +95,10 @@ private struct Transcripts: View {
           }.accessibilityLabel("Clear search")
         }
       }
-      .buttonStyle(Pressable()).padding(.horizontal, 10).frame(height: 33)
-      .background(scheme.raised, in: RoundedRectangle(cornerRadius: 10))
+      .buttonStyle(Pressable()).padding(.horizontal, 11).frame(height: 36)
+      .background(scheme.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       .overlay(
-        RoundedRectangle(cornerRadius: 10).strokeBorder(
+        RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(
           searching ? scheme.highlight : scheme.hairline, lineWidth: searching ? 2 : 1))
       if matches.isEmpty {
         VStack(spacing: 9) {
@@ -114,12 +113,12 @@ private struct Transcripts: View {
         }
       } else {
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 10) {
+          LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(matches) { entry in
               TranscriptRow(entry: entry, term: term, session: session) { history.remove(entry.id) }
-              Divider()
+              if entry.id != matches.last?.id { RowDivider() }
             }
-          }.padding(.bottom, 15)
+          }.padding(.bottom, 20)
         }.id(term)
       }
     }
@@ -139,7 +138,7 @@ private struct TranscriptRow: View {
     VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 6) {
         Text(entry.date.formatted(date: .abbreviated, time: .shortened))
-          .font(.callout).foregroundStyle(scheme.detail)
+          .font(.system(size: 12, weight: .medium)).foregroundStyle(scheme.detail)
         Spacer(minLength: 0)
         InsertButton(session: session, entry: entry)
         Button {
@@ -148,6 +147,7 @@ private struct TranscriptRow: View {
           if board.setString(entry.text, forType: .string) { copied = true }
         } label: {
           Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            .foregroundStyle(copied ? scheme.good : scheme.detail)
             .frame(width: 26, height: 26).contentShape(Rectangle())
         }
         .accessibilityLabel(copied ? "Copied" : "Copy transcript")
@@ -158,13 +158,15 @@ private struct TranscriptRow: View {
           if !Task.isCancelled { copied = false }
         }
         Button(role: .destructive, action: remove) {
-          Image(systemName: "trash").frame(width: 26, height: 26).contentShape(Rectangle())
+          Image(systemName: "trash").foregroundStyle(scheme.detail).frame(width: 26, height: 26).contentShape(Rectangle())
         }.help("Delete transcript").accessibilityLabel("Delete transcript")
       }
       .buttonStyle(Pressable())
       transcript
-        .font(.system(size: 14)).lineSpacing(2).textSelection(.enabled)
-    }.accessibilityElement(children: .contain)
+        .font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
+    }
+    .padding(.vertical, 12).padding(.horizontal, 4)
+    .accessibilityElement(children: .contain)
   }
 
   @ViewBuilder private var transcript: some View {
@@ -221,11 +223,8 @@ private struct InsertButton: View {
       session.stageForInsertion(entry.text, entryID: entry.id)
     } label: {
       Label("Insert", systemImage: "character.cursor.ibeam")
-        .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(scheme.highlight)
-        .padding(.horizontal, 9).frame(height: 26)
-        .background(scheme.wash, in: Capsule()).contentShape(Capsule())
     }
+    .buttonStyle(QuietButton(height: 26))
     .disabled(session.busy)
     .help("Choose a text field to insert this transcript.")
     .accessibilityLabel("Insert transcript")

@@ -202,9 +202,34 @@ import Foundation
     for phrase in ["Reopen Spotify", "Re-open Spotify", "Open Spotify again", "Open Spotify back up"] {
       expect(phrase, .actions([.openApp("Spotify")]))
     }
-    // A search inside a player is a task on its screen, never a refusal or a web search.
-    for phrase in ["Search Spotify for Radiohead", "Search for Radiohead on Spotify", "Look up Daft Punk in Spotify",
-                   "In Spotify, search for Radiohead", "Find the artist Radiohead"] { expect(phrase, .planner) }
+    // Spotify opens its own search. Another player's search is a task on its
+    // screen, never a refusal or a web search.
+    func spotify(_ query: String) -> LiveRoute { .actions([.url(URL(string: "spotify:search:" + query)!)]) }
+    for (phrase, query) in [
+      ("Search Spotify for Radiohead", "Radiohead"), ("Search for Radiohead on Spotify.", "Radiohead"),
+      ("Look up Daft Punk in Spotify", "Daft%20Punk"), ("In Spotify, search for Radiohead", "Radiohead"),
+      ("Find Daft Punk on Spotify", "Daft%20Punk"), ("Please search Spotify for Simon and Garfunkel", "Simon%20and%20Garfunkel"),
+      ("Search Spotify for the artist Radiohead", "Radiohead"), ("Find a song called Creep on Spotify", "Creep"),
+      ("Search Spotify for AC/DC", "AC%2FDC"), ("Search Spotify for Beyoncé", "Beyonc%C3%A9"),
+      ("Search Spotify for \"P!nk & Friends?\"", "P%21nk%20%26%20Friends%3F"), ("Search Spotify for 100% Pure Love", "100%25%20Pure%20Love")
+    ] { expect(phrase, spotify(query)) }
+    for phrase in ["Open Spotify and search for Radiohead", "Go to Spotify and find Radiohead"] {
+      expect(phrase, .actions([.openApp("Spotify"), .url(URL(string: "spotify:search:Radiohead")!)]))
+    }
+    let vague = ["Search Spotify for an artist", "Find another artist on Spotify", "Search Spotify for it",
+                 "Open Spotify and search for an artist", "Open Spotify and find another artist",
+                 "Search Spotify for Radiohead and play the first song", "Search for Radiohead on Spotify and play it",
+                 "Find something relaxing on Spotify", "Find Creep in my playlist on Spotify", "Find the artist Radiohead",
+                 "Search for Radiohead in Apple Music", "Open Apple Music and search for Radiohead", "Find Radiohead"]
+    for phrase in vague { expect(phrase, .planner) }
+    for phrase in ["Search Spotify for my password", "Search for my password on Spotify", "Don't search Spotify for Radiohead",
+                   "Search Spotify for Radiohead, never mind", "Search Spotify for file://tmp"] {
+      if case .actions = LiveRouter.route(phrase) { preconditionFailure(phrase) }
+    }
+    for address in ["spotify:track:1", "spotify:search:", "spotify:search:a:play", "spotify:search:my%20password",
+                    "spotify:search:%72adiohead", "spotify:search:a%0Ab", "Spotify:search:a", "spotify://search/a"] {
+      precondition(!LiveAction.url(URL(string: address)!).isValid, address)
+    }
     expect("Search for Radiohead in Safari", .actions([.openApp("Safari"), .webSearch("Radiohead")]))
     // "It", and a bare search, depend on what is in front.
     let pauses = ["Pause it", "Pause that", "Stop the music", "Stop playing", "Pause this track"]
@@ -219,6 +244,25 @@ import Foundation
     for (phrase, control) in [("Pause", LiveControl.pause), ("Stop", .stop), ("Stop it", .stop), ("Stop that", .stop)] {
       expect(phrase, .control(control))
     }
+    LiveRouter.spotifyInFront = { true }
+    for verb in ["Search for", "Look up", "Look for", "Find"] {
+      expect("\(verb) Radiohead", spotify("Radiohead"))
+      expect("\(verb) the artist Daft Punk", spotify("Daft%20Punk"))
+    }
+    expect("Search for The Who", spotify("The%20Who"))
+    expect("Google Radiohead", .actions([.webSearch("Radiohead")]))
+    expect("Search for Radiohead on the web", .actions([.webSearch("Radiohead")]))
+    expect("Search for Radiohead in Safari", .actions([.openApp("Safari"), .webSearch("Radiohead")]))
+    for phrase in ["Find the play button", "Find out who sings this", "Find me a good song", "Find my playlist", "Find another artist",
+                   "Search for a song", "Search for Radiohead on YouTube", "Play the first song", "Play a song", "Play Creep"] {
+      expect(phrase, .planner)
+    }
+    for phrase in ["Find a file named Creep", "Find Creep on this page"] {
+      if case .actions(let actions) = LiveRouter.route(phrase), actions.contains(where: { if case .url = $0 { true } else { false } }) {
+        preconditionFailure(phrase)
+      }
+    }
+    LiveRouter.spotifyInFront = { false }
     LiveRouter.playerInFront = { false }
     LiveRouter.isRunning = { $0 == "Spotify" }
     expect("Pause Spotify", .actions([.media(.pause)]))

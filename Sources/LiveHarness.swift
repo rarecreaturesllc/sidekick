@@ -14,7 +14,8 @@ import FreefallCore
 @MainActor final class LiveHarness {
   static var shared: LiveHarness?
   let live: LiveController
-  let session = Session()
+  let session: Session
+  weak var app: App?  // the whole app, in "--ui" runs
   let log = Diagnostics.shared
   let started = Date()
   var out: FileHandle
@@ -23,7 +24,7 @@ import FreefallCore
   var last: [String: String] = [:]
   var printed: [UUID: Int] = [:]
 
-  static func start() {
+  static func start(_ app: App? = nil) {
     let args = CommandLine.arguments
     func value(_ flag: String) -> String? {
       args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
@@ -50,18 +51,21 @@ import FreefallCore
     guard let fifo = value("--fifo"), let path = value("--log") else {
       print("usage: --live-harness --fifo PATH --log PATH"); exit(2)
     }
-    shared = LiveHarness(fifo: fifo, log: path)
+    shared = LiveHarness(fifo: fifo, log: path, app: app)
   }
 
-  init(fifo: String, log path: String) {
+  init(fifo: String, log path: String, app: App?) {
     FileManager.default.createFile(atPath: path, contents: nil)
     out = FileHandle(forWritingAtPath: path)!
     out.seekToEndOfFile()
     log.start()
     log.enabled = true
     log.includeText = true
-    live = LiveController(diagnostics: log)
-    wire()
+    self.app = app
+    live = app?.live ?? LiveController(diagnostics: log)
+    session = app?.session ?? Session()
+    if app == nil { wire() } else { report() }
+    observe()
     emit("harness", "pid \(getpid()) bundle \(Bundle.main.bundleIdentifier ?? "?") home \(NSHomeDirectory())")
     state()
     let reader = Thread { [weak self] in
@@ -203,6 +207,19 @@ import FreefallCore
       self?.stopListening()
       self?.live.stop()
     }
+  }
+
+  /// The app's own wiring runs; only report how each request ended.
+  private func report() {
+    let finished = live.onFinished
+    live.onFinished = { [weak self] success in
+      finished?(success)
+      guard let self else { return }
+      self.emit("finished", "success=\(success) status=\(self.live.status) answer=\(self.live.answer)")
+    }
+  }
+
+  private func observe() {
     observers.append(live.objectWillChange.sink { [weak self] _ in
       DispatchQueue.main.async { self?.diff() }
     })
@@ -272,7 +289,7 @@ import FreefallCore
     case "type": live.sendFromSettings(rest)
     case "transcript":
       // A recognized transcript delivered as Session.onLiveTurn would, without audio.
-      session.liveMode = true
+      if let app { app.selectMode(true) } else { session.liveMode = true }
       live.send(rest, diagnosticID: log.begin("Live"), spoken: true, capturedReplies: [])
     case "listen":
       session.liveMode = true
@@ -281,6 +298,8 @@ import FreefallCore
       let map: [String: LiveControl] = ["stop": .stop, "cancel": .cancel, "pause": .pause, "resume": .resume]
       if let control = map[rest] { live.handleControl(control) }
     case "state": state()
+    case "show": if let app, let page = Page(rawValue: rest) { app.open(page) }
+    case "hide": app?.window?.orderOut(nil)
     case "approve", "decline":
       // The operator's click on the review alert of a step the test itself asked for.
       // Approves only the exact step the run script names, never whatever is showing.

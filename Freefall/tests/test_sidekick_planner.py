@@ -519,6 +519,21 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         result = await SessionBrain.run(f.brain, "Press a")
         self.assertEqual((f.calls, result.status), (1, "max_turns"))
 
+    async def test_waiting_for_the_user_does_not_use_up_the_tasks_time(self):
+        f, _ = self.yielding([USER_ACTIVE] * 5, turns=1)
+        waits, reply, now = [], f.brain.executor.execute, [0.0]
+        f.brain.clock = SimpleNamespace(now=lambda: now[0])
+        f.brain.on_user_wait = waits.append
+
+        async def slow(cmd, frame):
+            now[0] += 50 if f.calls <= 5 else 0  # five waits: 250 s against a 120 s limit
+            return await reply(cmd, frame)
+
+        f.brain.executor.execute = slow
+        result = await SessionBrain.run(f.brain, "Press a")
+        self.assertEqual((f.calls, result.status), (6, "max_turns"))
+        self.assertEqual(sum(waits), 250)
+
     async def test_turns_given_back_unrun_are_bounded_and_never_succeed(self):
         f, _ = self.yielding([USER_ACTIVE] * 50, turns=2)
         result = await SessionBrain.run(f.brain, "Press a")

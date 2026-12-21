@@ -51,6 +51,12 @@ quick)
 route)
   CFFIXED_USER_HOME="$home" "$app/Contents/MacOS/Sidekick" --live-harness --route
   ;;
+ui)
+  # The whole app (companion, dashboard, menu bar) in the private home, for recordings.
+  [[ -p "$fifo" ]] || mkfifo "$fifo"
+  open -n "$app" --env CFFIXED_USER_HOME="$home" --stdout "$root/harness.stdout" --stderr "$root/harness.stderr" \
+    --args --live-harness --ui --fifo "$fifo" --log "$log"
+  ;;
 run)
   [[ -p "$fifo" ]] || mkfifo "$fifo"
   # LaunchServices makes the test app its own responsible process for privacy checks.
@@ -59,5 +65,5 @@ run)
   ;;
 send) shift; printf '%s\n' "$*" > "$fifo" ;;
 stop) printf 'quit\n' > "$fifo" ;;
-*) echo "usage: $0 build|quick|route|run|send COMMAND|stop"; exit 2 ;;
+*) echo "usage: $0 build|quick|route|run|ui|send COMMAND|stop"; exit 2 ;;
 esac

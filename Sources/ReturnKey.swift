@@ -89,53 +89,63 @@ import InputBridge
     let native = Insertion.shared.ready
     let typed = DirectInsertion.typedEditor(id)
     guard eligible() else { abort(); return }
-    if !native || typed, let field = DirectInsertion.capture(app) { arm(field); return }
     // An Electron composer builds its accessibility tree only after listening starts.
-    if typed && !DirectInsertion.chatEditor(id) {
+    let waits = typed && !DirectInsertion.chatEditor(id)
+    if !waits, !native || typed, let field = DirectInsertion.capture(app) { arm(field); return }
+    if waits {
       connection = Task {
-        for delay in [40, 60, 100, 200, 400] {
+        let limit = ContinuousClock.now + .milliseconds(800)
+        for delay in [0, 40, 60, 100, 200, 400] {
           try? await Task.sleep(for: .milliseconds(delay))
           guard eligible() else { abort(); return }
-          if let field = DirectInsertion.capture(app) { arm(field); return }
+          // Wait off the main thread. Capture only once the app answers.
+          let ready = await DirectInsertion.editorAnswers(pid: app.processIdentifier)
+          guard eligible() else { abort(); return }
+          if ready, let field = DirectInsertion.capture(app) { arm(field); return }
+          if ContinuousClock.now >= limit { break }
         }
-        abort()
+        connectNative()
       }
       return
     }
-    guard native, revision == token else { abort(); return }
-    let selected = Insertion.selected
-    guard eligible() else { abort(); return }
-    if !selected {
-      guard let original = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-        let source = Insertion.source(),
-        let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-        CFEqual(current, original), !CFEqual(current, source), eligible()
-      else { abort(); return }
-      // stop() can run inside selection or even after a failed switch.
-      previous = original
-      guard TISSelectInputSource(source) == noErr, eligible() else { abort(); return }
-    }
-    connection = Task { [weak self] in
-      // Never call the remote client during its activation callback.
-      for delay in [0, 20, 30, 60, 120, 240, 360] {
-        if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-        guard !Task.isCancelled, let self, self.revision == token else { return }
-        guard self.valid(app) else {
-          self.stop(ifCurrent: token)
-          return
-        }
-        if let candidate = YapController.active, let observed = candidate.publication,
-          candidate.acceptsReturn(in: id), self.valid(app), !Task.isCancelled, candidate.owns(observed)
-        {
-          self.controller = candidate
-          self.authorization = observed
-          session.returnPending = false
-          session.returnArmed = true
-          self.changed()
-          return
-        }
+    connectNative()
+
+    func connectNative() {
+      guard native, revision == token else { abort(); return }
+      let selected = Insertion.selected
+      guard eligible() else { abort(); return }
+      if !selected {
+        guard let original = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+          let source = Insertion.source(),
+          let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+          CFEqual(current, original), !CFEqual(current, source), eligible()
+        else { abort(); return }
+        // stop() can run inside selection or even after a failed switch.
+        previous = original
+        guard TISSelectInputSource(source) == noErr, eligible() else { abort(); return }
       }
-      self?.stop(ifCurrent: token)
+      connection = Task { [weak self] in
+        // Never call the remote client during its activation callback.
+        for delay in [0, 20, 30, 60, 120, 240, 360] {
+          if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+          guard !Task.isCancelled, let self, self.revision == token else { return }
+          guard self.valid(app) else {
+            self.stop(ifCurrent: token)
+            return
+          }
+          if let candidate = YapController.active, let observed = candidate.publication,
+            candidate.acceptsReturn(in: id), self.valid(app), !Task.isCancelled, candidate.owns(observed)
+          {
+            self.controller = candidate
+            self.authorization = observed
+            session.returnPending = false
+            session.returnArmed = true
+            self.changed()
+            return
+          }
+        }
+        self?.stop(ifCurrent: token)
+      }
     }
   }
 

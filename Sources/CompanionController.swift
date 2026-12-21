@@ -472,9 +472,10 @@ private struct CompanionControls: View {
         }.accessibilityLabel("Stop").help("Stop")
       }
     }.font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-      .buttonStyle(.plain).padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 2)
-      .background(Color(red: 0.065, green: 0.09, blue: 0.16).opacity(0.93), in: Capsule())
-      .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
+      .buttonStyle(.plain).padding(.leading, 11).padding(.trailing, 7).padding(.vertical, 2)
+      .background(Color(red: 0.065, green: 0.075, blue: 0.13).mix(with: theme.tones.0, by: 0.10).opacity(0.95), in: Capsule())
+      .overlay(Capsule().strokeBorder(
+        LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0.10)], startPoint: .top, endPoint: .bottom)))
       .onHover { model.hover($0, bar: true) }
       .help(model.detail)
   }
@@ -635,6 +636,7 @@ private struct IssueBubble: View {
   let captured: Bool
   let select: (String) -> Void
   let dismiss: () -> Void
+  @InterfaceColors private var scheme
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -651,14 +653,15 @@ private struct IssueBubble: View {
         Text("What went wrong? (Optional)").foregroundStyle(.secondary)
         HStack(spacing: 6) {
           ForEach(diagnosticCategories, id: \.self) { category in
-            Button(category) { select(category) }.controlSize(.small)
+            Button(category) { select(category) }.buttonStyle(QuietButton(height: 26))
           }
         }
       }
     }
     .font(.system(size: 12)).padding(14).frame(minWidth: 224)
-    .fixedSize().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-    .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.orange.opacity(0.5)))
+    .fixedSize().foregroundStyle(scheme.text)
+    .background(scheme.floating.opacity(0.97), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.orange.opacity(0.5)))
     .padding(1)
   }
 }
@@ -671,11 +674,15 @@ private struct CompanionReply: View {
   let close: () -> Void
   let hover: (Bool) -> Void
   @State private var copied = false
+  @InterfaceColors private var scheme
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 12) {
-        Text("Sidekick").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+          CompanionFace().frame(width: 16, height: 16)
+          Text("Sidekick").font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(scheme.detail)
+        }
         Spacer()
         Button {
           NSPasteboard.general.clearContents()
@@ -700,8 +707,9 @@ private struct CompanionReply: View {
       }
     }
     .padding(12 * scale).frame(width: (expanded ? 414 : 255) * scale)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-    .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.15)))
+    .foregroundStyle(scheme.text)
+    .background(scheme.floating.opacity(0.97), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(scheme.hairline))
     .padding(1).onHover(perform: hover)
   }
 
@@ -710,3 +718,28 @@ private struct CompanionReply: View {
       .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
+
+#if SIDEKICK_SHOTS
+extension CompanionController {
+  /// The floating pieces, in fixed states, for design review.
+  func shotViews() -> [(String, AnyView, CGSize)] {
+    func control(_ live: Bool, _ state: String, _ detail: String) -> AnyView {
+      let model = CompanionController()
+      model.live = live
+      model.state = state
+      model.detail = detail
+      return AnyView(CompanionControls(model: model).frame(width: 260, height: 44))
+    }
+    let bar = CGSize(width: 260, height: 44)
+    return [
+      ("controls-dictation", control(false, "Idle", ""), bar),
+      ("controls-live", control(true, "Working", "Screen on"), bar),
+      ("reply", AnyView(CompanionReply(scale: 1, text: "This page compares three hiking packs. The middle one is the lightest at 1.1 kg.",
+                                       expanded: false, toggle: {}, close: {}, hover: { _ in })),
+       CGSize(width: 257, height: 134)),
+      ("issue", AnyView(IssueBubble(message: "Issue captured", captured: true, select: { _ in }, dismiss: {})),
+       CGSize(width: 420, height: 110)),
+    ]
+  }
+}
+#endif

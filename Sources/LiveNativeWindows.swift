@@ -246,6 +246,11 @@ extension LiveNative {
         current: Self.textFingerprint(field, range: range))
     }
 
+    /// The same window of the same app. Focus and selection may differ.
+    func sameWindow(as other: Binding) -> Bool {
+      target.app == other.target.app && CFEqual(target.window.element, other.target.window.element)
+    }
+
     fileprivate func matches(_ other: Target) -> Bool {
       guard other.id == bundleID, other.app == target.app, other.app.processIdentifier == pid,
         CFEqual(target.window.element, other.window.element),

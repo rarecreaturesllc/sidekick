@@ -147,8 +147,105 @@ struct Clock {
   }
 }
 
+/// What a finished planner task is called, from the real failure tracking.
+final class Turn {
+  // @ending
+  static let repeatedFailureLimit = 3
+  // @limits
+
+  struct Parsed { let isGuideSafe: Bool }
+  struct Command { let line: String }
+  struct Result { let ok: Bool; var error: String? }
+  typealias Streak = (line: Int, verb: String, code: String, count: Int)
+  var actionFailed = false, actionSent = false, failureStreak: Streak?
+
+  static func waitsForUser(_ code: String) -> Bool { code == "user_active" || code == "user_active_partial" }
+
+  func record(_ line: String, _ error: String? = nil) {
+    let command = Command(line: line), result = Result(ok: error == nil, error: error)
+    let verb = String(line.prefix { $0 != " " }), parsed: Parsed? = Parsed(isGuideSafe: verb == "say")
+    // @tracking
+  }
+
+  func ending(_ confirmed: Bool, click: Bool = false, input: Bool = false, looped: Bool = false) -> PlannerEnding {
+    Self.plannerEnding(confirmed: confirmed, needsInput: input, clickSent: click, sent: actionSent,
+                       failed: actionFailed, looped: looped)
+  }
+
+  static func check() {
+    for lines in [[("click 1 1", "stale_target"), ("click 1 1", nil)], [("click 1 1", nil), ("click 1 1", "user_active")],
+                  [("click 1 1", nil), ("type a", "user_active_partial")]] as [[(String, String?)]] {
+      let turn = Turn()
+      for (line, error) in lines { turn.record(line, error) }
+      // A retry or his own typing is never reported as a failure.
+      precondition(turn.ending(true) == .done && turn.ending(true, looped: true) == .done)
+      precondition(turn.ending(true, input: true) == .needsInput)
+      // Unconfirmed is never done.
+      precondition(turn.ending(false) == .stepsSent && turn.ending(false, click: true) == .clickSent)
+      precondition(turn.ending(false, looped: true) == .repeated)
+    }
+    let failed = Turn()
+    failed.record("click 1 1"); failed.record("click 2 2", "ax_failed"); failed.record("say hi")
+    precondition(failed.ending(false) == .unfinished && failed.ending(false, click: true) == .unfinished)
+    precondition(Turn().ending(false) == .unfinished)
+    // A line too late for its screen never ends the turn before the planner judges it.
+    for count in 1..<9 {
+      precondition(endsTurn(failures: count, code: "ax_failed") == (count >= 3))
+      precondition(!endsTurn(failures: count, code: "stale_target"))
+    }
+  }
+}
+
+enum LiveGuard {
+  static let pauseIdle = 0.05, pauseNotice = 0.2, pauseLimit = 0.8
+  static let waitingForPause = "Waiting for you to pause"
+}
+
+/// The real wait, with the user's last input as a closure.
+@MainActor final class Pause {
+  typealias Task<S: Sendable, F: Error> = _Concurrency.Task<S, F>
+  final class Guard { var userIdle = 0.0 }
+  let guardrail = Guard()
+  var operationID = UUID(), status = "Working", actionHint = "Closing window"
+  func showAction(_ label: String) { actionHint = label }
+
+  // @pause
+
+  func quiet() -> Bool { status == "Working" && actionHint == "Closing window" }
+
+  static func check() async {
+    // Short: nothing shows. Long: it says so, then clears when the step goes ahead.
+    for (busy, shows) in [(0.06, false), (0.5, true)] {
+      let p = Pause()
+      let wait = Task { await p.waitForUserPause(p.operationID) }
+      try? await Task.sleep(for: .seconds(busy))
+      precondition(p.quiet() != shows && (p.status == LiveGuard.waitingForPause) == shows)
+      p.guardrail.userIdle = 1
+      let done = await wait.value
+      precondition(done && p.quiet())
+    }
+    // It runs out only at the limit, and still says why.
+    let p = Pause()
+    let start = ContinuousClock.now
+    let done = await p.waitForUserPause(p.operationID)
+    precondition(!done && ContinuousClock.now - start >= .seconds(LiveGuard.pauseLimit) && p.status == LiveGuard.waitingForPause)
+    // Stop ends it at once and keeps its own status.
+    let s = Pause()
+    let wait = Task { await s.waitForUserPause(s.operationID) }
+    try? await Task.sleep(for: .seconds(0.4))
+    s.operationID = UUID(); s.status = "Stopped"; s.actionHint = ""
+    s.guardrail.userIdle = 1
+    let stopped = ContinuousClock.now
+    wait.cancel()
+    let went = await wait.value
+    precondition(!went && ContinuousClock.now - stopped < .seconds(0.3) && s.status == "Stopped" && s.actionHint.isEmpty)
+  }
+}
+
 @main enum Properties {
-  static func main() {
+  static func main() async {
+    await Pause.check()
+    Turn.check()
     for mask in 0..<32 {
       let notice = "Download your model in Live settings."
       for old in [notice, notice + " ", "Ready", "Paused", "Interrupted"] {
@@ -165,6 +262,6 @@ struct Clock {
     App.check()
     Companion.check()
     for live in [false, true] { Clock(live: live).check() }
-    print("Live readiness, startup, reply ownership and recording clock properties passed")
+    print("Live task endings, readiness, startup, reply ownership and recording clock properties passed")
   }
 }

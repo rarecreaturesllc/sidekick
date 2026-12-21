@@ -371,6 +371,13 @@ extension LiveNative {
     }
     precondition(playsAudio("", 0) == nil)
     precondition(!protectedApps.contains("com.apple.systempreferences"))
+
+    precondition(searchField("AXTextField", " Daft  punk", holds: "Daft Punk") && searchField("AXComboBox", "Radiohead", holds: "radiohead"))
+    for (role, value) in [("AXStaticText", "Radiohead"), ("AXWindow", "Radiohead"), ("AXTextField", nil), ("AXTextField", ""),
+                          ("AXTextField", "Radiohead Creep"), ("AXTextArea", "Radiohead")] as [(String, String?)] {
+      precondition(!searchField(role, value, holds: "Radiohead"))
+    }
+    precondition(!handles("spotify", URL(fileURLWithPath: "/System/Applications/Mission Control.app")))
   }
 
   private static func checkHistoricalProperties() {

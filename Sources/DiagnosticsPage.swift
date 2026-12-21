@@ -22,55 +22,68 @@ struct DiagnosticsPage: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .firstTextBaseline) {
+    let visible = log.records.filter(filter.matches)
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
         heading("Diagnostics")
         Spacer()
         Button(action: export) {
           Label(exporting ? "Saving…" : "Export All…", systemImage: "square.and.arrow.up")
         }
-        .disabled(log.records.isEmpty || exporting)
+        .buttonStyle(QuietButton()).disabled(log.records.isEmpty || exporting)
+      }.padding(.top, 34).padding(.bottom, 16)
+      Panel(padding: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+          Toggle(isOn: $log.enabled) { Text("Keep a rolling 24-hour log").font(.system(size: 14, weight: .medium)) }
+            .toggleStyle(SwitchStyle(symbol: "clock")).frame(minHeight: 42)
+          RowDivider(inset: 32)
+          Toggle(isOn: $log.includeText) {
+            Text("Include dictation and Live request text").font(.system(size: 14, weight: .medium))
+          }
+          .toggleStyle(SwitchStyle(symbol: "text.quote")).frame(minHeight: 42).disabled(!log.enabled)
+        }.padding(.horizontal, 16).padding(.vertical, 3)
       }
       VStack(alignment: .leading, spacing: 6) {
-        Toggle("Keep a rolling 24-hour log", isOn: $log.enabled)
-        Toggle("Include dictation and Live request text", isOn: $log.includeText)
-          .disabled(!log.enabled)
         Text("Logs stay on this Mac. Flagged tasks stay until deleted. Saved text may be sensitive. Turning off logging keeps existing reports.")
-          .font(.callout).foregroundStyle(scheme.detail).fixedSize(horizontal: false, vertical: true)
-      }.toggleStyle(.switch).controlSize(.small)
-      Text("Double-click Orb or Pip to flag the last task, or press ⇧⌘F12 if available.")
-        .font(.callout).foregroundStyle(scheme.detail).fixedSize(horizontal: false, vertical: true)
+        Text("Double-click Orb or Pip to flag the last task, or press ⇧⌘F12 if available.")
+      }
+      .font(.system(size: 13)).foregroundStyle(scheme.detail).lineSpacing(1)
+      .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 10)
       if let message = log.lastError {
-        Text(message).foregroundStyle(scheme.critical).lineLimit(2).help(message)
+        Text(message).foregroundStyle(scheme.critical).lineLimit(2).help(message).padding(.top, 8)
       }
       Segments(options: Filter.allCases, selected: filter, choose: { filter = $0 }) {
         Text($0.rawValue)
-      }
-      let visible = log.records.filter(filter.matches)
+      }.padding(.top, 18).padding(.bottom, 8)
       if visible.isEmpty {
-        Text(filter == .all ? "No activity recorded yet" : "No \(filter.rawValue.lowercased()) tasks")
-          .foregroundStyle(scheme.detail).frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 8) {
+          Image(systemName: filter == .flagged ? "flag" : "waveform.path.ecg")
+            .font(.system(size: 24, weight: .medium)).foregroundStyle(scheme.highlight).accessibilityHidden(true)
+          Text(filter == .all ? "No activity recorded yet" : "No \(filter.rawValue.lowercased()) tasks")
+            .font(.system(size: 14, weight: .medium)).foregroundStyle(scheme.detail)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 10) {
+          LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(visible) { record in
               DiagnosticRow(record: record) {
                 log.flag(record.id)
                 if filter == .suspected { filter = .flagged }
-              }
-              Divider()
+              }.padding(.vertical, 10).padding(.horizontal, 4)
+              if record.id != visible.last?.id { RowDivider() }
             }
           }
         }.id(filter)
       }
       HStack {
-        Text("\(visible.count) of \(log.records.count) tasks").foregroundStyle(scheme.detail)
+        Text("\(visible.count) of \(log.records.count) tasks")
+          .font(.system(size: 13)).monospacedDigit().foregroundStyle(scheme.detail)
         Spacer()
         Button("Delete All…", role: .destructive) { confirmingClear = true }
-          .buttonStyle(Pressable()).foregroundStyle(scheme.critical).disabled(log.records.isEmpty)
-      }.padding(.bottom, 20)
+          .buttonStyle(QuietButton(critical: true)).disabled(log.records.isEmpty)
+      }.padding(.top, 8).padding(.bottom, 20)
     }
-    .padding(.horizontal, 28)
+    .padding(.horizontal, Metrics.margin)
     .alert("Delete all diagnostics?", isPresented: $confirmingClear) {
       Button("Delete All", role: .destructive) { log.clear() }
       Button("Cancel", role: .cancel) {}
@@ -172,14 +185,14 @@ private struct DiagnosticRow: View {
         ForEach(diagnosticCategories, id: \.self) { Text($0).tag($0) }
       }
       TextField("What went wrong? (optional)", text: $note, axis: .vertical)
-        .lineLimit(1...4).textFieldStyle(.roundedBorder)
+        .lineLimit(1...4).fieldChrome()
       HStack {
         Button("Save") {
           Diagnostics.shared.feedback(record.id, category: category, note: note)
           editing = false
         }
         Button("Cancel") { editing = false }
-      }
+      }.buttonStyle(QuietButton(height: 28))
     } else {
       HStack {
         if !record.category.isEmpty { Text(record.category).fontWeight(.medium) }

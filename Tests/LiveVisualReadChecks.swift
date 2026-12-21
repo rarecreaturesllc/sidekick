@@ -34,6 +34,28 @@ import AppKit
 
   static func main() async {
     typealias Read = LiveVisualRead
+    // A stalled or empty accurate read gives way to the fast one, on time.
+    func line(_ text: String) -> [Read.Line] { [Read.Line(string: text, confidence: 1)] }
+    func race(_ wait: Double, _ accurate: [Read.Line], _ fast: [Read.Line]) -> (String?, Bool, Double) {
+      let start = ProcessInfo.processInfo.systemUptime
+      let result = Read.recognize(within: 0.4, accurate: { Thread.sleep(forTimeInterval: wait); return accurate }, fast: { fast })
+      return (result.lines.first?.string, result.quick, ProcessInfo.processInfo.systemUptime - start)
+    }
+    let prompt = race(0, line("accurate"), line("fast"))
+    precondition(prompt.0 == "accurate" && !prompt.1)
+    let empty0 = race(0, [], line("fast"))
+    precondition(empty0.0 == "fast" && empty0.1)
+    let stalled = race(3, line("accurate"), line("fast"))
+    precondition(stalled.0 == "fast" && stalled.1 && stalled.2 < 2, "Waited \(stalled.2) s")
+    // The stalled read still holds the queue: no pile-up, same answer in time.
+    let behind = race(0, line("accurate"), line("fast"))
+    precondition(behind.0 == "fast" && behind.1 && behind.2 < 2)
+    let neither = race(0, [], [])
+    precondition(neither.0 == nil)
+    let cold = ProcessInfo.processInfo.systemUptime
+    await Read.warm()
+    print("Accurate reader loaded in", Int((ProcessInfo.processInfo.systemUptime - cold) * 1000), "ms")
+    Read.patience = 60 // the texts below are exact, on a Mac of any load
     // An ordinary full page: more than 20 lines, digits next to letters.
     let short = (0..<30).map { "Row \($0): order 48\($0) ships on Tuesday" }
     let whole = await Read.inspect("Can you please read the screen?", image: page(short), pid: nil)
