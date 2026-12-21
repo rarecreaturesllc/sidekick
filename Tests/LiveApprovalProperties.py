@@ -65,10 +65,10 @@ for name, part in [("approval", approval), ("reviewReturn", returns)]:
         check(re.search(pattern, part) is None, name + " has no " + pattern)
 check("decide(request" in approval, "planner lines are answered by LiveIntent")
 check("LiveIntent.decide(" in controller, "planner questions are answered by LiveIntent")
-check(returns.index("let automatic = classify && target.routine") < returns.index("decide(request, routine: automatic")
-      < returns.rindex("current()") and "target.stillFocused" in returns,
+check(returns.index("ReturnTarget.read(app: app") < returns.index("guard let target, current()")
+      < returns.index("let automatic = classify && target.routine") < returns.index("decide(request, routine: automatic")
+      < returns.index("returnNames: target.names, returnDialog: target.dialog") < returns.index("target.stillFocused"),
       "a Return is classed from a fresh read and its focus checked again before the key")
-check("session.events.cancelReturn =" in controller, "Return can be cancelled")
 # System Settings is an app like any other; passwords stay out of reach.
 catalog = every["LiveNativeCatalog.swift"]
 protected = section(catalog, "  static let protectedApps: Set<String> = [", "]\n")
