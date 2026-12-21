@@ -17,7 +17,13 @@ public final class BrainProcess {
         case failed(String)  // plain words for the UI
     }
 
-    public private(set) var process: Process?
+    /// Written on `queue`, read on the main thread too.
+    public private(set) var process: Process? {
+        get { processLock.withLock { child } }
+        set { processLock.withLock { child = newValue } }
+    }
+    private let processLock = NSLock()
+    private var child: Process?
     public private(set) var spec: String?
     public private(set) var args: [String] = []
     /// The command of the brain this object started last (nil before the first start).

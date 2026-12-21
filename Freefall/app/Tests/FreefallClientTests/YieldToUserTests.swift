@@ -160,7 +160,8 @@ import Testing
     }
 
     @Test func aLongWaitGivesTheCommandBackAndSaysSo() async {
-        let f = fixture(idle: 0.05)
+        // Well above the gaps between the moves below, also on a busy Mac.
+        let f = fixture(idle: 0.4)
         defer { f.s.close() }
         f.s.yieldLimit = 0.2
         var shown: [Bool] = []
@@ -168,8 +169,8 @@ import Testing
         label(f.s, "Working")
         f.user(.keyDown, key: 0)
         f.deliver("c1", "press a")
-        let end = Date().addingTimeInterval(0.4)
-        while Date() < end {
+        let end = Date().addingTimeInterval(3)
+        while Date() < end, f.results.isEmpty {
             f.user(.mouseMove, x: 1)
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -177,6 +178,7 @@ import Testing
         #expect(f.results.map(\.cmd_id) == ["c1"] && f.results.first?.error == ClientSession.userActive)
         #expect(shown == [true] && !f.s.stopped && f.nacks.isEmpty)
         // The brain sends the next line; it runs in the next pause.
+        f.s.yieldLimit = 5
         f.deliver("c2", "press b")
         await settle(f)
         #expect(f.results.last?.cmd_id == "c2" && f.results.last?.ok == true)
@@ -205,6 +207,36 @@ import Testing
             #expect(ClientSession.yieldCheck(c, now: 10, idleFor: 0.5, lastActivity: 10, lastPress: 10, planned: 4,
                                              freshFrame: false) == .run)
         }
+    }
+
+    /// Input that arrives after a line was handed over but before it posted
+    /// anything delays the line; it is not given back to be planned again.
+    @Test func inputBeforeTheFirstEventDelaysTheLine() async throws {
+        let f = fixture(idle: 0.05)
+        defer { f.s.close() }
+        label(f.s, "Working")
+        for (id, line) in [("c1", "click 100 100"), ("c2", "type \"hello\"")] {
+            let gate = DispatchSemaphore(value: 0)
+            f.s.work.async { gate.wait() }
+            f.deliver(id, line)
+            #expect(f.s.dispatching == id)
+            let touched = f.user(.keyDown, key: 0)
+            gate.signal()
+            let before = f.posts.count
+            await settle(f)
+            #expect(f.results.last?.cmd_id == id && f.results.last?.ok == true, "\(line): \(String(describing: f.results.last?.error))")
+            #expect(f.posts.count > before && f.posts[before] >= touched + 0.05)
+        }
+        #expect(f.nacks.isEmpty)
+        // One limit for all of its waits.
+        f.s.yieldLimit = 0
+        let gate = DispatchSemaphore(value: 0)
+        f.s.work.async { gate.wait() }
+        f.deliver("c3", "click 100 100")
+        f.user(.mouseDown, x: 5)
+        gate.signal()
+        await settle(f)
+        #expect(f.results.last?.cmd_id == "c3" && f.results.last?.error == ClientSession.userActive)
     }
 
     /// Input after a command posted part of its input stops it before its

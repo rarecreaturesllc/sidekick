@@ -22,6 +22,31 @@ import FreefallCore
         #expect(history.read(at: 6.1, previous: true) == nil)
     }
 
+    /// "What just changed?" compares with the picture before the last real
+    /// change: a caret blink or a pointer move after it does not replace it.
+    @Test func caretBlinksAndPointerMovesKeepTheEarlierPicture() {
+        func small(_ time: Double, masked: Bool) -> CapturedFrame {
+            var f = frame(time)
+            f.changedRect = masked ? [0, 0, 160, 120] : [10, 10, 2, 12]  // caret and pointer in opposite corners
+            guard masked else { return f }
+            var mask = ChangeMask(cols: FrameGate.cols, rows: FrameGate.rows, width: 160, height: 120)
+            for r in 0..<4 { mask.set(col: 0, row: r); mask.set(col: 250, row: 150 + r) }
+            f.changeMask = mask
+            return f
+        }
+        let history = ObservationHistory()
+        history.record(frame(1))
+        history.record(frame(2))  // the change
+        for i in 1...8 { history.record(small(2 + Double(i) / 4, masked: i % 2 == 0)) }
+        #expect(history.read(at: 4)?.captured == 4)
+        #expect(history.read(at: 4, previous: true)?.captured == 1)
+        history.record(frame(4.5))  // the next real change
+        #expect(history.read(at: 4.5, previous: true)?.captured == 4)
+        // With no earlier picture left, a small change is the last change.
+        history.record(small(9.2, masked: true))
+        #expect(history.read(at: 9.2, previous: true)?.captured == 4.5)
+    }
+
     @Test func lateCallbacksNeverResurrectPixelsAcrossGaps() {
         let history = ObservationHistory()
         history.record(frame(0.91))

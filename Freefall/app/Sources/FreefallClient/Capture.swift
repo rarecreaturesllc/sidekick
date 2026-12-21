@@ -587,6 +587,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     // admit neither stream nor watchdog pixels until it succeeds.
     private var nextDrawFilter: (() async throws -> SCContentFilter)?
     private var applyingDrawFilter = false
+    private var filterFailed = false
+    var filterRetry = 1.0
 
     func changeDrawFilter(_ request: @escaping () async throws -> SCContentFilter) {
         queue.async { [self] in
@@ -610,9 +612,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 guard !stopped else { nextDrawFilter = nil; return }
                 if nextDrawFilter != nil { return applyDrawFilter() }
                 guard let filter else {
-                    onError?("Drawing filter unavailable. Screen sharing paused until a new filter is applied.")
+                    // Say so once, and try again: nothing else would before the
+                    // next app launch, and no frame goes out meanwhile.
+                    if !filterFailed { onError?("Drawing filter unavailable. Screen sharing paused until a new filter is applied.") }
+                    filterFailed = true
+                    queue.asyncAfter(deadline: .now() + filterRetry) { [self] in
+                        guard !stopped, !applyingDrawFilter, nextDrawFilter == nil, regionPending else { return }
+                        nextDrawFilter = request
+                        applyDrawFilter()
+                    }
                     return
                 }
+                filterFailed = false
                 snapshotFilter = filter
                 gate.reset()
                 regionSince = applied

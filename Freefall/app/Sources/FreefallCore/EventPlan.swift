@@ -124,21 +124,7 @@ public enum EventPlanner {
             }
             return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))]
         case .type(let text):
-            var evs: [OSEvent] = []
-            var chunk = ""
-            var units = 0
-            for ch in text {
-                let u = ch.utf16.count
-                if units + u > typeChunk {
-                    evs.append(OSEvent(.unicode, flags: f, text: chunk))
-                    chunk = ""
-                    units = 0
-                }
-                chunk.append(ch)
-                units += u
-            }
-            if !chunk.isEmpty { evs.append(OSEvent(.unicode, flags: f, text: chunk)) }
-            return evs
+            return typeChunks(text).map { OSEvent(.unicode, flags: f, text: $0) }
         case .press(let keys):
             let mods = keys.filter(Keys.isModifier)
             let mains = keys.filter { !Keys.isModifier($0) }
@@ -188,6 +174,36 @@ public enum EventPlanner {
         case .pointAt, .pointElement, .draw, .clearInk:
             return []  // drawn on the overlay only: never an OS event
         }
+    }
+
+    /// `text` in pieces of up to `typeChunk` UTF-16 units, never splitting a
+    /// character. A piece made only of spaces could press a focused button,
+    /// so each piece is the longest that leaves the fewest such pieces: none,
+    /// unless a run of spaces is too long for the visible characters by it.
+    static func typeChunks(_ text: String) -> [String] {
+        let chars = Array(text)
+        // From each character on: the fewest pieces of only spaces, and
+        // where the piece that starts there ends.
+        var blanks = [Int](repeating: 0, count: chars.count + 1)
+        var ends = [Int](repeating: chars.count, count: chars.count + 1)
+        for start in chars.indices.reversed() {
+            var end = start, units = 0, blank = true, fewest = Int.max
+            while end < chars.count, end == start || units + chars[end].utf16.count <= typeChunk {
+                units += chars[end].utf16.count
+                blank = blank && chars[end].isWhitespace
+                end += 1
+                let count = blanks[end] + (blank ? 1 : 0)
+                if count <= fewest { (fewest, ends[start]) = (count, end) }
+            }
+            blanks[start] = fewest
+        }
+        var out: [String] = []
+        var start = 0
+        while start < chars.count {
+            out.append(String(chars[start..<ends[start]]))
+            start = ends[start]
+        }
+        return out
     }
 
     /// Release everything held: mouse button first, then keys in reverse press order.
