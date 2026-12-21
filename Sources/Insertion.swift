@@ -124,6 +124,19 @@ struct SourceRegistration {
   }
 }
 
+/// Holds one request for an app's accessibility tree, from the start of a
+/// dictation until it is delivered or dismissed. A failed insertion keeps it,
+/// so Retry can find the field, and an app the user switches to is asked too.
+struct EditorTreeRequest {
+  private(set) var held = false
+  mutating func begin() { held = true }
+  /// True once per request: the caller then restores the apps it asked.
+  mutating func end() -> Bool {
+    defer { held = false }
+    return held
+  }
+}
+
 @MainActor final class Insertion {
   static let shared = Insertion()
   private var server: IMKServer?
@@ -137,24 +150,30 @@ struct SourceRegistration {
   /// asked (AXManualAccessibility). Without it Claude's composer showed no
   /// focused field and dictation failed with "Click in an editable field".
   /// Asked when listening starts, so the tree exists when the route is
-  /// chosen; restored after delivery unless Live is using it.
-  private var requestedTree = false
+  /// chosen; restored when the dictation ends unless Live is using it.
+  private(set) var treeRequest = EditorTreeRequest()
   var liveActive: () -> Bool = { false }
 
   func requestEditorTree() {
+    treeRequest.begin()
+    askForTree()
+  }
+
+  /// Replaceable in checks.
+  lazy var askForTree: () -> Void = { [weak self] in self?.askFrontAppForTree() }
+
+  private func askFrontAppForTree() {
     guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, app != .current,
       !IsSecureEventInputEnabled() else { return }
     LiveInteraction.prepareAccessibility()
     guard SecureFieldMask.manualStateFile != nil else { return }
     // Freefall's own Electron/Chromium detection: other apps are left alone.
     SecureFieldMask.enableManualAccessibility(pid: app.processIdentifier)
-    requestedTree = true
   }
 
   func releaseEditorTree() {
-    guard requestedTree else { return }
-    requestedTree = false
-    if !liveActive() { SecureFieldMask.restoreManualAccessibility() }
+    guard treeRequest.end(), !liveActive() else { return }
+    LiveInteraction.restoreAccessibility()
   }
   private var ticket = 0
   private var activationObserver: NSObjectProtocol?
@@ -195,6 +214,7 @@ struct SourceRegistration {
 
   private func activated(_ app: NSRunningApplication) {
     ReturnKey.shared.switched(to: app)
+    if treeRequest.held { askForTree() }
     if app != lastRecipient { invalidateConnection() }
     guard let target, app != target else { return }
     if reconnecting && app == .current { return }
@@ -259,14 +279,14 @@ struct SourceRegistration {
   }
 
   // Pin the editor before decoding, including when native input is unavailable.
-  // Only a verified chat editor takes precedence over an available native route.
+  // Only a verified typed editor takes precedence over an available native route.
   func chooseRoute() {
     guard let target, valid(target), let id = target.bundleIdentifier else { return }
     let token = ticket
     let field = DirectInsertion.captureForInsertion(target)
     guard token == ticket, valid(target) else { return }
     insertTarget = field
-    preferDirect = field != nil && DirectInsertion.chatEditor(id) && CGPreflightPostEventAccess()
+    preferDirect = field != nil && DirectInsertion.typedEditor(id) && CGPreflightPostEventAccess()
   }
 
   private func canReuse(_ app: NSRunningApplication) -> Bool {

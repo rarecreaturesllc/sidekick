@@ -273,6 +273,7 @@ struct DictationDraft {
     preview = text
     retryTitle = "Insert"
     notice = "Click a text field, then insert."
+    Insertion.shared.requestEditorTree()
     phase = .retry
   }
   @Published var shortcut = true
@@ -424,6 +425,7 @@ struct DictationDraft {
       }
     }
     Insertion.shared.reset()
+    Insertion.shared.releaseEditorTree()
     generation += 1
     cancelShortCheck()
     for (id, work) in liveDecodes {
@@ -1196,7 +1198,6 @@ struct DictationDraft {
     let route = nativeInputReady && !prefersDirect ? "Native" : inputReady ? "Direct" : "Permission required"
     trace("Typing route", "\(route) · \(app?.bundleIdentifier ?? "Unknown")")
     let outcome = try await Insertion.shared.deliver(text, manualRetry: manualRetry, submit: direct)
-    Insertion.shared.releaseEditorTree()
     guard token == generation else { return }
     saveFinal()
     completeInsertion(outcome, text: text)
