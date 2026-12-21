@@ -2355,49 +2355,83 @@ struct LiveSends {
     return step
   }
 
-  /// How many sends his words clearly ask for: "send it to Bob and send it to
-  /// Alice", "send the photo and send the invoice", "send Bob 3 messages",
-  /// "send it twice". One when that is unclear ("send them", "reply to Bob and
-  /// send it"). Nothing after a colon or a quote counts: it may be content.
+  /// The most sends one request gets, whatever it asks for.
+  static let most = 10
+
+  /// How many sends his words ask for: the highest of the send commands with
+  /// their own object ("send the photo and send the invoice"), the people
+  /// named ("text Mom and Dad I'm late") and a number of messages ("reply to
+  /// all three emails", "send it twice"); `most` for "everyone" or "all of
+  /// them". "Reply all" is one message, and "reply to Bob and send it" one
+  /// send. Nothing after a colon or a quote counts: it may be content.
   static func limit(_ request: String, apps: [String] = []) -> Int {
     let said = String(request.prefix { !":\"“”".contains($0) })
-    let pronouns: Set<String> = ["it", "this", "that", "these", "those", "them", "him", "her"]
     let general: Set<String> = ["message", "email", "mail", "reply", "text", "note", "post", "response", "answer"]
     let plurals: Set<String> = ["messages", "emails", "texts", "replies", "posts", "notes", "tweets", "invites",
-                                "copies", "times"]
+                                "comments", "threads", "copies", "times", "people", "friends", "contacts"]
     let counts = ["both": 2, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
                   "ten": 10]
-    var people = Set<String>(), things: [String: Set<String>] = [:], number = 1
-    if LiveIntent.messaged(said, apps: apps) != nil {
-      people.formUnion(said.split { ".!?;\n".contains($0) }.compactMap { LiveIntent.messaged(String($0), apps: apps) })
-    }
-    for command in LiveIntent.commands(said, apps: apps)
-      where !command.timed && LiveIntent.verbs[.send]!.contains(command.verb) {
-      let rest = command.rest, next = rest.map(\.text)
-      if next.contains("draft") || next.contains("drafts") { continue }
-      func person(_ i: Int) -> String? {
-        guard i < rest.count, !pronouns.contains(next[i]) else { return nil }
-        if next[i] == "my", i + 1 < rest.count { return next[i + 1] }
-        return rest[i].name || LiveIntent.kin.contains(next[i]) ? next[i] : nil
+    let sends = LiveIntent.verbs[.send]!, texts: Set<String> = ["text", "message", "email"]
+    let marks: Set<String> = [",", "and", "then", "but"], group: Set<String> = ["everyone", "everybody"]
+    let nobody = group.union(LiveIntent.objects).union(LiveIntent.speaks).union(["him"])
+    var people = Set<String>(), commands = 0, number = 1
+    for s in LiveIntent.sentences(said) {
+      /// The person named at `i`, and where the words after the name start.
+      func person(_ i: Int) -> (name: String, end: Int)? {
+        if i + 1 < s.count, s[i].text == "my", !marks.contains(s[i + 1].text) { return (s[i + 1].text, i + 2) }
+        guard i < s.count, s[i].name || LiveIntent.kin.contains(s[i].text), !nobody.contains(s[i].text) else { return nil }
+        // "Bob Smith and Alice": the rest of a full name before the next one.
+        let end = s[(i + 1)...].firstIndex { !$0.name || LiveIntent.speaks.contains($0.text) } ?? s.count
+        return (s[i].text, end)
       }
-      if let who = next.firstIndex(of: "to").flatMap({ person($0 + 1) }) ?? (next.first == "my" ? nil : person(0)) {
-        people.insert(who)
-      }
-      if let first = next.first, LiveIntent.objects.contains(first), !pronouns.contains(first), next.count > 1 {
-        things[command.verb, default: []].insert(general.contains(next[1]) ? "message" : next[1])
-      }
-      // The number comes before any word that could start the message.
-      for (i, word) in next.enumerated() {
-        if word == "twice" { number = max(number, 2); break }
-        if let n = counts[word] ?? Int(word) {
-          if (2...20).contains(n), next[(i + 1)...].prefix(2).contains(where: plurals.contains) { number = max(number, n) }
-          break
+      var start = true
+      for (i, word) in s.enumerated() {
+        if marks.contains(word.text) { start = true; continue }
+        guard start, !LiveIntent.leads.contains(word.text) else { continue }
+        start = false
+        guard sends.contains(word.text) || texts.contains(word.text) else { continue }
+        let end = s[(i + 1)...].firstIndex { marks.contains($0.text) } ?? s.count
+        let next = s[(i + 1)..<end].map(\.text)
+        // Whom it goes to: "text Bob", "send Bob the doc", "send it to Bob".
+        let content = next.indices.first { $0 > 0 && LiveIntent.speaks.contains(next[$0]) } ?? next.count
+        let to = next[..<content].firstIndex(of: "to").flatMap { person(i + 2 + $0) }
+        var who = texts.contains(word.text) ? person(i + 1) ?? to : to ?? person(i + 1)
+        if who != nil, texts.contains(word.text) { commands += 1 }
+        while let found = who {
+          people.insert(found.name)
+          let more = s[found.end...].firstIndex { ![",", "and"].contains($0.text) } ?? s.count
+          who = more > found.end ? person(more) : nil
         }
-        guard word == "to" || general.contains(word) || LiveIntent.objects.contains(word) || person(i) != nil
-          || i > 0 && next[i - 1] == "my" else { break }
+        // The number comes before any word that could start the message.
+        for (k, word) in next.enumerated() {
+          let after = next[(k + 1)...], leading = k == 0 || next[k - 1] == "to"
+          let each = after.first == "of" && ["them", "these", "those"].contains(after.dropFirst().first)
+          if word == "twice" { number = max(number, 2); break }
+          if let n = counts[word] ?? Int(word) {
+            if n > 1, each || after.prefix(2).contains(where: plurals.contains)
+              || after.isEmpty && k > 0 && next[k - 1] == "all" { number = max(number, n) }
+            break
+          }
+          if leading, group.contains(word) || ["each", "every"].contains(word) && (each || general.contains(after.first ?? ""))
+            || word == "all" && (each || after.prefix(3).contains(where: plurals.contains)
+                                 && !after.prefix(3).contains { counts[$0] != nil || Int($0) != nil }) {
+            number = most
+            break
+          }
+          guard ["to", "all", "of"].contains(word) || general.contains(word) || plurals.contains(word)
+            || LiveIntent.objects.contains(word) || person(i + 1 + k) != nil || k > 0 && next[k - 1] == "my" else { break }
+        }
       }
     }
-    return max(1, people.count, things.values.map(\.count).max() ?? 0, number)
+    // "it", no object, or "the message" after another command is that
+    // command's own message, not one more.
+    for command in LiveIntent.commands(said, apps: apps) where !command.timed && sends.contains(command.verb) {
+      let next = command.rest.map(\.text).filter { !LiveIntent.trailing.contains($0) }
+      let same = next.isEmpty || ["it", "them"].contains(next[0])
+        || next.count > 1 && ["the", "this", "that", "my"].contains(next[0]) && general.contains(next[1])
+      if !same || commands == 0 { commands += 1 }
+    }
+    return min(most, max(1, people.count, commands, number))
   }
 }
 
