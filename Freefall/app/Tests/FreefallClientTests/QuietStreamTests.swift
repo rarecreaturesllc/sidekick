@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import ScreenCaptureKit
 import Testing
 @testable import FreefallClient
 @testable import FreefallCore
@@ -57,6 +58,25 @@ import Testing
         c.activeGeometry = { _ in nil }
         #expect(c.geometry(of: image, displayTime: nil) == nil)
         #expect(c.geometry(of: image, displayTime: nil) == nil)
+    }
+
+    /// Every app launch rebuilds the filter. One failed read used to stop
+    /// all frames until the next launch.
+    @Test func aFailedFilterIsTriedAgain() async throws {
+        let (c, _) = try capturer(quiet: 0)
+        defer { c.stop() }
+        c.filterRetry = 0.02
+        let calls = Box(), errors = Box()
+        c.onError = { _ in errors.asked += 1 }
+        c.changeDrawFilter {
+            calls.asked += 1
+            if calls.asked < 3 { throw CancellationError() }
+            return SCContentFilter()
+        }
+        for _ in 0..<200 where calls.asked < 3 || c.queue.sync(execute: { c.regionPending }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(calls.asked == 3 && errors.asked == 1 && !c.queue.sync { c.regionPending })
     }
 
     @Test func aSilentStreamGetsAFreshPictureAsAHeartbeat() throws {
