@@ -316,8 +316,17 @@ import Foundation
                    "Search Spotify for my password and play it", "Don't search Spotify for Radiohead and play it", "Search Spotify for Radiohead"] {
       precondition(LiveRouter.directLead(phrase) == nil, phrase)
     }
-    precondition(LiveAction.url(URL(string: "spotify:search:Daft%20Punk")!).searchReport(LiveRouter.searchedNote) == "Searched Spotify for Daft Punk")
-    precondition(search.searchReport("Sent to app") == nil && url("cnbc.com").searchReport(LiveRouter.searchedNote) == nil)
+    precondition(LiveAction.url(URL(string: "spotify:search:Daft%20Punk")!).sentReport(LiveRouter.searchedNote) == "Searched Spotify for Daft Punk")
+    precondition(search.sentReport("Sent to app") == nil && url("cnbc.com").sentReport(LiveRouter.searchedNote) == nil)
+    precondition(url("cnbc.com").sentReport(LiveRouter.openingNote) == "Opening cnbc.com" && search.sentReport(LiveRouter.openingNote) == nil)
+    for phrase in ["Click at the end of the first line and type the word banana", "Click the first line and type banana",
+                   "Tap at the beginning of the second paragraph and then type hello"] { expect(phrase, .planner) }
+    for phrase in ["Click the frobnicator and type banana", "Click at the end of the line and type my password is hunter2"] {
+      guard case .clarify = LiveRouter.route(phrase) else { preconditionFailure(phrase) }
+    }
+    precondition(LiveAction.scroll(6).sentReport("Sent to app") == "Scroll sent"
+      && LiveAction.scroll(6).sentReport(LiveRouter.edgeNote) == LiveRouter.edgeNote)
+    expect("Search online for Blue on Spotify", .planner)
     // Bare "pause" and "resume" go to the player only when Live gives them up.
     func final(_ text: String) -> LiveRoute { LiveRouter.route(text, finalSpeech: true) }
     let kept: [(String, LiveControl)] = [("Pause Live", .pause), ("Please pause", .pause), ("Please pause Live", .pause),

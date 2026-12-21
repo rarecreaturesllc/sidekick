@@ -473,6 +473,9 @@ enum LiveRouter {
     }
     guard pieces.count > 1 else { return containsQuote(key) ? malformed : .planner }
     guard pieces.count <= sequenceLimit else { return malformed }
+    // "Click at the end of the first line and type banana" names a place in
+    // the text, not a control: the planner looks at it.
+    if textPlace.matches(normalized(pieces[0])) { return .planner }
     var actions: [LiveAction] = []
     for (i, piece) in pieces.enumerated() {
       let clause = normalized(piece)
@@ -541,6 +544,8 @@ enum LiveRouter {
   // Only labels describing local navigation are eligible for direct AXPress.
   // Both utterances and programmatically constructed actions use the same gates.
   private static let namedControl = Pattern(#"^(click(?: on)?|focus(?: on)?|press|tap(?: on)?|(?:put|place) (?:the|my) cursor (?:in|inside)|select(?= .+ (?:field|box|bar|input|button|link)$))(?: the)? (.+)$"#)
+  private static let textPlace = Pattern(
+    #"^(?:click|tap|press)(?: on| at| in)? (?:the )?(?:(?:very )?(?:end|start|beginning|middle) of|(?:first|second|third|last|next|top|bottom) (?:line|paragraph|sentence|word)\b).*$"#)
   private static let namedChoice = Pattern(#"^(choose|pick)(?: the)? (.+)$"#)
   private static let prepareField = Pattern(#"^get (?:the )?(.+?) (?:text box|box|field|input) ready for typing$"#)
   private static let joinedChat = Pattern(#"^openchat (.+)$"#)
@@ -1094,6 +1099,8 @@ private extension LiveRouter {
   private static let ownMusic = Pattern(
     #"\b(?:in|on|from) (?:(?:my|your|the|this|current) )*(?:library|playlists?|liked songs|queue|collection)$|\b(?:on|in|at) (?:\#(sites.keys.sorted().joined(separator: "|")))(?:\.com)?$"#)
 
+  /// "Search online for Blue on Spotify": two places at once.
+  private static let webScoped = Pattern(#"^(?:online|the web|the internet) for "#)
   static let thenPlay = Pattern(#"^(.+?),? (?:and(?: then)?|then) (play(?: .+?)?)[.!]?$"#)
 
   /// A search in Spotify for one plain name. Anything else (two steps, a
@@ -1113,7 +1120,7 @@ private extension LiveRouter {
       if let name = namedMusic.match(query)?[1] { query = name }
       else if match[1].lowercased() == "find", vagueFind.matches(query) { return nil }
       let terms = normalized(query)
-      if vagueMusic.matches(terms) { return .planner }
+      if vagueMusic.matches(terms) || webScoped.matches(terms) { return .planner }
       guard !containsQuote(query), !ownMusic.matches(terms), !trailingWebScope.matches(query),
             !compound.matches(query), !followup.matches(terms), !condition.matches(terms),
             !cancelledSearch.matches(terms), !scopedSearch.matches(terms) else { return nil }
@@ -1343,6 +1350,9 @@ extension LiveRouter {
   static let spotifyScope = "spotify:search:"
   /// Spotify took the search and is in front, but its page is not readable.
   static let searchedNote = "Spotify opened the search"
+  /// The browser took the address and is on its way there.
+  static let openingNote = "The page is still loading"
+  static let edgeNote = "Nothing more to scroll"
   /// "Search Spotify for Radiohead and play it": the search is direct, and
   /// choosing what to play is the planner's, with the whole request.
   static func directLead(_ text: String) -> [LiveAction]? {
@@ -1373,10 +1383,13 @@ extension LiveRouter {
 
 extension LiveAction {
   /// What to say of a search Spotify accepted but does not show to
-  /// Accessibility: sent, never verified. Nil for every other result.
-  func searchReport(_ message: String) -> String? {
-    guard message == LiveRouter.searchedNote, case .url(let url) = self, let query = LiveRouter.spotifyQuery(url) else { return nil }
-    return "Searched Spotify for " + query
+  /// Accessibility, a page still loading, or a harmless scroll: sent, never
+  /// verified. Nil for every other result.
+  func sentReport(_ message: String) -> String? {
+    if case .scroll = self { return message == LiveRouter.edgeNote ? message : "Scroll sent" }
+    guard case .url(let url) = self else { return nil }
+    if message == LiveRouter.searchedNote { return LiveRouter.spotifyQuery(url).map { "Searched Spotify for " + $0 } }
+    return message == LiveRouter.openingNote ? url.host.map { "Opening " + $0 } : nil
   }
 
   var isValid: Bool {
