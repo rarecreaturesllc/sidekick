@@ -281,7 +281,8 @@ extension LiveNative {
     precondition(crowd.confirms(.newTab, after: LiveTabStrip([7, 2, 3, 4], selected: 4, crowded: true)!))
     precondition(!crowd.confirms(.newTab, after: LiveTabStrip([7, 2, 3], selected: 3, crowded: true)!))
     precondition(crowd.confirms(.closeTab, after: LiveTabStrip([7, 2], selected: 2, crowded: true)!))
-    precondition(!crowd.confirms(.closeTab, after: LiveTabStrip([1, 3], selected: 3, crowded: true)!))
+    precondition(crowd.confirms(.closeTab, after: LiveTabStrip([1, 3], selected: 3, crowded: true)!))  // A recycled element.
+    precondition(!crowd.confirms(.closeTab, after: LiveTabStrip([7, 2, 9], selected: 9, crowded: true)!))
     precondition(crowd.confirms(.previousTab, after: LiveTabStrip([1, 8, 9], selected: 8, crowded: true)!))
     precondition(!crowd.confirms(.nextTab, after: LiveTabStrip([1, 8, 9], selected: 8, crowded: true)!))
     precondition(LiveTabStrip([1, 1], selected: 1) == nil)
@@ -386,6 +387,20 @@ extension LiveNative {
                           ("AXTextField", "Radiohead Creep"), ("AXTextArea", "Radiohead")] as [(String, String?)] {
       precondition(!searchField(role, value, holds: "Radiohead"))
     }
+    // The wheel's point: over the target window only, never one on top of it.
+    let desk = CGRect(x: 0, y: 0, width: 1000, height: 800), whole = CGRect(x: 100, y: 100, width: 600, height: 600)
+    func box(_ rect: CGRect, _ pid: pid_t, layer: Int = 0) -> ScreenWindow { ScreenWindow(pid: pid, layer: layer, alpha: 1, bounds: rect) }
+    let middle = CGPoint(x: 400, y: 400), over = CGRect(x: 300, y: 300, width: 200, height: 200)
+    func point(_ windows: [ScreenWindow]) -> CGPoint? { exposedPoint(middle, in: whole, pid: 7, windows: windows, displays: [desk]) }
+    precondition(point([box(whole, 7), box(desk, 8)]) == middle)
+    precondition(point([box(desk, 1, layer: 25), box(whole, 7)]) == middle)
+    for pid in [8, 7] as [pid_t] {
+      guard let other = point([box(over, pid), box(whole, 7)]) else { preconditionFailure("A free point exists") }
+      precondition(whole.contains(other) && !over.contains(other))
+    }
+    precondition(point([box(desk, 8), box(whole, 7)]) == nil && point([]) == nil)
+    precondition(point([box(whole.insetBy(dx: -20, dy: -20), 7)]) == middle)
+    precondition(exposedPoint(middle, in: whole, pid: 7, windows: [box(whole, 7)], displays: [CGRect(x: 0, y: 0, width: 300, height: 800)])!.x < 300)
     precondition(atEdge(1, down: true) && atEdge(0, down: false) && !atEdge(0, down: true) && !atEdge(0.5, down: true) && !atEdge(1, down: false))
     precondition(reachedSite(URL(string: "https://nasa.gov")!, "https://www.nasa.gov/" as CFString))
     let site = URL(string: "https://cnbc.com")!

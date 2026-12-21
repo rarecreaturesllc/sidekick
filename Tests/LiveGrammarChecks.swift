@@ -252,15 +252,17 @@ import Foundation
       expect("\(verb) the album OK Computer", spotify("the%20album%20OK%20Computer"))
     }
     for (phrase, query) in [("Look up flights to Boston", "flights to Boston"), ("Search for cnbc", "cnbc"),
-                            ("Look for a new job", "a new job"), ("Search for Radiohead", "Radiohead")] {
+                            ("Search for Radiohead", "Radiohead")] {
       expect(phrase, .actions([.webSearch(query)]))
     }
     expect("Find Radiohead", .planner)
-    expect("Look for the Submit button", .planner)
+    for thing in ["the Submit button", "a new job", "unread emails", "Anna's last message", "duplicates in this list",
+                  "my resume in Downloads", "typos in this document"] { expect("Look for \(thing)", .planner) }
     // Right after a Spotify action a bare search is its own; "look up" never is.
     LiveRouter.spotifyRecent = { true }
     for verb in ["Search for", "Find"] { expect("\(verb) Radiohead", spotify("Radiohead")) }
-    for verb in ["Look up", "Look for"] { expect("\(verb) Radiohead", .actions([.webSearch("Radiohead")])) }
+    expect("Look up Radiohead", .actions([.webSearch("Radiohead")]))
+    expect("Look for Radiohead", .planner)
     expect("Search for The Who", spotify("The%20Who"))
     expect("Google Radiohead", .actions([.webSearch("Radiohead")]))
     expect("Search for Radiohead on the web", .actions([.webSearch("Radiohead")]))

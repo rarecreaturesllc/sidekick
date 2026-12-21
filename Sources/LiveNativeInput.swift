@@ -119,16 +119,53 @@ extension LiveNative {
   /// The bar was already at that end of the page: there is nothing to move.
   nonisolated static func atEdge(_ position: Double, down: Bool) -> Bool { down ? position >= 0.999 : position <= 0.001 }
 
+  /// The front ordinary window at the point is the one with this frame. The
+  /// list is front to back; overlays (Sidekick's too) are on other layers.
+  nonisolated static func onTop(at point: CGPoint, frame: CGRect, pid: pid_t, windows: [ScreenWindow]) -> Bool {
+    func matches(_ window: ScreenWindow) -> Bool {
+      window.pid == pid && abs(window.bounds.minX - frame.minX) <= 2 && abs(window.bounds.minY - frame.minY) <= 2
+        && abs(window.bounds.width - frame.width) <= 2 && abs(window.bounds.height - frame.height) <= 2
+    }
+    // An app can report a frame of its own making: then only its windows count.
+    let exact = windows.contains(where: matches)
+    guard let top = windows.first(where: { $0.alpha > 0 && ($0.layer == 0 || matches($0)) && $0.bounds.contains(point) })
+    else { return false }
+    return exact ? matches(top) : top.pid == pid
+  }
+
+  /// `first`, or the nearest point of the window that nothing covers.
+  nonisolated static func exposedPoint(_ first: CGPoint, in frame: CGRect, pid: pid_t, windows: [ScreenWindow],
+                                       displays: [CGRect]) -> CGPoint? {
+    let inner = frame.insetBy(dx: 8, dy: 48), area = inner.isEmpty ? frame : inner
+    var points: [CGPoint] = []
+    for row in 0..<10 {
+      for column in 0..<10 {
+        let x: CGFloat = area.minX + area.width * (CGFloat(column) + 0.5) / 10
+        let y: CGFloat = area.minY + area.height * (CGFloat(row) + 0.5) / 10
+        points.append(CGPoint(x: x, y: y))
+      }
+    }
+    func distance(_ point: CGPoint) -> CGFloat { hypot(point.x - first.x, point.y - first.y) }
+    points.sort { distance($0) < distance($1) }
+    return ([first] + points).first { point in
+      displays.contains { $0.contains(point) } && onTop(at: point, frame: frame, pid: pid, windows: windows)
+    }
+  }
+
   func scroll(_ lines: Int, _ run: Run, byPage: Bool = false) async throws {
     guard LiveAction.scroll(lines, byPage: byPage).isValid else { throw Failure.denied("Invalid scroll distance") }
     let target = try await front(run)
     guard let rect = try await Self.background({ target.window.frame }), !rect.isEmpty, !rect.isInfinite,
           rect.midX.isFinite, rect.midY.isFinite else { throw Failure.unsupported("No scrollable window") }
     let mouse = CGEvent(source: nil)?.location ?? .zero
-    let p = rect.insetBy(dx: 8, dy: 48).contains(mouse) ? mouse : CGPoint(x: rect.midX, y: rect.midY)
+    let first = rect.insetBy(dx: 8, dy: 48).contains(mouse) ? mouse : CGPoint(x: rect.midX, y: rect.midY)
     // Process-directed wheels can be ignored. Only use a page key for an
     // explicit page request in a focused TextEdit document.
     let page = byPage && target.id == "com.apple.TextEdit"
+    // A wheel goes to whatever window is on top at its point.
+    let pid = target.app.processIdentifier
+    guard let p = page ? first : Self.exposedPoint(first, in: rect, pid: pid, windows: Self.screenWindows(), displays: Self.displays())
+    else { throw Failure.denied("Another window covers the one to scroll") }
     var prior: AXNode?
     for _ in 0..<(page ? abs(lines) / 6 : 1) {
       let pageKey = page ? try Self.prepareKey(lines > 0 ? "pagedown" : "pageup", [], app: target.app, run) : nil
@@ -150,6 +187,8 @@ extension LiveNative {
         InjectedInput.shared.begin()
         defer { InjectedInput.shared.end() }
         try run.require(target.app)
+        guard Self.onTop(at: p, frame: rect, pid: pid, windows: Self.screenWindows())
+        else { throw Failure.denied("Another window covers the one to scroll") }
         try run.willDispatch()
         do {
           try CGEventPoster().post(OSEvent(.scroll, x: p.x, y: p.y, dy: -lines), to: .system)
@@ -241,16 +280,17 @@ extension LiveNative {
       let wasSingle = single
       var gone = 0
       run.verified = try await Self.until(Self.tabTransitionWait) {
-        let (confirmed, hidden) = try await Self.background { () throws -> (Bool, Bool) in
+        let (confirmed, twice) = try await Self.background { () throws -> (Bool, Bool) in
           guard try target.ready(sameDocument: false) else { return (false, false) }
           let after = Self.tabBar(target.window)
           guard try target.ready(sameDocument: false) else { return (false, false) }
           return (LiveTabStrip.confirms(op, before: before, after: after.strip, hidden: after.hidden || wasSingle),
-                  after.hidden)
+                  after.hidden || (op == .closeTab && (before?.crowded == true || after.strip?.crowded == true)))
         }
-        // A bar that is gone must stay gone: one reading can fall mid-animation.
-        gone = confirmed && hidden ? gone + 1 : 0
-        return confirmed && (!hidden || gone > 1)
+        // A bar that is gone must stay gone, and a crowded bar one tab
+        // shorter: one reading can fall mid-animation.
+        gone = confirmed && twice ? gone + 1 : 0
+        return confirmed && (!twice || gone > 1)
       }
     } else if let page {
       // Proof: the same tab shows another document (a new web area) at
