@@ -17,7 +17,10 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
 
     public init(url: URL) { self.url = url }
 
+    private var used = false
+
     public func connect() {
+        used = true
         let t = session.webSocketTask(with: url)
         t.maximumMessageSize = 16 << 20
         task = t
@@ -28,6 +31,8 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     public func close() {
         task?.cancel(with: .normalClosure, reason: nil)
         isOpen = false
+        // A URLSession keeps its delegate (this object) until invalidated.
+        if used { session.finishTasksAndInvalidate() }
     }
 
     /// Tests read outgoing events here (no socket needed).
