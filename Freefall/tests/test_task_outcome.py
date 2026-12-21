@@ -18,7 +18,7 @@ from freefall.brain.prompt import system_prompt
 from freefall.commands import parse_line
 from freefall.decide.base import Answer
 from freefall.safety.gate import Verdict
-from freefall.server.dispatch import PARTLY_POSTED, USER_ACTIVE_PARTIAL, SessionBrain, WireSink
+from freefall.server.dispatch import PARTLY_POSTED, USER_ACTIVE, USER_ACTIVE_PARTIAL, SessionBrain, WireSink
 from freefall.types import Frame
 import test_sidekick_planner
 
@@ -207,6 +207,7 @@ class OutcomeTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_search_shortcut_is_pressed_once(self):
         # Each press toggles the box, so the screen changes every time.
         f = self.script(["press cmd+k\n", 'press cmd+k\ntype "Radiohead"\n'], [], Judge(0.3))
+        f.brain.client_focus = lambda: {"role": "AXTextField", "title": "Search", "context": ""}
         await SessionBrain.run(f.brain, "search Spotify for Radiohead")
         self.assertEqual(f.sent, ["press cmd+k", 'type "Radiohead"'])
         f = self.script(["press cmd+l\n", "click 40 75\n", "press cmd+l\n"], [], Judge(0.3))
@@ -215,6 +216,68 @@ class OutcomeTests(unittest.IsolatedAsyncioTestCase):
         f = self.script(["press cmd+w\n"], [], Judge(0.3), task_turns=3)
         await SessionBrain.run(f.brain, "close three tabs")
         self.assertEqual(f.sent, ["press cmd+w"] * 3)
+
+    async def test_nothing_runs_after_a_skipped_type(self):
+        # The user's click cut "hello world" short: Return must not send "hel".
+        for lead in ("", "click 40 75\n"):
+            plan = lead + 'type "hello world"\npress return\n'
+            ran = [lead.strip()] if lead else []
+            rest = 'type "lo world"\npress return\n'
+            outcomes = [None] * len(ran) + [USER_ACTIVE_PARTIAL]
+            f = self.script([plan, plan + 'done "Sent"\n', rest], outcomes, Judge(0.3))
+            await SessionBrain.run(f.brain, "message Bob hello world and send it")
+            self.assertEqual(f.sent, ran * 2 + rest.splitlines(), lead)
+            self.assertIn("already typed that text", f.prompts[2])
+        # Clicking the field first does not make the whole text safe again; replacing it does.
+        whole = 'type "hello world"\npress return\n'
+        for lead, sent in (("click 40 75\n", ["click 40 75"]), ("press cmd+a\n", ["press cmd+a", *whole.splitlines()])):
+            f = self.script([whole, lead + whole], [USER_ACTIVE_PARTIAL], Judge(0.3))
+            await SessionBrain.run(f.brain, "message Bob hello world and send it")
+            self.assertEqual(f.sent, sent)
+
+    async def test_a_paste_is_not_repeated_and_sent(self):
+        plan = "press cmd+v\npress return\n"
+        for outcome, sent in ((None, ["press cmd+v", "press return"]), (USER_ACTIVE_PARTIAL, [])):
+            f = self.script([plan, plan], [outcome], Judge(0.3))
+            await SessionBrain.run(f.brain, "paste it to Bob and send it")
+            self.assertEqual(f.sent, sent)
+
+    async def test_the_same_text_in_the_next_row_is_typed(self):
+        for plan in ('type "0"\npress down\n', 'press tab\ntype "0"\n'):
+            f = self.script([plan], [], Judge(0.3), task_turns=3)
+            await SessionBrain.run(f.brain, "put 0 in the first three rows")
+            self.assertEqual(f.sent, plan.splitlines() * 3)
+        # A send is a send, whatever key follows or precedes it.
+        for plan in ('type "hi"\npress return\npress down\n', 'type "hi"\npress tab\npress return\n'):
+            f = self.script([plan], [], Judge(0.3), task_turns=2)
+            await SessionBrain.run(f.brain, "tell Bob hi")
+            self.assertEqual(f.sent, plan.splitlines())
+
+    async def test_a_click_into_another_text_box_starts_a_new_text(self):
+        plan = 'type "0"\nclick 40 75\n'
+        for role, times in (("AXTextField", 2), ("AXButton", 1)):
+            f = self.script([plan], [], Judge(0.3), task_turns=2)
+            f.brain._hit = lambda x, y, role=role: {"role": role}
+            await SessionBrain.run(f.brain, "put 0 in both boxes")
+            self.assertEqual(f.sent, plan.splitlines() * times)
+
+    async def test_a_search_shortcut_is_skipped_only_while_its_box_has_the_cursor(self):
+        box = {"role": "AXTextField", "title": "Search", "context": ""}
+        go = 'press cmd+l\ntype "news"\n'
+        for focus, sent in (
+            ([box, box], ["press cmd+l", 'type "news"']),
+            ([box, {**box, "title": "Note"}], ["press cmd+l", "press cmd+l", 'type "news"']),
+            ([None, None], ["press cmd+l", "press cmd+l", 'type "news"']),
+        ):
+            f = self.script(["press cmd+l\n", go], [], Judge(0.3))
+            f.brain.client_focus = lambda f=f, focus=focus: focus[min(f.calls, 2) - 1]
+            await SessionBrain.run(f.brain, "look up news")
+            self.assertEqual(f.sent, sent)
+        # The user clicked elsewhere and the type yielded: the box is focused again first.
+        f = self.script([go, go], [None, USER_ACTIVE], Judge(0.3))
+        f.brain.client_focus = lambda: box
+        await SessionBrain.run(f.brain, "look up news")
+        self.assertEqual(f.sent, ["press cmd+l", "press cmd+l", 'type "news"'])
 
     async def test_a_direct_click_ends_without_a_model_call(self):
         judge = Judge(0.99)
