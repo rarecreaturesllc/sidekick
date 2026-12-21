@@ -107,7 +107,7 @@ class ReturnChecks(unittest.IsolatedAsyncioTestCase):
         # "write the word hello forty times" right after a click: no focus
         # report yet. The host may check afresh that a text input has focus.
         gate = self.gate
-        typed = parse_line('type "hello hello"')
+        typed = parse_line('type "   "')
         unknown = await gate.assess(typed)
         self.assertEqual([dict(p) for p in unknown.parts], [{"kind": "focus_unknown", "rule": "typed"}])
         self.assertTrue(gate.recheck_typing(typed, unknown))
@@ -175,7 +175,7 @@ class ReturnChecks(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kw["parts"], [{"kind": "key", "rule": "closes", "keys": ["cmd", "w"]}])
         self.assertEqual(kw["command"], "press cmd+w")
         order.clear()
-        typed = parse_line('type "my secret note"')
+        typed = parse_line(r'type "my secret\nnote"')
         await gate.finalize(typed, await gate.assess(typed))
         kw = order[0][2]
         self.assertEqual(kw["command"], "type")

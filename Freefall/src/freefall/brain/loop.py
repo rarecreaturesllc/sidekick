@@ -101,7 +101,7 @@ FOCUS_CHORDS = ({"cmd", "f"}, {"cmd", "k"}, {"cmd", "l"}, {"cmd", "option", "f"}
 RETARGET_WAIT_S = 0.5
 # Turns planned again because a yielding client gave their first input line
 # back unrun while the user worked (user_active): not counted as turns, but
-# at most this many in a run before it ends unfinished.
+# at most this many in a row before the run ends unfinished.
 MAX_YIELDED_TURNS = 12
 # Apps a pending click is never typed into, without asking (lower case):
 # password, authorization and Touch ID sheets, Gatekeeper and other system
@@ -2727,7 +2727,7 @@ class Brain:
             if self._turn_yielded:
                 # Nothing of this turn ran: the user was busy. Plan it again
                 # on a fresh screen, not counted as a turn, at most
-                # MAX_YIELDED_TURNS times in a run; never a success after that.
+                # MAX_YIELDED_TURNS times in a row; never a success after that.
                 self._yielded_turns += 1
                 if self._yielded_turns > MAX_YIELDED_TURNS:
                     result.status = "user_active"
@@ -2735,6 +2735,7 @@ class Brain:
                     break
                 turn -= 1
                 continue
+            self._yielded_turns = 0  # something ran, so the user is not in the way
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
                 # Nothing changed on screen, so there is nothing to verify.
