@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ImageIO
 
 @main struct LiveReasonChecks {
   struct Failure: Error { let description: String }
@@ -26,6 +27,7 @@ import Foundation
     func call(_ text: String) async throws -> String {
       try await runner.generate(directory: root, system: "", prompt: text)
     }
+    try checkFitted()
     try checkPipes(root)
     try await checkBrain(root)
     runner.prepare(directory: root)
@@ -45,13 +47,17 @@ import Foundation
     for _ in 0..<30 {
       try require(try await call("again") == first, "Model process was not reused")
     }
-    for prompt in ["mismatch", "excess", "truncated"] {
+    for prompt in ["mismatch", "excess"] {
       do {
         _ = try await runner.generate(directory: root, system: "", prompt: prompt) { _ in }
         throw Failure(description: "Accepted invalid stream")
-      } catch LiveReason.Failure.truncated where prompt == "truncated" {
-      } catch LiveReason.Failure.inference where prompt != "truncated" {}
+      } catch LiveReason.Failure.inference {}
     }
+    // The part already on screen survives the token limit, and so does the worker.
+    let kept = try await call("ping")
+    let cut = try await runner.generate(directory: root, system: "", prompt: "truncated") { _ in }
+    try require(cut == "First. …" && runner.lastSample == nil, "A cut answer was lost")
+    try require(try await call("ping") == kept, "A cut answer restarted the model")
     do {
       _ = try await runner.generate(directory: root, system: "", prompt: "cancel") { _ in runner.stop() }
       throw Failure(description: "Stream survived stop")
@@ -137,6 +143,11 @@ import Foundation
       try require(log.events.isEmpty, "Released the brain for a refusal")
     }
 
+    // What the brain already wrote survives its token limit.
+    runner.brain = { question in question.partial?("Half an"); throw LiveReason.Failure.truncated }
+    let cut = try await runner.generate(directory: root, system: "", prompt: "ping") { _ in }
+    try require(cut == "Half an …" && runner.answeredByBrain, "A cut brain answer was lost")
+
     // While the brain answers, nothing else starts; stop() (a planner
     // request, Stop, an interruption) cancels the answer, closing its socket.
     final class Socket { var closed = false }
@@ -176,6 +187,34 @@ import Foundation
     runner.brain = nil
     runner.releaseBrain = nil
     print("Brain answers, worker fallback, one model at a time and answer cancellation passed.")
+  }
+
+  static func checkFitted() throws {
+    func picture(_ w: Int, _ h: Int) throws -> Data {
+      let canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+      canvas.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+      canvas.fill(CGRect(x: 0, y: h / 2, width: w, height: h - h / 2))
+      let bytes = NSMutableData()
+      let output = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil)!
+      CGImageDestinationAddImage(output, canvas.makeImage()!, nil)
+      try require(CGImageDestinationFinalize(output), "No fixture")
+      return bytes as Data
+    }
+    for (w, h, width, height) in [(1920, 1080, 1280, 720), (1920, 1440, 1280, 960), (960, 1080, 853, 960),
+                                  (1000, 2000, 480, 960), (1281, 961, 1279, 960)] {
+      let small = LiveReason.fitted(try picture(w, h))
+      let image = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(small as CFData, nil)!, 0, nil)!
+      try require(image.width <= 1280 && image.height <= 960 && abs(image.width - width) <= 1
+        && abs(image.height - height) <= 1, "\(w)x\(h) became \(image.width)x\(image.height)")
+    }
+    for same in [try picture(1280, 960), try picture(640, 300), Data([1, 2])] {
+      try require(LiveReason.fitted(same) == same, "Changed a picture that already fits")
+    }
+    let large = try picture(1920, 1200)
+    var best = Duration.seconds(9)
+    for _ in 0..<5 { best = min(best, ContinuousClock().measure { _ = LiveReason.fitted(large) }) }
+    print("Pictures fit 1280x960 once, best", best)
   }
 
   // Drive both production pipe configurations without starting either worker.
