@@ -322,8 +322,8 @@ extension LiveNative {
       run.verified = try await Self.until(750) { previous.isActive && NSWorkspace.shared.frontmostApplication == previous }
       if !run.verified { throw Failure.uncertain("Previous app didn’t take focus") }
       return
-    case .desktop: return try systemShortcut("f11", [], run)
-    case .showAllWindows: return try systemShortcut("up", .maskControl, run)
+    case .desktop: return try await showDesktop(run)
+    case .showAllWindows: return try await missionControl([], run)
     default: break
     }
 
@@ -369,14 +369,110 @@ extension LiveNative {
       guard let close = try await Self.background({ Target.child(w, kAXCloseButtonAttribute) }) else {
         throw Failure.unsupported("No close button in this window")
       }
-      try await perform(on: target, run) { close.perform(kAXPressAction) }
-      run.verified = try await Self.until(400) {
-        try await Self.background { !target.root.windows.contains { CFEqual($0.element, w.element) } && w.role.isEmpty }
+      // Safari can time out answering the press while it closes several
+      // tabs: only the window itself tells whether it closed.
+      try await perform(on: target, run) { _ = close.perform(kAXPressAction); return true }
+      let closed = try await Self.until(2000) {
+        try await Self.background {
+          Self.closed(listed: Self.listed(w, in: target.root), minimized: w.attr(kAXMinimizedAttribute) as? Bool)
+        }
       }
+      guard closed else {
+        throw Failure.uncertain("The window is still open. It may be asking about unsaved changes")
+      }
+      run.verified = true
     case .left, .right, .center, .larger, .smaller, .maximize, .otherDisplay, .tile:
       try await place(op, target, run)
     case .desktop, .previousApp, .showAllWindows: break
     }
+  }
+
+  /// Whether the app still lists this window. Nil when it didn't answer:
+  /// a failed read is never proof that a window is gone.
+  nonisolated static func listed(_ window: AXNode, in root: AXNode) -> Bool? {
+    var raw: CFTypeRef?
+    switch AXUIElementCopyAttributeValue(root.element, kAXWindowsAttribute as CFString, &raw) {
+    case .success: return (raw as? [AXUIElement])?.contains { CFEqual($0, window.element) }
+    case .noValue: return false
+    default: return nil
+    }
+  }
+
+  nonisolated static func closed(listed: Bool?, minimized: Bool?) -> Bool { listed == false && minimized != true }
+
+  /// One on-screen window as the window server reports it (no titles).
+  struct ScreenWindow {
+    let pid: pid_t
+    let layer: Int
+    let alpha: Double
+    let bounds: CGRect
+  }
+
+  nonisolated static func screenWindows() -> [ScreenWindow] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    return (list as? [[String: Any]] ?? []).compactMap { info in
+      guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, let layer = info[kCGWindowLayer as String] as? Int,
+        let raw = info[kCGWindowBounds as String] as? NSDictionary, let bounds = CGRect(dictionaryRepresentation: raw)
+      else { return nil }
+      return ScreenWindow(pid: pid, layer: layer, alpha: info[kCGWindowAlpha as String] as? Double ?? 1, bounds: bounds)
+    }
+  }
+
+  nonisolated static func displays() -> [CGRect] {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+    guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [] }
+    return ids.prefix(Int(count)).map(CGDisplayBounds)
+  }
+
+  /// How many ordinary windows (of `only`, or of any app but Sidekick) cover
+  /// part of a display. Showing the desktop leaves a sliver of each at the edges.
+  nonisolated static func covering(_ windows: [ScreenWindow], displays: [CGRect], only: pid_t? = nil,
+                                 me: pid_t = getpid()) -> Int {
+    windows.filter { window in
+      window.layer == 0 && window.alpha > 0 && (only.map { $0 == window.pid } ?? (window.pid != me)) &&
+        displays.contains {
+          let part = $0.intersection(window.bounds)
+          return !part.isNull && part.width > 48 && part.height > 48
+        }
+    }.count
+  }
+
+  /// The windows moved aside. A few can be made to stay on the desktop.
+  nonisolated static func uncovered(before: Int, after: Int) -> Bool { after == 0 || after * 2 <= before }
+
+  /// Show Desktop toggles, so it is sent only while a window covers the
+  /// desktop, and never twice.
+  private func showDesktop(_ run: Run) async throws {
+    try run.require(nil)
+    let before = Self.covering(Self.screenWindows(), displays: Self.displays())
+    guard before > 0 else { run.verified = true; return }
+    try await missionControl(["1"], run)
+    guard try await Self.until(1500, test: {
+      Self.uncovered(before: before, after: Self.covering(Self.screenWindows(), displays: Self.displays()))
+    }) else {
+      throw Failure.uncertain("I asked macOS to show the desktop, but windows still cover it")
+    }
+    run.verified = true
+  }
+
+  /// The system's own launcher (argument 1: Show Desktop). A posted F11 or
+  /// Control-Up lacks the fn flag those shortcuts have, and either can be
+  /// turned off or reassigned in System Settings.
+  private func missionControl(_ arguments: [String], _ run: Run) async throws {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.exposelauncher"),
+      url.resolvingSymlinksInPath().path.hasPrefix("/System/") else { throw Failure.unsupported("Mission Control isn’t available") }
+    let config = NSWorkspace.OpenConfiguration()
+    config.arguments = arguments
+    config.activates = false
+    config.addsToRecentItems = false
+    config.createsNewApplicationInstance = true
+    try run.require(nil)
+    try run.willDispatch()
+    // The launcher exits at once, which can read as a failed launch: its
+    // effect on screen is the evidence, not this reply.
+    _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+    run.didDispatch()
+    try Task.checkCancellation()
   }
 
   // Window order can change on activation. Creation must add exactly

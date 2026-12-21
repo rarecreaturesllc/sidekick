@@ -100,10 +100,19 @@ extension LiveNative {
     case .next, .previous, .play, .pause: break
     }
 
-    let players = ["com.apple.Music", "com.spotify.client"].flatMap {
+    let players = Self.players.flatMap {
       NSRunningApplication.runningApplications(withBundleIdentifier: $0)
     }.filter { $0.activationPolicy == .regular && !$0.isTerminated }
-    guard let player = players.first(where: { $0.isActive }) ?? (players.count == 1 ? players.first : nil) else {
+    var chosen = players.first(where: { $0.isActive }) ?? (players.count == 1 ? players.first : nil)
+    // With both open, the one that is playing is the one to pause or skip.
+    if players.count > 1, op == .pause || (chosen == nil && op != .play), AXIsProcessTrusted() {
+      let pids = players.map(\.processIdentifier)
+      let playing = try await Self.background {
+        pids.filter { Self.menu($0, names: ["Playback", "Controls"]).contains { $0.title == "Pause" && $0.enabled } }
+      }
+      if playing.count == 1 { chosen = players.first { $0.processIdentifier == playing[0] } }
+    }
+    guard let player = chosen else {
       if players.isEmpty && (op == .next || op == .previous) {
         return try deviceKey(op == .next ? NX_KEYTYPE_NEXT : NX_KEYTYPE_PREVIOUS, run)
       }
@@ -134,20 +143,64 @@ extension LiveNative {
       throw Failure.unsupported("No unambiguous playback control found")
     }
     guard let button = desired else { return }
+    let bundle = player.bundleIdentifier ?? ""
+    let sounded = opposite.isEmpty ? nil : try await Self.background { Self.playsAudio(bundle, pid) }
     try run.require(player, front: false)
     try run.willDispatch()
     let accepted = try await Self.background {
       guard button.pid == pid, names.contains(button.title), button.enabled else { return false }
       try Task.checkCancellation()
-      return button.perform(kAXPressAction)
+      // A slow reply is not a failure where the state below can tell.
+      return button.perform(kAXPressAction) || !opposite.isEmpty
     }
     run.didDispatch()
     guard accepted else { throw Failure.uncertain("Check the media player") }
     if !opposite.isEmpty {
-      run.verified = try await Self.until(500) {
-        try await Self.background { Self.menu(pid, names: ["Playback", "Controls"]).contains { opposite.contains($0.title) } }
+      run.verified = try await Self.until(1500) {
+        try await Self.background {
+          Self.menu(pid, names: ["Playback", "Controls"]).contains { opposite.contains($0.title) }
+            || Self.playbackChanged(op, before: sounded, now: Self.playsAudio(bundle, pid))
+        }
       }
     }
+  }
+
+  /// The player's sound started or stopped with the command. No change, or
+  /// no reading, is not evidence.
+  nonisolated static func playbackChanged(_ op: LiveAction.Media, before: Bool?, now: Bool?) -> Bool {
+    guard let before, let now, before != now else { return false }
+    return op == .play ? now : op == .pause && !now
+  }
+
+  /// Whether the app (or a helper process of it) has audio output running.
+  /// Nil when Core Audio lists none of its processes. Reads no audio.
+  nonisolated static func playsAudio(_ bundle: String, _ pid: pid_t) -> Bool? {
+    func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+      AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                 mElement: kAudioObjectPropertyElementMain)
+    }
+    func number(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+      var key = address(selector), value: UInt32 = 0, bytes = UInt32(MemoryLayout<UInt32>.size)
+      return AudioObjectGetPropertyData(id, &key, 0, nil, &bytes, &value) == noErr ? value : nil
+    }
+    func identifier(_ id: AudioObjectID) -> String {
+      var key = address(kAudioProcessPropertyBundleID), value: Unmanaged<CFString>?
+      var bytes = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+      guard AudioObjectGetPropertyData(id, &key, 0, nil, &bytes, &value) == noErr else { return "" }
+      return value?.takeRetainedValue() as String? ?? ""
+    }
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var key = address(kAudioHardwarePropertyProcessObjectList), bytes: UInt32 = 0
+    guard !bundle.isEmpty, AudioObjectGetPropertyDataSize(system, &key, 0, nil, &bytes) == noErr, bytes > 0 else { return nil }
+    var ids = [AudioObjectID](repeating: 0, count: Int(bytes) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(system, &key, 0, nil, &bytes, &ids) == noErr else { return nil }
+    let owned = ids.filter {
+      if number($0, kAudioProcessPropertyPID) == UInt32(pid) { return true }
+      let id = identifier($0)
+      return id == bundle || id.hasPrefix(bundle + ".")
+    }
+    let states = owned.compactMap { number($0, kAudioProcessPropertyIsRunningOutput) }
+    return states.isEmpty ? nil : states.contains { $0 != 0 }
   }
 
   nonisolated static func menu(_ pid: pid_t, names: Set<String>) -> [AXNode] {

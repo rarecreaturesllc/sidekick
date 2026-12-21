@@ -182,6 +182,19 @@ extension LiveNative {
     return (area, address)
   }
 
+  /// The window has a page that is loading, or one with no address yet.
+  nonisolated static func pageLoading(_ window: AXNode) -> Bool {
+    var loading = false
+    _ = try? Control.pageMatches(in: window, loading: true, area: { area in
+      loading = loading || area.attr(kAXElementBusyAttribute) as? Bool == true
+      return true
+    }) { raw in
+      loading = LiveControlQuery.webURL(raw) == nil
+      return true
+    }
+    return loading
+  }
+
   private struct Control: @unchecked Sendable {
     let node: AXNode
     let bounds: CGRect
@@ -511,9 +524,11 @@ extension LiveNative {
       throw Failure.denied("The control’s parent chain is too deep")
     }
 
-    func checkPage(_ tab: Tab?, in target: Target) throws {
+    /// A heavy page stays busy for seconds after its links work: only
+    /// typing (`settled`) waits for it to finish.
+    func checkPage(_ tab: Tab?, in target: Target, settled: Bool = true) throws {
       guard let web else { return }
-      guard web.attr(kAXElementBusyAttribute) as? Bool != true,
+      guard !settled || web.attr(kAXElementBusyAttribute) as? Bool != true,
         Self.document(web, target.window) == origin, LiveNative.sameTab(tab, in: target.window)
       else { throw Failure.denied("The active tab or page changed") }
     }
@@ -549,7 +564,7 @@ extension LiveNative {
       }
       guard fresh.bounds == bounds, bounds.contains(location), window.contains(location)
       else { throw Failure.denied("The control moved") }
-      try checkPage(tab, in: target)
+      try checkPage(tab, in: target, settled: query.focus)
       try target.check()
       try Task.checkCancellation()
       guard LivePointer.isAt(location) else { throw CancellationError() }
@@ -702,7 +717,7 @@ extension LiveNative {
             control.node.attr(kAXHiddenAttribute) as? Bool != true,
             Target.child(control.node, kAXWindowAttribute).map({ CFEqual($0.element, target.window.element) }) != false
           else { return false }
-          try control.checkPage(tab, in: target)
+          guard (try? control.checkPage(tab, in: target, settled: false)) != nil else { return false }
           return try target.ready()
         }
         return false

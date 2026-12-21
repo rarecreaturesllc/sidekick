@@ -195,6 +195,8 @@ extension LiveNative {
   /// Prefer activation of the existing verified window in that case.
   private func activateBrowser(_ app: LiveAppResolver.App, _ run: Run) async throws -> Bool {
     guard Self.browsers.contains(app.id), AXIsProcessTrusted() else { return false }
+    // Already in front with nothing on screen: activation would change nothing.
+    guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier != app.id else { return false }
     let instances = NSRunningApplication.runningApplications(withBundleIdentifier: app.id).filter {
       !$0.isTerminated && $0.activationPolicy == .regular && $0.bundleURL?.resolvingSymlinksInPath().path == app.url.path
     }
@@ -210,7 +212,6 @@ extension LiveNative {
     let accepted = LiveWindowActivation.request(browser)
     run.didDispatch()
     var sawBrowser = false
-    var sawDifferentWindow = false
     let active = try await Self.until(1500) {
       try run.require(browser, front: false)
       guard browser.isActive && NSWorkspace.shared.frontmostApplication == browser else { return false }
@@ -219,15 +220,12 @@ extension LiveNative {
         guard let focused = Target.focusedWindow(pid), Target.normal(focused, pid: pid) else { return nil }
         return CFEqual(focused.element, expected.element)
       }
-      if same == false { sawDifferentWindow = true }
       return same == true
     }
-    guard active else {
-      if !sawBrowser {
-        throw Failure.uncertain(accepted ? "The browser didn’t take focus" : "macOS couldn’t activate the existing browser")
-      }
-      throw Failure.uncertain(sawDifferentWindow ? "A different browser window took focus" :
-        "The browser didn’t expose its focused window")
+    // In front is what was asked. Another window of it having focus, or none
+    // reported, is for the next action's own window check.
+    guard active || sawBrowser else {
+      throw Failure.uncertain(accepted ? "The browser didn’t take focus" : "macOS couldn’t activate the existing browser")
     }
     try run.require(browser)
     run.verified = true
@@ -264,7 +262,8 @@ extension LiveNative {
     #endif
     let active = NSWorkspace.shared.frontmostApplication
     if resource == nil, active?.bundleIdentifier == app.id,
-      active?.bundleURL?.resolvingSymlinksInPath().path == app.url.path {
+      active?.bundleURL?.resolvingSymlinksInPath().path == app.url.path,
+      let pid = active?.processIdentifier, Self.covering(Self.screenWindows(), displays: Self.displays(), only: pid) > 0 {
       run.verified = true
       return
     }
@@ -283,7 +282,17 @@ extension LiveNative {
       try await Self.until(focusWait, test: { opened.isActive && NSWorkspace.shared.frontmostApplication == opened })
     else { throw Failure.uncertain(opened.isFinishedLaunching ? "The requested app didn’t take focus" : "The app is still launching") }
     try run.require(app.id)
-    guard let resource else { run.verified = true; return }
+    guard let resource else {
+      // Finder is always running: only a window shows that it opened.
+      let pid = opened.processIdentifier
+      if app.id == Self.finderID {
+        guard try await Self.until(1500, test: {
+          Self.covering(Self.screenWindows(), displays: Self.displays(), only: pid) > 0
+        }) else { throw Failure.uncertain("Finder is in front, but no Finder window opened") }
+      }
+      run.verified = true
+      return
+    }
     // A launch acknowledgment alone proves neither navigation nor the pane.
     // Avoid reading page contents, inferring success from a title substring,
     // or treating a redirect as proof of the requested URL.
@@ -297,34 +306,61 @@ extension LiveNative {
       ? FileManager.default.displayName(atPath: resource.path) : ""
     // The trace's stages split the open request (through focus) from the evidence wait.
     run.didDispatch()
-    run.verified = try await Self.until(web ? 1750 : 650) {
+    if web {
+      // The browser took the page and the focus. He may switch away while
+      // it loads: the visit is still judged by the browser's own window.
+      run.verified = try await Self.untilPage {
+        try run.require(opened, front: false)
+        return try await Self.background {
+          guard let window = Target.focusedWindow(pid), Target.normal(window, pid: pid) else { return .none }
+          // A visit is proved by the navigation, not by the page finishing: the
+          // window's page is on the requested site (https, www. and a front
+          // page redirect included), even while it is still loading. Never
+          // without a look first. A cold launch has none, and its restored
+          // windows may already show the site: only its front page counts then.
+          guard baseline, Self.showsSite(resource, in: window, stale: prior?.page, anyPage: !cold),
+                let current = Target.focusedWindow(pid) else { return Self.pageLoading(window) ? .loading : .none }
+          return CFEqual(current.element, window.element) && Target.normal(current, pid: pid) ? .proved : .none
+        }
+      }
+      return
+    }
+    run.verified = try await Self.until(650) {
       try run.require(app.id)
       guard opened.isActive, NSWorkspace.shared.frontmostApplication == opened
       else { throw Failure.uncertain("The destination app lost focus") }
       return try await Self.background {
         guard let window = Target.focusedWindow(pid), Target.normal(window, pid: pid) else { return false }
         if let pane { return window.title == pane }
-        if resource.isFileURL {
-          let document = window.attr(kAXDocumentAttribute) ?? window.attr(kAXURLAttribute)
-          if document != nil && (document as? String)?.isEmpty != true {
-            return Self.fileURL(document)?.resolvingSymlinksInPath().path == resource.resolvingSymlinksInPath().path
-          }
-          // macOS 27 Finder reads an empty AXDocument. Its window title is the
-          // folder's display name: proof only in a window that didn't already show it.
-          let same = prior?.window.map { CFEqual($0.element, window.element) } == true
-          return baseline && Self.openedFolder(name: folderName, title: window.title, before: same ? prior?.title : nil)
+        let document = window.attr(kAXDocumentAttribute) ?? window.attr(kAXURLAttribute)
+        if document != nil && (document as? String)?.isEmpty != true {
+          return Self.fileURL(document)?.resolvingSymlinksInPath().path == resource.resolvingSymlinksInPath().path
         }
-        // A visit is proved by the navigation, not by the page finishing: the
-        // window's page is on the requested site (https, www. and a front
-        // page redirect included), even while it is still loading. Never
-        // without a look first. A cold launch has none, and its restored
-        // windows may already show the site: only its front page counts then.
-        guard baseline, Self.showsSite(resource, in: window, stale: prior?.page, anyPage: !cold),
-              let current = Target.focusedWindow(pid) else { return false }
-        return CFEqual(current.element, window.element) && Target.normal(current, pid: pid)
+        // macOS 27 Finder reads an empty AXDocument. Its window title is the
+        // folder's display name: proof only in a window that didn't already show it.
+        let same = prior?.window.map { CFEqual($0.element, window.element) } == true
+        return baseline && Self.openedFolder(name: folderName, title: window.title, before: same ? prior?.title : nil)
       }
     }
-    if web && run.verified { try run.require(opened) }
+  }
+
+  enum PageEvidence { case proved, loading, none }
+  /// A page with no sign of loading gets this long to show; one that is
+  /// still loading gets `pageLimit`. Both end as soon as the page shows.
+  static let pageWait = 1750
+  static let pageLimit = 6000
+
+  static func untilPage(_ test: () async throws -> PageEvidence) async throws -> Bool {
+    let settled = ContinuousClock.now + .milliseconds(pageWait)
+    var proved = false
+    _ = try await until(pageLimit) {
+      switch try await test() {
+      case .proved: proved = true; return true
+      case .loading: return false
+      case .none: return ContinuousClock.now >= settled
+      }
+    }
+    return proved
   }
 
   /// The app's focused window before an open request, and the page in it
@@ -404,10 +440,28 @@ extension LiveNative {
         app.isActive, NSWorkspace.shared.frontmostApplication == app
       else { throw Failure.denied("The selected browser changed") }
       browser = resolved
+      // A new, blank tab is in front: use it, not another one beside it.
+      // Until something was sent, opening it as usual is still possible.
+      if try await blankTab(id, run) {
+        do { return try await search(.web, url.absoluteString, run, visiting: url) }
+        catch is Failure where !run.dispatched {}
+      }
     } else if let handler = await apps.defaultBrowser(for: url), Self.browsers.contains(handler.id) {
       browser = handler
     } else { throw Failure.unsupported("Open the browser you want to use first") }
     try await launch(browser, run, resource: url)
+  }
+
+  /// The front browser shows a new tab: no web page, and its own empty
+  /// address field has the focus. Anything less certain opens a tab as usual.
+  private func blankTab(_ id: String, _ run: Run) async throws -> Bool {
+    guard AXIsProcessTrusted(), let target = try? await front(run), target.id == id else { return false }
+    return try await Self.background {
+      guard let field = target.focus, Self.searchRole(.web, field), field.value?.isEmpty == true,
+        field.isSettable(kAXValueAttribute) else { return false }
+      return Self.pageAddress(in: target.window) == nil
+        && LiveControlQuery.webURL(target.window.attr(kAXDocumentAttribute)) == nil
+    }
   }
 
   func openFolder(_ path: String, _ run: Run) async throws {

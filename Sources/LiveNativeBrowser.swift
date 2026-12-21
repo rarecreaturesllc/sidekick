@@ -25,11 +25,26 @@ struct LiveTabStrip<ID: Hashable & Sendable>: Sendable {
     default: return false
     }
   }
+
+  /// Safari hides its tab bar while a window has a single tab. The bar
+  /// appears with the second tab and goes with the second to last.
+  static func confirms(_ op: LiveAction.Browser, before: Self?, after: Self?, hidden: Bool) -> Bool {
+    if let before, let after { return before.confirms(op, after: after) }
+    guard hidden else { return false }
+    switch op {
+    case .newTab: return before == nil && after?.tabs.count == 2 && after?.selected == after?.tabs.last
+    case .closeTab: return after == nil && before?.tabs.count == 2
+    default: return false
+    }
+  }
 }
 
 /// Safari's identifiers include transient layout and selection flags. Use
 /// just the component name to recognize the control, never as tab identity.
 enum LiveSafariTabs {
+  /// The window was read completely and shows no tab bar: it has one tab.
+  static let hidden = "Safari shows no tab bar"
+
   enum State { case on, off, unknown, invalid }
 
   static func marker(_ identifier: String, _ name: String) -> Bool {
@@ -127,8 +142,9 @@ extension LiveNative {
           guard !Task.isCancelled, ContinuousClock.now < deadline else { return nil }
           let node = Target.bounded(AXNode(peer))
           guard node.pid == pid, LiveSafariTabs.marker(node.identifier, "TabBar") else { continue }
-          stage("Safari tab bar hidden or ambiguous")
-          guard match == nil, node.role != "AXWebArea", node.attr(kAXHiddenAttribute) as? Bool != true else { return nil }
+          stage("Safari tab bar ambiguous")
+          guard match == nil, node.role != "AXWebArea" else { return nil }
+          if node.attr(kAXHiddenAttribute) as? Bool == true { stage(LiveSafariTabs.hidden); return nil }
           match = node
         }
         if let match {
@@ -164,6 +180,7 @@ extension LiveNative {
         pending.append(contentsOf: children.map(AXNode.init))
       }
     }
+    if safari && found == nil && index > 1 { stage(LiveSafariTabs.hidden) }
     return found
   }
 
@@ -224,6 +241,13 @@ extension LiveNative {
     }
     stage(controls.isEmpty ? "Empty tab bar" : "Ambiguous active tab")
     return LiveSafariTabs.resolve(controls, declared: declared)
+  }
+
+  /// The tab strip, and whether Safari shows none because of a single tab.
+  nonisolated static func tabBar(_ window: AXNode) -> (strip: LiveTabStrip<Tab>?, hidden: Bool, stage: String) {
+    var stage = "Tab bar unavailable"
+    let strip = tabs(window) { stage = $0 }
+    return (strip, strip == nil && stage == LiveSafariTabs.hidden, stage)
   }
 
   /// If we saw a selected tab, a missing or different selection cannot replace it.

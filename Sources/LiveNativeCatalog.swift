@@ -3,7 +3,7 @@
 enum LiveAppCatalog {
   static let protectedApps: Set<String> = [
     "com.apple.loginwindow", "com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent",
-    "com.apple.systempreferences", "com.apple.Passwords", "com.apple.keychainaccess",
+    "com.apple.Passwords", "com.apple.keychainaccess",
     "com.apple.CoreServicesUIAgent", "com.apple.installer", "com.apple.UserNotificationCenter",
   ]
   /// Native and planned actions share the same protected app boundary.

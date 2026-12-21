@@ -6,6 +6,9 @@ enum LiveRouter {
   /// Whether an app with this catalog name is running. Sidekick sets it;
   /// without it nothing is quit natively.
   nonisolated(unsafe) static var isRunning: (String) -> Bool = { _ in false }
+  /// Whether Spotify or Music is in front. `LiveNative` sets it; without it
+  /// "pause it" and a bare search keep their app-independent routes.
+  nonisolated(unsafe) static var playerInFront: () -> Bool = { false }
   static let sequenceLimit = 10
   static let inputLimit = 4096
   // Use the same credential vocabulary for quoted and unquoted web actions
@@ -403,6 +406,7 @@ enum LiveRouter {
     if let route = fixed[key] { return route }
     if let route = quitRoute(key) { return route }
     if let route = appWindowRoute(key) { return route }
+    if let route = playbackRoute(key) { return route }
     if draftRequest.matches(request) {
       guard let body = draftLiteral.match(request)?[1] else { return malformed }
       return checked(.insertDraft(unquote(body) ?? body))
@@ -438,7 +442,8 @@ enum LiveRouter {
     if let match = simple(key, raw: request) { return match }
     // Decline cancelled or scoped searches even when an earlier clause is not actionable.
     if embeddedSearch.matches(key),
-       cancelledSearch.matches(key) || scopedSearch.matches(key) || sensitiveQuery.matches(key) { return negative }
+       cancelledSearch.matches(key) || (scopedSearch.matches(key) && !playerFirst.matches(key))
+         || sensitiveQuery.matches(key) { return negative }
     // Match all clauses before returning any. Never let a typed payload turn into
     // another command, or apply a correction to a sub-clause.
     let pieces = compound.split(request) { clause, separator in
@@ -455,7 +460,8 @@ enum LiveRouter {
       let clause = normalized(piece)
       let literal = looksLikeLiteral(clause)
       if literal ? i != pieces.count - 1 : containsQuote(clause) { return malformed }
-      let command = literalStart.match(piece).map(insertion) ?? simple(clause, raw: piece, isClause: true)
+      let command = literalStart.match(piece).map(insertion) ?? closeIt(clause, after: actions.last)
+        ?? simple(clause, raw: piece, isClause: true)
       guard let command else { return namedControl.matches(key) ? malformed : .planner }
       switch command {
       case .actions(let part): actions += part
@@ -504,6 +510,7 @@ enum LiveRouter {
     // instead of asking the model for a pixel. Other choices may be tasks.
     if !isClause, let choice = namedChoice.match(key),
        case .actions(let actions) = controlRoute(choice, standalone: false) { return .actions(actions) }
+    if let route = browserScoped(key, raw: raw) { return route }
     if let route = parameterized(key, raw: raw) { return route }
     if let m = pane.match(key), let name = panes[m[1]] { return .actions([.settings(name)]) }
     if let m = folderPath.match(raw), !compound.matches(raw), !containsQuote(raw) {
@@ -819,7 +826,7 @@ private extension LiveRouter {
     return nil
   }
 
-  static let open = Pattern(#"^(?:open(?: up)?|launch|start(?: up)?|fire up|activate|bring up|pull up|go to|navigate to|take me (?:over )?to|get me back to|jump to|jump (?:back )?into|switch (?:me )?(?:over )?to|visit|show me|show|focus(?: on)?|bring to front|open up in finder|go into) (?:(?:the|my) )?(.+)$"#)
+  static let open = Pattern(#"^(?:open(?: up)?|launch|start(?: up)?|fire up|activate|bring up|pull up|go to|navigate to|take me (?:over )?to|get me back to|jump to|jump (?:back )?into|switch (?:me )?(?:over )?to|visit|show me|show|focus(?: on)?|bring to front|open up in finder|go into|re-?open) (?:(?:the|my) )?(.+?)(?: again| back up)?$"#)
   static let bring = Pattern(#"^(?:bring|move) (?:(?:the|my) )?(.+?) (?:to the front|to front|to the foreground|forward|up)$"#)
   static let getOpen = Pattern(#"^get (?:(?:the|my) )?(.+?) (?:open|running)$"#)
   static let activate = Pattern(#"^make (?:the )?(.+?) (?:the )?active (?:app|application)$"#)
@@ -847,6 +854,33 @@ private extension LiveRouter {
     return .actions([.quitApp(name)])
   }
 
+  /// Playback of the player in front: "it" is what it plays. With another
+  /// app in front the same words can mean a video there, for the planner.
+  static let playback = Pattern(
+    #"^(?:(pause|stop playing) (?:it|that|this|(?:(?:the|this|that|my) )?(?:track|song|music))|stop (?:(?:the|this|that|my) )?(?:music|song|track|playback)|stop playing|(unpause)(?: it| that| (?:the |this )?(?:music|song|track))?)$"#)
+  static let namedPlayback = Pattern(#"^(pause|stop|unpause|resume) (spotify|apple music)$"#)
+  static func playbackRoute(_ key: String) -> LiveRoute? {
+    if let match = namedPlayback.match(key), let name = applications[match[2]], isRunning(name),
+       !isRunning(name == "Spotify" ? "Music" : "Spotify") {
+      return .actions([.media(["pause", "stop"].contains(match[1]) ? .pause : .play)])
+    }
+    guard let match = playback.match(key), playerInFront() else { return nil }
+    return .actions([.media(match[2].isEmpty ? .pause : .play)])
+  }
+
+  /// "Close Finder" means its window: Finder itself is never quit.
+  static let finderWindow = Pattern(#"^close (?:the )?(?:mac )?finder(?: app)?$"#)
+
+  /// "Open a new tab and close it": only what the clause just before opened.
+  static func closeIt(_ clause: String, after last: LiveAction?) -> LiveRoute? {
+    guard ["close it", "close that", "close it again"].contains(clause) else { return nil }
+    switch last {
+    case .browser(.newTab): return .actions([.browser(.closeTab)])
+    case .openApp("Finder"), .window(.newWindow): return .actions([.window(.closeWindow)])
+    default: return nil
+    }
+  }
+
   static let appWindow = Pattern(
     #"^close (?:the |my )?(.+?)(?:['’]s)? (?:front |frontmost |current |active |open )?window$"#)
 
@@ -854,7 +888,7 @@ private extension LiveRouter {
   /// its front window, like "close this window" (the same review and window
   /// evidence). Not for protected apps, or an app that is not running.
   static func appWindowRoute(_ key: String) -> LiveRoute? {
-    guard let match = appWindow.match(key), let name = applications[match[1]],
+    guard let spoken = finderWindow.matches(key) ? "finder" : appWindow.match(key)?[1], let name = applications[spoken],
           !(LiveAppCatalog.identifiers[name.lowercased()] ?? []).contains(where: LiveAppCatalog.protectedApps.contains),
           isRunning(name) else { return nil }
     let actions: [LiveAction] = [.openApp(name), .window(.closeWindow)]
@@ -950,6 +984,11 @@ private extension LiveRouter {
       if let quoted = unquote(query) { return checked(.webSearch(quoted)) }
       // An app-scoped query must not silently leave the device. Preserve
       // explicit quoted literals and page searches handled above.
+      if let scope = appScope.match(query), !containsQuote(query), let app = applications[scope[2].lowercased()],
+         !cancelledSearch.matches(normalized(scope[1])), !sensitiveQuery.matches(scope[1]) {
+        if players.contains(app) { return .planner }
+        if case .actions(let search)? = searchPayload("search for " + scope[1]) { return .actions([.openApp(app)] + search) }
+      }
       let terms = normalized(query)
       guard !cancelledSearch.matches(terms), !scopedSearch.matches(terms) else { return negative }
       let remainder = searchTerms.replace(query, with: "term")
@@ -957,6 +996,8 @@ private extension LiveRouter {
         return separator.localizedCaseInsensitiveContains("then") ? nil : malformed
       }
       guard !condition.matches(remainder), !followup.matches(remainder), !containsQuote(query) else { return malformed }
+      // With a player in front, "search for Radiohead" means its own search.
+      if playerInFront(), query == m[1], unscopedSearch.matches(raw), !sensitiveQuery.matches(query) { return .planner }
       return checked(.webSearch(query))
     }
     return nil
@@ -975,6 +1016,53 @@ private extension LiveRouter {
     "xlsx", "ppt", "pptx", "pages", "numbers", "key", "html", "css", "js", "plist", "log", "webloc", "url",
     "exe", "bat", "zsh", "bash", "keychain", "p12", "pem", "env", "bak", "sql", "db", "jar", "rb", "rtf"
   ]
+  static let players: Set<String> = ["Spotify", "Music", "Podcasts", "TV"]
+  private static func names(where test: (String) -> Bool) -> String {
+    applications.filter { test($0.value) }.keys.sorted().map(NSRegularExpression.escapedPattern).joined(separator: "|")
+  }
+  static let appScope = Pattern("^(.+) (?:in|on|using|with) (?:the )?(\(names { players.contains($0) || browsers.contains($0) }))(?: app)?[.!?]?$")
+  static let playerFirst = Pattern("^(?:in|on|using) (?:the )?(?:\(names(where: players.contains)))(?: app)?,? ")
+  static let unscopedSearch = Pattern(#"^(?:search for|look up) "#)
+
+  /// "Open a new tab in Safari", "go to cnbc.com in Chrome": that browser
+  /// first, then the one tab, page or address command.
+  static let inBrowser = Pattern("^(.+) (?:in|on|using|with) (?:the )?(\(names(where: browsers.contains)))(?: app| browser)?[.!?]?$")
+  static func browserScoped(_ key: String, raw: String) -> LiveRoute? {
+    guard let match = inBrowser.match(strippedPayload(raw)), !compound.matches(match[1]), !containsQuote(match[1]),
+          let app = applications[match[2].lowercased()] else { return nil }
+    let body = normalized(match[1])
+    guard case .actions(let actions)? = fixed[body] ?? parameterized(body, raw: match[1]), actions.count == 1 else { return nil }
+    switch actions[0] {
+    case .browser, .url: return .actions([.openApp(app)] + actions)
+    default: return nil
+    }
+  }
+
+  /// Well-known sites people name without an address. Whole names only.
+  static let sites = [
+    "cnbc": "cnbc.com", "hgtv": "hgtv.com", "ign": "ign.com", "cnn": "cnn.com", "espn": "espn.com", "bbc": "bbc.com",
+    "youtube": "youtube.com", "reddit": "reddit.com", "wikipedia": "wikipedia.org", "amazon": "amazon.com",
+    "ebay": "ebay.com", "github": "github.com", "google": "google.com", "netflix": "netflix.com"
+  ]
+  /// Casual verbs: only a real address or a named site is taken. Anything
+  /// else ("pull up report.pdf") keeps its own route. A bare "open <name>"
+  /// may be an installed app, so there the name needs "website".
+  static let visit = Pattern(
+    #"^(open(?: up)?|visit|go(?: over)? to|navigate to|take me to|browse to|pull up|bring up|show me|head(?: over)? to|load(?: up)?) (?:the )?(.+?)( (?:website|web site|site|home ?page))?$"#)
+  static let spelledLetters = Pattern(#"^(?:[a-z][. ]+){2,}[a-z]\.?(?= dot |$|\.[a-z]{2,}$)"#)
+  static func visitRoute(_ text: String) -> LiveRoute? {
+    guard let match = visit.match(text) else { return nil }
+    var place = match[2]
+    if let letters = spelledLetters.match(place)?[0] {
+      place = letters.filter(\.isLetter) + place.dropFirst(letters.count)
+    }
+    place = place.replacingOccurrences(of: " dot ", with: ".", options: .caseInsensitive)
+    if place.contains(".") { return webURL(place).map { .actions([.url($0)]) } }
+    guard !match[1].lowercased().hasPrefix("open") || !match[3].isEmpty, let host = sites[place.lowercased()],
+          let url = webURL(host) else { return nil }
+    return .actions([.url(url)])
+  }
+
   static let spokenDomain = Pattern(#"^(?:open|visit|go to|navigate to|take me to|browse to) ((?:[a-z0-9-]+ dot )+[a-z]{2,12})$"#)
 
   static func parameterized(_ key: String, raw: String) -> LiveRoute? {
@@ -991,6 +1079,7 @@ private extension LiveRouter {
         return malformed
       }
     }
+    if let route = visitRoute(stripped) { return route }
     if let leading = clientFirst.match(stripped), conversationWord.matches(leading[2]) {
       guard !compound.matches(leading[2]) else { return malformed }
       return conversationRoute(leading[2], leading: leading[1]) ?? malformed
