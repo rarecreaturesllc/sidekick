@@ -340,6 +340,7 @@ import SwiftUI
   private static let screenWait: Double = 4
   /// `front`: the app in front when the request arrived (never Sidekick).
   private var queue: [(text: String, id: UUID, spoken: Bool, front: pid_t?)] = []
+  var requestIsWaiting: Bool { !queue.isEmpty }
   /// The app in front when the request the planner works on arrived: the
   /// app its destructive keys are bound to when it names none.
   private var requestFront: pid_t?

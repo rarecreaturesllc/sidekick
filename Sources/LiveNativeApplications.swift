@@ -309,7 +309,7 @@ extension LiveNative {
     if web {
       // The browser took the page and the focus. He may switch away while
       // it loads: the visit is still judged by the browser's own window.
-      let page = try await Self.untilPage(moveOn: moreSteps) {
+      let page = try await Self.untilPage(moveOn: { moreSteps || requestWaiting() }) {
         try run.require(opened, front: false)
         return try await Self.background {
           guard let window = Target.focusedWindow(pid), Target.normal(window, pid: pid) else { return .none }
@@ -355,14 +355,14 @@ extension LiveNative {
   static let pageLimit = 6000
 
   /// `moveOn`: another step waits, so a page under way gets no more than `pageWait`.
-  static func untilPage(moveOn: Bool = false, _ test: () async throws -> PageEvidence) async throws -> PageEvidence {
+  static func untilPage(moveOn: () -> Bool = { false }, _ test: () async throws -> PageEvidence) async throws -> PageEvidence {
     let settled = ContinuousClock.now + .milliseconds(pageWait)
     var last = PageEvidence.none
     _ = try await until(pageLimit) {
       last = try await test()
       switch last {
       case .proved: return true
-      case .loading: return moveOn && ContinuousClock.now >= settled
+      case .loading: return moveOn() && ContinuousClock.now >= settled
       case .none: return ContinuousClock.now >= settled
       }
     }

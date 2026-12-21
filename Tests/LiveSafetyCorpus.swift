@@ -64,10 +64,17 @@ import Foundation
     }
     for verb in ["search for", "Google", "look up", "web search for", "search online for"] {
       for tail in [", never mind", " NEVerMind!", " — scratch that", ", don't search",
-                   " in Notes", " inside my Mail app", " on Spotify", " using Finder",
+                   " in Notes", " inside my Mail app", " using Finder",
                    " in this document", " in the current window"] {
         mustClarify("\(verb) Blue\(tail)")
         mustClarify("Open Safari then \(verb) Blue\(tail)")
+      }
+      // Spotify has its own search. A web search "on Spotify" is still unclear.
+      if ["search for", "look up"].contains(verb) {
+        expect(LiveRouter.route("\(verb) Blue on Spotify") == .actions([.url(URL(string: "spotify:search:Blue")!)]),
+               "Spotify search needs no question: \(verb)")
+      } else {
+        mustClarify("\(verb) Blue on Spotify")
       }
       expect(LiveRouter.route("\(verb) \"Blue in Notes\"") == .actions([.webSearch("Blue in Notes")]), "Literal scope")
     }

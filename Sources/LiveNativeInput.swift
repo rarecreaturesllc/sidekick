@@ -438,7 +438,7 @@ extension LiveNative {
           && field.value == query && (try? input.ready(field: true)) == true
       }
       // Proof: the same tab shows another page, for this address or these words.
-      let shown = try await Self.untilPage(moveOn: moreSteps) {
+      let shown = try await Self.untilPage(moveOn: { moreSteps || requestWaiting() }) {
         try await Self.background {
           // A new window can still be building its page: its address field already names the site.
           let headed = { visiting.map { Self.heading(to: $0, in: target.window) } ?? false }

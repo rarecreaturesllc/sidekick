@@ -68,6 +68,8 @@ struct LiveNativeResult: Sendable {
 
   /// Another step of the same request waits behind this one (Live sets it).
   var moreSteps = false
+  /// A request the user has made since is waiting for this one.
+  var requestWaiting: () -> Bool = { false }
   /// The last action opened or searched Spotify. Playback and volume keep it.
   private var lastInSpotify = false
   nonisolated static func inSpotify(_ action: LiveAction, before: Bool) -> Bool {

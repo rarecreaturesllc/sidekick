@@ -652,6 +652,7 @@ extension LiveController {
         case .project, .conversation, .newConversation:
           result = await navigate(action, target: target, allowed: allowed)
         default:
+          native.requestWaiting = { [weak self] in self?.requestIsWaiting == true }
           native.moreSteps = index + 1 < actions.count || handOff != nil
           result = await native.execute(action, binding: binding, pasteGeneration: approvedPaste, allowed: allowed)
           native.moreSteps = false
