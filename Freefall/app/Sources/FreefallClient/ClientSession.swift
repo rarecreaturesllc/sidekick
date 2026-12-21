@@ -133,8 +133,9 @@ public struct SessionEvents {
     public var reviewReturn: ((ConfirmRequest, @escaping ((() -> Bool)?) -> Void) -> Void)?
     public var cancelReturn: (() -> Void)?
     public var emergencyStop: () -> Void = {}
-    /// Yield mode: true once a command has waited `yieldLimit` for the user
-    /// to pause (shown as "Waiting for you to pause"), false when one runs.
+    /// Yield mode: true once a command has waited `yieldNotice` for the user
+    /// to pause (shown as "Waiting for you to pause"), false when one goes
+    /// ahead or the run ends.
     public var yielding: (Bool) -> Void = { _ in }
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
@@ -200,7 +201,7 @@ public final class ClientSession {
     /// Under dispatchLock (the executor's guards read it).
     private var _abandoned: String?
     func yielded(_ id: String) -> Bool { dispatchLock.withLock { _abandoned == id } }
-    /// The command waiting for the user to pause, and since when.
+    /// The wait for the user to pause, while there is one, and since when.
     private var hold: (id: UUID, since: Double)?
     private var yieldShown = false
     private var pendingYield: UUID?
@@ -208,6 +209,14 @@ public final class ClientSession {
     var yieldIdle = 0.5
     /// Longest a command waits; then it goes back to the brain unrun.
     var yieldLimit = 15.0
+    /// Seconds a command waits before the wait is shown.
+    var yieldNotice = 1.0
+    /// Seconds after a command arrived in which it may act. The brain gives
+    /// up on an answer after 30 s (dispatch.py) and may plan something else:
+    /// nothing is posted for the old line by then.
+    var postLimit = 25.0
+    /// When each unfinished command arrived (session clock).
+    private var receivedAt: [String: Double] = [:]
     /// Error of a command that posted nothing because the user was active.
     public static let userActive = "user_active"
     /// Error of a command the user interrupted after it posted part of its input.
@@ -1387,6 +1396,7 @@ public final class ClientSession {
                     events.log("cmd \(cmd.cmd_id): delivered again, not run")
                     return false
                 }
+                for cmd in fresh { receivedAt[cmd.cmd_id] = clock.now() }
                 queue += fresh.map { var w = $0; if w.frame_seq == nil { w.frame_seq = c.frame_seq }; return w }
                 pump()
             }
@@ -1410,6 +1420,7 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if t.state == "done" || t.state == "stopped", hold == nil { endHold() }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -2166,15 +2177,17 @@ public final class ClientSession {
 
     private func dispatchInput(_ cmd: WireCommand, _ command: Command, backend: Executor,
                                mapping: Mapping?, ticket: UUID, entry: ElementEntry<AXNode>? = nil,
-                               verifyReturn: (() -> Bool)? = nil, yieldingSince: Double? = nil) {
-        let started = yieldingSince ?? clock.now()
+                               verifyReturn: (() -> Bool)? = nil, since: Double? = nil) {
+        // The first try's time, kept through every wait and retry.
+        let started = since ?? clock.now()
+        let deadline = (receivedAt[cmd.cmd_id] ?? started) + postLimit
         // Once per command: a revalidated one that lost its sample again fails below.
         if frameCheck(cmd.frame_seq, command, mapping, id: cmd.cmd_id) == .unsampled,
            dispatchLock.withLock({ revalidated != cmd.cmd_id }) {
             let now = clock.now()
             awaitSample(cmd, command, since: now, deadline: now + sampleWait) { [weak self] in
                 self?.dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket,
-                                    entry: entry, verifyReturn: verifyReturn, yieldingSince: yieldingSince)
+                                    entry: entry, verifyReturn: verifyReturn, since: started)
             }
             return
         }
@@ -2195,12 +2208,12 @@ public final class ClientSession {
             case .run:
                 endHold()
             case .refuse:
+                endHold()
                 finish(cmd, ExecOutcome(ok: false, error: Self.userActive, via: "none"))
                 return
             case .wait(let seconds):
                 let now = clock.now()
-                let since = hold?.since ?? yieldingSince ?? now
-                guard now - since < yieldLimit else {
+                guard now - started < yieldLimit else {
                     // Still busy: say so, and give the line back unrun. The
                     // brain looks again and sends the next one, which waits too.
                     if !yieldShown { yieldShown = true; events.yielding(true) }
@@ -2208,12 +2221,14 @@ public final class ClientSession {
                     return
                 }
                 let id = UUID()
+                let since = hold?.since ?? now
                 hold = (id, since)
+                if !yieldShown, now - since >= yieldNotice { yieldShown = true; events.yielding(true) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + max(0.02, seconds)) { [weak self] in
                     guard let self, self.hold?.id == id, self.generation == ticket,
                           self.inFlight?.cmd_id == cmd.cmd_id else { return }
                     self.dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket,
-                                       entry: entry, verifyReturn: verifyReturn, yieldingSince: yieldingSince)
+                                       entry: entry, verifyReturn: verifyReturn, since: started)
                 }
                 return
             }
@@ -2227,7 +2242,7 @@ public final class ClientSession {
         if verifyReturn == nil, entry == nil, Self.drivesInput(command) {
             again = { [weak self] in
                 self?.dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket,
-                                    yieldingSince: started)
+                                    since: started)
             }
         }
         let waitAgain: () -> (() -> Void)? = { [weak self] in
@@ -2236,10 +2251,21 @@ public final class ClientSession {
         }
         let run: (Executor.DriveTarget?) -> Void = { [weak self] target in
             guard let self, self.generation == ticket else { return }
-            // Yield mode: the user's input abandons the command before its next event.
-            let live = { self.generation == ticket && !self.yielded(cmd.cmd_id) }
-            if !live() {
+            // Yield mode: the user's input abandons the command before its
+            // next event. In every mode, so does its deadline.
+            let inTime = { self.clock.now() < deadline }
+            let live = { self.generation == ticket && !self.yielded(cmd.cmd_id) && inTime() }
+            if self.yielded(cmd.cmd_id) {
                 DispatchQueue.main.async { self.yieldResult(cmd, ticket: ticket, posted: 0, nil, again: waitAgain()) }
+                return
+            }
+            var acts = Self.drivesInput(command)
+            if case .open = command { acts = true }
+            if acts, !inTime() {
+                DispatchQueue.main.async {
+                    guard self.generation == ticket else { return }
+                    self.finish(cmd, self.staleOutcome(cmd, "deadline"))
+                }
                 return
             }
             // Installed only on the serial executor for this one command,
@@ -2258,7 +2284,7 @@ public final class ClientSession {
                 let why = backend.notStillAt(pinned)
                 return part(why == nil, "guard:" + (why ?? ""))
             }
-            let stillLive = { part(live(), "guard:user_active") }
+            let stillLive = { part(live(), inTime() ? "guard:user_active" : "guard:deadline") }
             if let verifyReturn {
                 backend.approachGuard = {
                     part(backend.held.isEmpty, "guard:keys_held") && part(verifyReturn(), "guard:return_target")
@@ -2294,8 +2320,9 @@ public final class ClientSession {
                 backend.screenGuard = {
                     keysBound() && self.validFrame(cmd.frame_seq, command, mapping, id: cmd.cmd_id) && live()
                 }
-            } else if self.config.yieldsToUser {
-                // User input mid-command abandons it: stop before the next key or press.
+            } else {
+                // User input mid-command, or its deadline, abandons it: stop
+                // before the next key or press.
                 backend.screenGuard = live
             }
             defer { backend.approachGuard = nil; backend.screenGuard = nil }
@@ -2438,6 +2465,9 @@ public final class ClientSession {
 
     func finish(_ cmd: WireCommand, _ out: ExecOutcome) {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
+        receivedAt[cmd.cmd_id] = nil
+        // Given back to a busy user, the wait goes on with the next line.
+        if out.error != Self.userActive { endHold() }
         let abandoned = dispatchLock.withLock {
             defer { _abandoned = nil }
             return _abandoned == cmd.cmd_id
@@ -2541,6 +2571,7 @@ public final class ClientSession {
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
+        receivedAt.removeAll()
         cancelReturn()
         insertPending = false
         if scope == .escape {
