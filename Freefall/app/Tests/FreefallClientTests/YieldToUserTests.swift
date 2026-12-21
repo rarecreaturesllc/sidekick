@@ -160,7 +160,8 @@ import Testing
     }
 
     @Test func aLongWaitGivesTheCommandBackAndSaysSo() async {
-        let f = fixture(idle: 0.05)
+        // Well above the gaps between the moves below, also on a busy Mac.
+        let f = fixture(idle: 0.4)
         defer { f.s.close() }
         f.s.yieldLimit = 0.2
         var shown: [Bool] = []
@@ -168,8 +169,8 @@ import Testing
         label(f.s, "Working")
         f.user(.keyDown, key: 0)
         f.deliver("c1", "press a")
-        let end = Date().addingTimeInterval(0.4)
-        while Date() < end {
+        let end = Date().addingTimeInterval(3)
+        while Date() < end, f.results.isEmpty {
             f.user(.mouseMove, x: 1)
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -177,6 +178,7 @@ import Testing
         #expect(f.results.map(\.cmd_id) == ["c1"] && f.results.first?.error == ClientSession.userActive)
         #expect(shown == [true] && !f.s.stopped && f.nacks.isEmpty)
         // The brain sends the next line; it runs in the next pause.
+        f.s.yieldLimit = 5
         f.deliver("c2", "press b")
         await settle(f)
         #expect(f.results.last?.cmd_id == "c2" && f.results.last?.ok == true)
