@@ -87,6 +87,7 @@ import Testing
         // unless a test says otherwise.
         s.focusedPID = { [unowned s] in s.frontApp()?.pid }
         s.focusedWindow = { _ in { true } }
+        s.keyTarget = { _ in nil }
         return Fixture(s: s, source: source, sent: sent, poster: poster, done: done, capturer: capturer)
     }
 
@@ -160,6 +161,99 @@ import Testing
         // The reasons stay local: nothing sent carries them.
         let wire = f.sent.value.compactMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) }
         #expect(!wire.contains { $0.contains("frame_age") || $0.contains("region_changed") })
+    }
+
+    /// The changed cells of these boxes (frame pixels) and the rectangle around them.
+    static func cells(_ boxes: [CGRect]) -> (rect: [Int], mask: ChangeMask) {
+        var mask = ChangeMask(cols: FrameGate.cols, rows: FrameGate.rows, width: 400, height: 250)
+        for b in boxes { mask.set(x0: b.minX, y0: b.minY, x1: b.maxX, y1: b.maxY) }
+        let all = boxes.dropFirst().reduce(boxes[0]) { $0.union($1) }
+        return ([Int(all.minX), Int(all.minY), Int(all.width), Int(all.height)], mask)
+    }
+
+    /// Text planned during a stall runs when only the caret, an ad in the
+    /// window away from the field, or another window changed; not when a
+    /// dialog was drawn in the window, a sheet or window came over it, the
+    /// focus moved or another app came forward.
+    @Test func textAfterAStallJudgesOnlyItsWindowAndField() async throws {
+        let window = CGRect(x: 0, y: 0, width: 300, height: 250), field = CGRect(x: 10, y: 200, width: 200, height: 20)
+        let caret = CGRect(x: 40, y: 202, width: 1, height: 14)
+        let ad = CGRect(x: 200, y: 10, width: 90, height: 60), otherWindow = CGRect(x: 310, y: 0, width: 90, height: 250)
+        let cases: [(name: String, boxes: [CGRect], problem: String?, switches: Bool, why: String?)] = [
+            ("caret", [caret], nil, false, nil),
+            ("ad in another window", [caret, otherWindow], nil, false, nil),
+            ("ad in the window", [caret, ad], nil, false, nil),
+            ("dialog in the page", [CGRect(x: 60, y: 60, width: 180, height: 100)], nil, false, "region_changed"),
+            ("dimmed page", [window], nil, false, "region_changed"),
+            ("over the field", [CGRect(x: 60, y: 190, width: 100, height: 30)], nil, false, "region_changed"),
+            ("sheet", [caret], "window_changed", false, "window_changed"),
+            ("focus", [caret], "focus_moved", false, "focus_moved"),
+            ("front app", [caret], nil, true, "front_changed"),
+        ]
+        for c in cases {
+            let f = try fixture()
+            defer { f.s.close() }
+            let front = Box<pid_t>(4242), problem = Box<String?>(nil), asked = Box(0)
+            f.s.frontApp = { FrontApp(pid: front.value, bundle: "test.front") }
+            f.s.keyTarget = { _ in KeyTarget(window: window, field: field) {
+                #expect(!Thread.isMainThread)
+                asked.value += 1
+                return problem.value
+            } }
+            f.s.sampleWait = 5
+            f.s.softSampleAge = 5
+            f.frame(1, changed: [0, 0, 400, 250])
+            try await Task.sleep(for: .milliseconds(250))
+            f.deliver("t", "type \"hello\"", frame: 1)
+            problem.value = c.problem
+            if c.switches { front.value = 77 }
+            let change = Self.cells(c.boxes)
+            f.frame(2, changed: change.rect, mask: change.mask)
+            f.s.freshFor = 10  // the stall is over: only the changes decide now
+            let r = await waitFor(f, "t", timeout: 10)
+            #expect(r?.ok == (c.why == nil) && (c.why == nil || r?.error == "stale_target"), "\(c.name): \(f.note("t"))")
+            if let why = c.why { #expect(f.note("t").hasPrefix(why), "\(c.name): \(f.note("t"))") }
+            #expect(f.poster.log.isEmpty == (c.why != nil), "\(c.name)")
+            #expect(asked.value == (c.why == "region_changed" ? 0 : 1), "\(c.name)")
+        }
+    }
+
+    /// Close, quit and delete keys still need an unchanged screen, and so
+    /// does a frame whose window and field were not read.
+    @Test func destructiveKeysAndUnknownFieldsStillNeedAnUnchangedScreen() async throws {
+        for (line, known) in [("press cmd+w", true), ("type \"hello\"", false)] {
+            let f = try fixture()
+            defer { f.s.close() }
+            if known { f.s.keyTarget = { _ in KeyTarget(window: CGRect(x: 0, y: 0, width: 300, height: 250), field: nil) { nil } } }
+            f.s.sampleWait = 5
+            f.s.softSampleAge = 5
+            f.frame(1, changed: [0, 0, 400, 250])
+            try await Task.sleep(for: .milliseconds(250))
+            f.deliver("k", line, frame: 1)
+            f.frame(2, changed: [40, 202, 1, 14])
+            f.s.freshFor = 10  // the stall is over: only the changes decide now
+            #expect(await waitFor(f, "k", timeout: 10)?.error == "stale_target")
+            #expect(f.note("k").hasPrefix("region_changed") && f.poster.log.isEmpty, "\(line): \(f.note("k"))")
+        }
+    }
+
+    /// A new window over the front window is found by its number; windows
+    /// that were there, beside it, behind it or our own do not count.
+    @Test func aWindowNewlyOverTheFrontWindowIsFound() {
+        func w(_ id: Int, _ pid: pid_t, _ r: CGRect, alpha: Double = 1) -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid, kCGWindowAlpha as String: alpha,
+             kCGWindowLayer as String: 0,
+             kCGWindowBounds as String: ["X": r.minX, "Y": r.minY, "Width": r.width, "Height": r.height] as [String: CGFloat]]
+        }
+        let frame = CGRect(x: 0, y: 0, width: 300, height: 250), inside = CGRect(x: 50, y: 50, width: 80, height: 80)
+        func over(_ list: [[String: Any]]) -> Set<Int>? {
+            KeyTarget.Shown.find(list, pid: 9, frame: frame, excluding: 1, path: { _ in nil })?.over
+        }
+        let front = w(10, 9, frame)
+        #expect(over([w(11, 5, inside), front, w(12, 6, inside)]) == [11])
+        #expect(over([w(13, 9, inside), front]) == [13])  // the app's own new dialog
+        #expect(over([w(14, 1, inside), w(15, 5, inside, alpha: 0), w(16, 5, CGRect(x: 400, y: 0, width: 50, height: 50)), front]) == [])
+        #expect(over([w(10, 9, frame.offsetBy(dx: 40, dy: 0))]) == nil)  // moved
     }
 
     /// Each hard condition names itself.

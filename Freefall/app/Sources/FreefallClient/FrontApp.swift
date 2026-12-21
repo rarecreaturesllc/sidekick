@@ -83,6 +83,87 @@ extension FrontApp {
     }
 }
 
+/// Where keys and text go in the front app: its focused window and the
+/// element with keyboard focus there, both read when a frame went out.
+public struct KeyTarget {
+    /// Quartz global points. `field` is nil when the element has no frame.
+    public var window: CGRect
+    public var field: CGRect?
+    /// Why the keys would no longer land there (a code for diagnostics), or
+    /// nil: the same window at the same place, with no sheet and no window
+    /// newly over it, and the same element focused. Never on the main thread.
+    public var problem: () -> String?
+
+    public init(window: CGRect, field: CGRect?, problem: @escaping () -> String?) {
+        self.window = window
+        self.field = field
+        self.problem = problem
+    }
+
+    /// Nil when the app cannot say, or its window is not on screen.
+    public static func read(pid: pid_t) -> KeyTarget? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        func focused(_ name: String) -> AXUIElement? {
+            guard case .value(let el) = SecureFieldMask.element(app, name) else { return nil }
+            AXUIElementSetMessagingTimeout(el, 0.1)
+            return el
+        }
+        func rect(_ el: AXUIElement) -> CGRect? {
+            guard case .value(let r) = SecureFieldMask.frame(el), r.width > 0, r.height > 0 else { return nil }
+            return r
+        }
+        guard let clear = FrontApp.focusedWindow(pid: pid),
+              let window = focused(kAXFocusedWindowAttribute), let frame = rect(window),
+              let element = focused(kAXFocusedUIElementAttribute),
+              let shown = Shown.now(pid: pid, frame: frame) else { return nil }
+        let held = WindowRef(element)
+        return KeyTarget(window: frame, field: rect(element)) {
+            guard clear() else { return "window_changed" }
+            guard let now = Shown.now(pid: pid, frame: frame), now.id == shown.id else { return "window_moved" }
+            guard now.over.isSubset(of: shown.over) else { return "window_covered" }
+            guard let element = focused(kAXFocusedUIElementAttribute), CFEqual(element, held.window) else { return "focus_moved" }
+            return nil
+        }
+    }
+
+    /// The app's window at `frame` on screen, and the windows over it.
+    struct Shown: Equatable {
+        var id: Int
+        var over: Set<Int>
+
+        static func now(pid: pid_t, frame: CGRect) -> Shown? {
+            let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            return find(info as? [[String: Any]] ?? [], pid: pid, frame: frame, excluding: getpid(), menuBars: SecureFieldMask.MenuBars.shared.current)
+        }
+
+        /// `windows`: CGWindowList order, front to back. Skipped, as in
+        /// `SecureFieldMask.frontIsOnTop`: our own windows, invisible ones,
+        /// menu bar items and system windows that never take the keyboard.
+        static func find(_ windows: [[String: Any]], pid: pid_t, frame: CGRect, excluding own: pid_t, menuBars: [CGRect] = [],
+                         path: (pid_t) -> String? = SecureFieldMask.processPath) -> Shown? {
+            var over = Set<Int>()
+            for w in windows {
+                guard let owner = w[kCGWindowOwnerPID as String] as? pid_t, owner != own,
+                      let id = w[kCGWindowNumber as String] as? Int else { continue }
+                if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
+                guard let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+                let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+                guard r.width > 1, r.height > 1 else { continue }
+                if owner == pid, abs(r.minX - frame.minX) <= 1, abs(r.minY - frame.minY) <= 1,
+                   abs(r.width - frame.width) <= 1, abs(r.height - frame.height) <= 1 {
+                    return Shown(id: id, over: over)
+                }
+                guard r.intersects(frame) else { continue }
+                if SecureFieldMask.isSystemNonFocusOwner(name: w[kCGWindowOwnerName as String] as? String, pid: owner, path: path) { continue }
+                if SecureFieldMask.isStatusItem(layer: w[kCGWindowLayer as String] as? Int, rect: r, menuBars: menuBars) { continue }
+                over.insert(id)
+            }
+            return nil
+        }
+    }
+}
+
 /// An Accessibility window element kept for a later comparison.
 private final class WindowRef: @unchecked Sendable {
     let window: AXUIElement
