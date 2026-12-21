@@ -124,18 +124,29 @@ extension LiveController {
 
   /// Never post while the user is using the mouse or keyboard: wait until
   /// they pause for `LiveGuard.pauseIdle`, until `deadline` (by default
-  /// `LiveGuard.pauseLimit` from now). False when the wait ran out (then
-  /// "Waiting for you to pause" shows), the operation changed or was cancelled.
+  /// `LiveGuard.pauseLimit` from now). After `LiveGuard.pauseNotice`
+  /// "Waiting for you to pause" shows, until the step goes ahead. False when
+  /// the wait ran out (it still shows), the operation changed or was cancelled.
   func waitForUserPause(_ id: UUID, until deadline: ContinuousClock.Instant? = nil) async -> Bool {
     let deadline = deadline ?? ContinuousClock.now + .seconds(LiveGuard.pauseLimit)
+    let notice = ContinuousClock.now + .seconds(LiveGuard.pauseNotice)
+    var shown: (status: String, action: String)?
     while operationID == id, !Task.isCancelled {
       let idle = guardrail.userIdle
-      if idle >= LiveGuard.pauseIdle { return true }
-      guard ContinuousClock.now < deadline else {
+      if idle >= LiveGuard.pauseIdle {
+        if let shown {
+          if status == LiveGuard.waitingForPause { status = shown.status }
+          if actionHint == LiveGuard.waitingForPause { showAction(shown.action) }
+        }
+        return true
+      }
+      let now = ContinuousClock.now
+      if shown == nil, now >= notice || now >= deadline {
+        shown = (status, actionHint)
         status = LiveGuard.waitingForPause
         showAction(LiveGuard.waitingForPause)
-        return false
       }
+      guard now < deadline else { return false }
       do { try await Task.sleep(for: .seconds(max(0.02, LiveGuard.pauseIdle - idle))) } catch { return false }
     }
     return false
@@ -517,7 +528,7 @@ extension LiveController {
               NSWorkspace.shared.frontmostApplication == target, allowed(target.bundleIdentifier),
               !LiveNative.protectedApps.contains(target.bundleIdentifier ?? "") else {
           // Switching apps waits for the user's pause (restoreDesktop).
-          if guardrail.userActive && operationID == id {
+          if status == LiveGuard.waitingForPause && operationID == id {
             completeTurn(id, outcome: "User active", message: LiveGuard.unfinishedWhileActive)
           } else {
             completeTurn(id, outcome: "Target unavailable", message: "Keep the intended app and window in front.")
@@ -542,6 +553,16 @@ extension LiveController {
       }
       // No prompt: the owner asked for it. An action with no spoken undo first
       // shows what it is about to do for a moment; "stop" or Esc cancels it.
+      // It acts on the window in front now, not one he moves to meanwhile.
+      var window: LiveNative.Binding?
+      if action.descriptor.risk == .sensitive, action.needsForeground, action.notice != nil || guardrail.userActive {
+        window = await native.bindFront()
+        guard operationID == id, !Task.isCancelled else { return }
+        guard action.notice == nil || window?.pid == target?.processIdentifier else {
+          completeTurn(id, outcome: "No stable target", message: "Focus the exact item or text field first.")
+          return
+        }
+      }
       var noticeShown: Double?
       if let notice = action.notice, LiveGuard.noticeSeconds > 0 {
         showAction(notice)
@@ -580,6 +601,13 @@ extension LiveController {
             completeTurn(id, outcome: sensitive ? "No stable target" : "Target changed",
                          message: sensitive ? "Focus the exact item or text field first." : "Check the focused window or selection.")
             return
+          }
+          if sensitive, let binding {
+            if let window, !window.sameWindow(as: binding) {
+              completeTurn(id, outcome: "Window changed", message: "A different window is in front now, so nothing was done. Say it again.")
+              return
+            }
+            window = binding
           }
         }
         guard validDrive(id) else { completeTurn(id, outcome: "Suspended", message: "Live paused."); return }

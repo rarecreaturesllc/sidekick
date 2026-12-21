@@ -171,7 +171,9 @@ struct LivePerformance: Codable, Sendable {
   /// Seconds without user input before a native action is dispatched, and
   /// the longest an action waits for that pause.
   static let pauseIdle = 0.5
-  static let pauseLimit = 15.0
+  static let pauseLimit = 120.0
+  /// A wait this long says it is waiting for the user.
+  static let pauseNotice = 1.0
   /// How long the notice before a sensitive action with no spoken undo stays
   /// up (close window, save, rename, new folder). 0 removes the notice.
   static let noticeSeconds = 1.5
