@@ -46,18 +46,18 @@ extension LiveController {
         let plan = try await inspectFiles(id) { try LiveObjective.load(url, now: resolving) }
         record = LiveLedger(plan, now: resolving)
       case .timed(let text, _), .until(let text, _), .plan(let text):
+        let direct = LivePlanBuilder.parseList(text)
         let end: Date
         switch request {
         case .timed(_, let seconds): end = resolving.addingTimeInterval(seconds)
         case .until(_, let until): end = until
-        default: end = resolving.addingTimeInterval(15 * 60)
+        default: end = resolving.addingTimeInterval(LivePlanBuilder.window(direct))
         }
         guard text.utf8.count <= 30_000, LiveFiles.reviewable(text, multiline: true),
               end > Date(), end.timeIntervalSinceNow <= 366 * 86400 else {
           throw LiveFailure("Specify a clear objective with a valid end time.")
         }
         let initial = native.mostRecent?.bundleIdentifier
-        let direct = LivePlanBuilder.parseList(text)
         let proposals: [LivePlanBuilder.Proposal]
         if let direct { proposals = direct }
         else {
