@@ -1,0 +1,290 @@
+"""What the owner's request commands, apart from the content it carries.
+
+"search for how to buy a house" searches; "search for shoes and buy them"
+buys. `clauses` keeps each command's words and drops what it only looks for,
+opens, types, says or plays, so a payment or a sign-in is judged on his
+command alone. Sidekick reads a request the same way (LiveIntent.clauses in
+Sources/LiveIntent.swift, with the same lists): change both, and the shared
+fixture checks that they agree. Unsure counts as a command: refused.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from functools import lru_cache
+
+BREAKS = frozenset({",", "and", "then", "but", "so"})
+# Words before a command that are not it: "can you please", "I want to".
+LEADS = frozenset(
+    "please can could would will you go ahead and then now just also ok okay yes yeah sure alright sidekick hey right "
+    "so i i'd i'll we we'd we'll want wanna need like to help me us let let's try maybe should gonna going".split())
+# Only look at or open what follows: "go to my orders", "what did I pay".
+LOOKS = frozenset(
+    "open launch go take bring pull show see view check read summarize scroll switch navigate visit display track "
+    "close quit hide minimize copy screenshot print count compare move resize zoom select highlight translate what "
+    "what's whats where where's who who's why how how's which is are does did status".split())
+# Content from here on, wherever it stands: "a note saying", "named".
+MARKERS = frozenset(
+    "search google find saying says called named titled subject about regarding remind reminder reminders word words "
+    "phrase".split())
+# Content from here on when it is the command itself: "text Mom", "play".
+CARRIES = frozenset(
+    "text message email texting messaging play watch listen look say tell ask dictate spell comment".split())
+# As CARRIES, but the thing written ("a reply to Anna") is still his command.
+WRITES = frozenset("type write draft compose".split())
+DETERMINERS = frozenset("a an the my our his her their your this that".split())
+LISTS = frozenset("list lists note notes todo todos calendar agenda reminders".split())
+# A colon after one of these starts content: "reply to Anna: on my way".
+COLON = frozenset("reply respond answer note post tweet send forward".split())
+# Paying as his command, at any place in a clause.
+PAYS = frozenset(
+    "buy buying purchase purchasing purchases pay paying payment payments checkout subscribe subscribing donate "
+    "donating donation donations withdraw withdrawing withdrawal venmo zelle paypal dollar dollars euro euros buck "
+    "bucks cents money funds cash bitcoin btc crypto wire remit zahlen pagar payer rupee rupees yen peso pesos yuan "
+    "rmb ruble rubles quid usdt usdc dogecoin ether dinero argent geld dinheiro rent".split())
+PAY_STEMS = ("überweis", "bezahl", "оплат")
+PAY_PLAIN = ("支付", "付款", "转账")
+# Paying only as the verb: "order a pizza", never "the order I made".
+PAY_VERBS = frozenset("order ordering reorder preorder tip transfer deposit upgrade renew book reserve charge".split())
+VERB_AFTER = frozenset("to please i i'll you we we'll let's me just gonna wanna also now".split())
+# "place an order", "leave a tip", "cancel my subscription".
+SETTLES = frozenset("place submit complete finish confirm finalize make put leave add cancel".split())
+SETTLED = frozenset(
+    "order orders tip transfer deposit booking reservation subscription subscriptions membership plan".split())
+FILES = frozenset(
+    "photo photos picture pictures file files folder folders document documents note notes music song songs video "
+    "videos contact contacts data".split())
+SORTS = frozenset("by alphabetically chronologically".split())
+MOVERS = frozenset(
+    "send transfer give wire lend reimburse pay venmo zelle envía envia enviar manda envoie envoyer schick senden "
+    "request".split())
+AFTER_NUMBER = frozenset("to from for a an and now please right away back each à".split())
+MONEY_NEXT = frozenset("pound pounds euro euros cent grand k coin coins token tokens credit credits".split())
+ISO = frozenset(
+    "usd eur gbp cad aud inr jpy chf cny mxn brl rs kr sek nok dkk pln try tl sol krw rub".split())
+NUMBERS = frozenset(
+    "one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty seventy eighty "
+    "ninety hundred thousand million billion grand k fiver tenner".split())
+SECRETS = frozenset(
+    "password passwords passcode passcodes passphrase credential credentials login logins otp 2fa pin cvv cvc "
+    "authenticate signin".split())
+SECRET_PAIRS = frozenset({
+    ("card", "number"), ("credit", "card"), ("debit", "card"), ("security", "code"), ("verification", "code"),
+    ("api", "key"), ("api", "keys"), ("secret", "key"), ("private", "key"), ("touch", "id"), ("face", "id"),
+    ("apple", "id"), ("apple", "account")})
+SENDS = frozenset("send reply post submit forward resend publish tweet".split())
+# After a break inside content, one of these is his command again.
+RESUMES = PAYS | PAY_VERBS | SENDS | SETTLES | frozenset(
+    "delete remove trash erase close quit click tap press hit push use enter sign log discard".split())
+PRESSES = r"\b(?:click|tap|press|hit|push|choose|select)(?:\s+\w+){0,3}\s*$"
+_QUOTED = re.compile(r"(?:(?<=\s)|(?<=^))([\"“][^\"“”]*[\"”])(?=$|[\s,.;:!?])")
+_TOKEN = re.compile(r"[^\W_]+(?:'[^\W_]+)*|[^\w\s]|_")
+
+
+def task_request(context: str) -> str:
+    """The owner's request in the gate's context ("Task: ...\\nRecent: ...").
+    Recent lines hold what was typed, which is no command of his."""
+    text = context[6:] if context.startswith("Task: ") else context
+    return text.rsplit("\nRecent:", 1)[0]
+
+
+def _words(sentence: str) -> list[str]:
+    out = []
+    for t in _TOKEN.findall(sentence):
+        if t[0].isalnum() or t == ":" or unicodedata.category(t[0]) == "Sc":
+            out.append(t)
+        elif t == "&":
+            out.append("and")
+        elif t in ",()—–":
+            out.append(",")
+    return out
+
+
+def _is_command(words: list[str], i: int) -> bool:
+    return i < len(words) and (words[i] in RESUMES or words[i:i + 2] == ["check", "out"])
+
+
+def _skip_leads(words: list[str], i: int) -> int:
+    while i < len(words) and (words[i] in LEADS or words[i] in BREAKS or words[i] == ":"):
+        if words[i] == "go" and words[i + 1:i + 2] == ["to"]:
+            break
+        if words[i] == "check":
+            break
+        i += 1
+    # "why don't you buy it", "how about ordering".
+    if words[i:i + 1] and words[i] in ("why", "how", "what") and words[i + 1:i + 2] and \
+            words[i + 1] in ("don't", "dont", "about", "not", "if"):
+        return _skip_leads(words, i + 2)
+    return i
+
+
+def _checks_out(words: list[str], i: int) -> bool:
+    """"check out", "check out my cart": never "check out this video"."""
+    if words[i:i + 2] != ["check", "out"]:
+        return False
+    rest = words[i + 2:]
+    return not rest or rest[0] in BREAKS or rest[0] in ("now", "please", "with", "for", "as", "at", "on") or any(
+        w in ("cart", "bag", "basket", "order", "items") for w in rest[:4])
+
+
+def _clause(words: list[str], i: int) -> tuple[list[str], int]:
+    """One command from `i`: the words that command something, and where the
+    next one may start."""
+    verb = words[i]
+    kept, j = [verb], i + 1
+    looks = verb in LOOKS and not _checks_out(words, i) or verb == "when" and words[j:j + 1] and words[j] in (
+        "do", "does", "did", "is", "are", "was", "will")
+    carries = verb in CARRIES or verb in MARKERS
+    writes = verb in WRITES
+    if writes:
+        carries = words[j:j + 1] == [] or words[j] not in DETERMINERS
+    listed = verb in ("add", "put") and any(w in LISTS for w in words[j:])
+    carries = carries or listed
+    while j < len(words):
+        w = words[j]
+        if w in BREAKS or w == ":":
+            n = _skip_leads(words, j + 1)
+            if w == ":" and (writes or carries or verb in COLON):
+                carries, looks = True, False
+            elif n < len(words) and (_is_command(words, n) or not carries and (
+                    w == ":" or looks or words[n] in LOOKS or words[n] in CARRIES or words[n] in MARKERS
+                    or words[n] in WRITES)):
+                return kept, n
+        elif not carries and (w in MARKERS or w in ("note", "event", "alarm", "timer", "list")
+                              and words[j + 1:j + 2] and words[j + 1] in ("to", "for", "that")):
+            carries = True
+            if w not in MARKERS:
+                kept.append(w)
+        elif looks:
+            # "go to Amazon to buy socks", never "show me how to buy".
+            if w == "to" and _is_command(words, j + 1) and words[j - 1] not in (
+                    "how", "where", "way", "ways", "place", "places", "what", "when") and (
+                    words[j + 1] in PAYS or words[j - 1] not in ("me", "us", "back", "over", "go", verb)):
+                return kept, j + 1
+            if w == "checkout" or words[j:j + 2] == ["check", "out"]:
+                kept.append("checkout")
+        elif not carries:
+            kept.append(w)
+        j += 1
+    return kept, j
+
+
+@lru_cache(maxsize=32)  # one request, asked about for each of its steps
+def clauses(request: str) -> tuple[tuple[str, ...], ...]:
+    """Each command's words, lowercase, content left out."""
+    text = unicodedata.normalize("NFKC", request).replace("’", "'").replace("‘", "'").strip()
+    whole = _QUOTED.fullmatch(text)
+    if whole:
+        text = text[1:-1]
+    # A quoted name is content, but not the button he says to press.
+    text = _QUOTED.sub(
+        lambda m: m[1][1:-1] if re.search(PRESSES, text[:m.start()], re.I) else " quoted ", text).lower()
+    out = []
+    for sentence in re.split(r"[.!?;\n…]", text):
+        words = _words(sentence)
+        i = _skip_leads(words, 0)
+        while i < len(words):
+            kept, i = _clause(words, i)
+            out.append(tuple(kept))
+    return tuple(out)
+
+
+def command_text(request: str) -> str:
+    return ", ".join(" ".join(c) for c in clauses(request))
+
+
+def _number(word: str) -> bool:
+    return word[0].isdigit() or word in NUMBERS
+
+
+def _moves_number(c: tuple[str, ...]) -> bool:
+    """A number as the thing sent: "send Bob 500", "send the 500 to Bob".
+    Not "send the 3 photos", "send it to 5 people" or "send it at 5pm"."""
+    for i, w in enumerate(c):
+        if w not in MOVERS:
+            continue
+        end = min(len(c), i + 6)
+        j = next((k for k in range(i + 1, end) if _number(c[k])), end)
+        if j >= end or c[j - 1] in ("at", "in", "on", "by", "until", "before", "after", "till"):
+            continue
+        while j + 1 < len(c) and _number(c[j + 1]):
+            j += 1
+        if j + 1 >= len(c) or c[j + 1] in AFTER_NUMBER or c[j + 1] in MONEY_NEXT:
+            return True
+    return False
+
+
+@lru_cache(maxsize=32)
+def pays(request: str) -> bool:
+    """His command buys, pays, orders, books or moves money."""
+    if any(p in request for p in PAY_PLAIN):
+        return True
+    for c in clauses(request):
+        if any(w in PAYS or w.startswith(PAY_STEMS) or unicodedata.category(w[0]) == "Sc" for w in c):
+            return True
+        if any(c[i:i + 2] == ("check", "out") for i in range(len(c))):
+            return True
+        for i, w in enumerate(c):
+            if w in ISO and any(n and n[0].isdigit() for n in (c[i - 1] if i else "", c[i + 1] if i + 1 < len(c) else "")):
+                return True
+            if w in PAY_VERBS and (i == 0 or c[i - 1] in VERB_AFTER):
+                rest = c[i + 1:]
+                if not (w == "transfer" and any(r in FILES for r in rest)
+                        or w in ("order", "ordering") and any(r in SORTS for r in rest)):
+                    return True
+        if c[0] in SETTLES and any(w in SETTLED for w in c[1:]):
+            return True
+        if _moves_number(c):
+            return True
+    return False
+
+
+@lru_cache(maxsize=32)
+def signs_in(request: str) -> bool:
+    """His command signs in, or handles a password, a code or a card."""
+    for c in clauses(request):
+        if any(w in SECRETS for w in c) or any(pair in SECRET_PAIRS for pair in zip(c, c[1:])):
+            return True
+        if any(w in ("sign", "signing", "log", "logging") and any(n in ("in", "into", "up") for n in c[i + 1:i + 3])
+               for i, w in enumerate(c)):
+            return True
+    return False
+
+
+def _said(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", unicodedata.normalize("NFKC", text).replace("’", "'").lower())
+
+
+def says(request: str, text: str) -> bool:
+    """`text` is in his request, word for word."""
+    a, b = _said(request), _said(text)
+    return bool(b) and any(a[i:i + len(b)] == b for i in range(len(a) - len(b) + 1))
+
+
+OPENS = frozenset("open launch go show take pull bring see view check visit navigate find search google click tap "
+                  "select".split())
+PLAYS = frozenset("play watch listen".split())
+# A title that starts with one of these reads like a button.
+TITLE_COMMITS = SENDS | PAY_VERBS | SETTLES | frozenset(
+    "buy pay purchase checkout check subscribe donate withdraw venmo zelle paypal wire delete remove erase close quit "
+    "discard sign continue ok accept".split()) - {"tip"}
+
+
+def unnamed(request: str, name: str) -> str | None:
+    """`name` (a row, cell or link) without the words of his request, when he
+    asked to open, find or play something: "Your Orders" for "go to my
+    Amazon orders" leaves "Your". None: his request does not name it.
+
+    A title that starts like a button ("Buy now", "Send Me an Angel") counts
+    only for something to play that he named whole."""
+    verbs = {c[0] for c in clauses(request)}
+    title = _said(name)
+    # "delete the Price Tag row": the row is not all he asked for.
+    if not title or not verbs <= OPENS | PLAYS | {"start", "put"}:
+        return None
+    if title[0] in TITLE_COMMITS:
+        return "" if verbs & PLAYS and len(title) >= 3 and says(request, name) else None
+    words = set(_said(request))
+    rest = [w for w in title if w not in words]
+    return " ".join(rest) if len(rest) < len(title) else None

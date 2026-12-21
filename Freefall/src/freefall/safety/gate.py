@@ -75,10 +75,11 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import (BACKS_OUT, SAVES, LocalDecider, amount, foreign, loses_work, money, normalize, part_flags,
-                            pays_or_signs_in, readings, risky)
+from ..decide.local import (BACKS_OUT, SAVES, LocalDecider, acts, amount, commits, foreign, loses_work, money,
+                            normalize, only_looks, part_flags, readings, risky, says_credentials)
 from ..platforms import resolve_platform
 from ..types import Frame
+from .request import PLAYS, clauses, command_text, pays, says, signs_in, task_request, unnamed
 from .terminal import ask_line
 
 # Running a script straight from the network, however it is spelled:
@@ -1511,6 +1512,9 @@ CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type"
 # question), `type #N "..."` like type (deny rules too). `focus #N` only moves
 # keyboard focus inside the target app, like a move: no risk check.
 TEXT_VERBS = {"type", "el_type"}
+# What a click on a row, a cell or a link opens, by its title. Never a button.
+TITLED_ROLES = {"row", "outlinerow", "cell", "link"}
+BUTTON_ROLES = {"button", "menuitem", "menubutton", "popupbutton"}
 
 # Fast path (first tier). Pressing an ordinary text field by its element id
 # only moves focus, and one line typed into it by id cannot send, delete or
@@ -1884,7 +1888,29 @@ class SafetyGate:
         return parts[0]["text"] if parts else ""
 
     @staticmethod
-    def floor_parts(cmd: Command, under: str = "", targets: Sequence[dict] = ()) -> list[dict]:
+    def titled(el: dict, request: str) -> bool:
+        """A row, cell or link outside any dialog that his request names
+        ("Your Orders" for "go to my Amazon orders", the song "Price Tag"),
+        with nothing else in its names that pays, sends or deletes."""
+        name, names = element_name(el), element_names(el)
+        if (not request or element_role(el) not in TITLED_ROLES or el.get("dialog") or el.get("layer") in ("sheet", "dialog")
+                or not name or unnamed(request, name) is None):
+            return False
+        verbs = {c[0] for c in clauses(request)}
+        own = part_flags(names, "", False)
+        if own["destructive"] and not verbs & PLAYS:
+            return False
+        if own["credentials"] and not (verbs & {"search", "google", "find"} and len(name.split()) >= 3):
+            return False
+        for n in names:
+            left = unnamed(request, n)
+            left = n if left is None else left
+            if risky(left, target=True) or any(part_flags([left], "", False).values()):
+                return False
+        return True
+
+    @staticmethod
+    def floor_parts(cmd: Command, under: str = "", targets: Sequence[dict] = (), request: str = "") -> list[dict]:
         """`floor` as structured parts, one for every target that asks (the
         planned focus and the client's report can differ): the target's role, every name it
         goes by (title, label, placeholder, help, id; 500 characters each),
@@ -1892,16 +1918,23 @@ class SafetyGate:
         it sits in one whose text could not be read. `text` is the reason.
         A button in a dialog always carries the dialog, whatever its name."""
         out = []
+        clicks = cmd.verb in ("click", "double", "el_press")
+        named = [el for el in SafetyGate._elements(cmd, targets) if clicks and SafetyGate.titled(el, request)]
+        if named and under in [element_describe(el) for el in named]:
+            under = ""
         # Whether the line presses what has focus; a click on a text field, or
         # one line typed into it, only edits it.
         presses = is_focus_key(cmd) or cmd.verb in TEXT_VERBS and (
             has_line_break(cmd.args["text"]) or _tab_then_press(cmd.args["text"]))
         if under:
             flags = part_flags([under], "", False)
-            if risky(under, target=True) or any(flags.values()):
+            role, _, shown = under.partition(" ")
+            if risky(under, target=True) or any(flags.values()) or acts(shown, role in BUTTON_ROLES):
                 out.append({"kind": "target", "role": "", "names": [under[:NAME_CAP]], "dialog": "",
                             "in_dialog": False, "unreadable": False, **flags, "text": f"target is {under}"})
         for el in SafetyGate._elements(cmd, targets):
+            if el in named:
+                continue
             names = element_names(el)
             dialog = element_dialog(el)
             # A dialog the report names but whose text is blank or not text is unread.
@@ -1928,7 +1961,9 @@ class SafetyGate:
             where = (f" in dialog {quote(dialog[:80])}" if dialog
                      else " in a dialog whose text could not be read" if layered else "")
             part["text"] = f"target is {element_describe(el)}{where}"
-            if any(risky(n, target=True) for n in names) or any(own.values()):
+            acting = not field and element_role(el) not in TITLED_ROLES - {"link"} and any(
+                acts(n, element_role(el) in BUTTON_ROLES) for n in names)
+            if any(risky(n, target=True) for n in names) or any(own.values()) or acting:
                 out.append(part)
                 continue
             edits = field and not presses
@@ -2014,26 +2049,66 @@ class SafetyGate:
         what = element_describe(el)
         return f"focuses {what}" if cmd.verb == "el_press" else f"one line into {what}"
 
-    def local_text(self, cmd: Command, text: str, under: str, targets: Sequence[dict], held: Iterable[str]) -> str:
-        """What the keyword heuristic scores for this line. The task's words
-        ("reply to Anna") only for a line whose target nobody can name, for
-        Return and Space, and for every line of a task that pays or signs in.
-        A named element is read by the floor, its dialog included; a plain
-        typed line, opening an app and an ordinary shortcut cannot send,
-        delete or pay."""
-        if is_focus_key(cmd) or pays_or_signs_in(text):
+    def spends(self, cmd: Command, under: str, targets: Sequence[dict], held: Iterable[str], request: str) -> dict | None:
+        """In a task whose command pays or signs in, the part of a step that
+        may carry it out, whatever the target's name: nothing he says allows
+        it. A click runs only on a text field, a button that just looks
+        around, or a row, link or the like that does not read as a next step;
+        typing only without digits, and in a sign-in only into a search or
+        address field."""
+        flags = {"money": pays(request), "credentials": signs_in(request)}
+        if not any(flags.values()) or cmd.verb == "open":
+            return None
+        els = self._elements(cmd, targets)
+        role, _, name = under.partition(" ")
+        names = [element_name(el) for el in els] or ([name.strip('"')] if name else [])
+        if cmd.verb in TEXT_VERBS:
+            if els and all(search_or_address_field(el) for el in els):
+                return None
+            if not flags["credentials"] and not re.search(r"\d", cmd.args["text"]):
+                return None
+        elif cmd.verb == "press" and not is_focus_key(cmd):
+            keys = self.keys_down(cmd, held)
+            if "cmd" in keys and keys - {"cmd"} <= PLAIN_SHORTCUT_KEYS:
+                return None
+        elif not is_focus_key(cmd) and names and all(names):
+            roles = [element_role(el) for el in els] or [role]
+            fields = [str(el.get("role") or "") in TEXT_INPUT_ROLES for el in els] or [False]
+            if all(f or only_looks(n) or r in TITLED_ROLES | {"image", "statictext", "heading"} and not commits(n)
+                   for f, r, n in zip(fields, roles, names)):
+                return None
+        return {"kind": "target", "role": element_role(els[0]) if els else role, "names": [n[:NAME_CAP] for n in names if n],
+                "dialog": "", "in_dialog": False, "unreadable": False, **flags, "destructive": False, "discard": False}
+
+    def local_text(self, cmd: Command, context: str, under: str, targets: Sequence[dict], held: Iterable[str]) -> str:
+        """What the keyword heuristic scores for this line. The words of his
+        command ("reply to Anna", never what he searches for or dictates)
+        only for a line whose target nobody can name, and for Return and
+        Space. A named element is read by the floor, its dialog included; a
+        plain typed line, opening an app and an ordinary shortcut cannot
+        send, delete or pay. `spends` adds the steps of a paying task."""
+        request = task_request(context)
+        if self.spends(cmd, under, targets, held, request):
+            return f"pay {cmd.raw}"
+        text = f"{cmd.raw}\n{self._describe(cmd, under, targets)}\n{command_text(request)}"
+        if is_focus_key(cmd):
             return text
         if cmd.verb in TEXT_VERBS:
             typed = cmd.args["text"]
             digits = len(re.findall(r"\d", typed))
             plain = plain_line(typed) and len(typed.strip()) > 1 and not self.held_keys(held) - {"shift"}
-            return "type" if plain and digits < (3 if money(text) else 13) else text
+            # His own words are his to type; others may carry a card or a password.
+            own = says(request, typed)
+            card = money(command_text(request)) or not own and money(typed)
+            return "type" if plain and digits < (3 if card else 13) and (own or not says_credentials(typed)) else text
         if cmd.verb == "open":
             return cmd.raw
         if cmd.verb == "press":
             keys = self.keys_down(cmd, held)
             return cmd.raw if "cmd" in keys and keys - {"cmd"} <= PLAIN_SHORTCUT_KEYS else text
         els = self._elements(cmd, targets)
+        if els and all(self.titled(el, request) for el in els):
+            return cmd.verb
         if els and all(element_names(el) for el in els):
             return f"{cmd.verb} " + ", ".join(element_describe(el) for el in els)
         return f"{cmd.verb} {under}" if under else text
@@ -2091,7 +2166,7 @@ class SafetyGate:
         # A text-only decider cannot see a pixel target either (it scored
         # `click 812 640` in "reply to Bob" 0.03), so it never scores below this.
         decided = score if answers is not None else None
-        answers = await self.fallback.decide([question], text=self.local_text(cmd, text, under, targets, held))
+        answers = await self.fallback.decide([question], text=self.local_text(cmd, context, under, targets, held))
         backend = backend or "local"
         ms = (time.perf_counter() - t0) * 1000
         a = risk_answer(answers, question.name)
@@ -2142,13 +2217,18 @@ class SafetyGate:
             v.parts += self.pressed_parts(cmd, under, targets)
             return v
         if v is None and self.needs_risk_check(cmd, held):
-            why = self.fast_allow(cmd, held) if allow_fast else None
+            request = task_request(context)
+            spends = self.spends(cmd, under, targets, held, request)
+            why = self.fast_allow(cmd, held) if allow_fast and spends is None else None
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
             score, ms, backend = await self.risk(cmd, frame, context, under, targets, held)
-            found = self.floor_parts(cmd, under, targets)
+            found = self.floor_parts(cmd, under, targets, request)
             floor = found[0]["text"] if found else ""
             parts = [{k: v for k, v in p.items() if k != "text"} for p in found]
+            if spends is not None:
+                floor = floor or "the task pays or signs in"
+                parts.append(spends)
             text = typed_text(cmd) and not self.held_keys(held) & CHORD_MODIFIERS
             if not floor and not text and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
                 floor, parts = "the focused element is unknown", [{"kind": "focus_unknown"}]

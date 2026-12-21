@@ -12,6 +12,9 @@ enum LiveEffect: String, CaseIterable, Sendable {
   /// save", "replace", "revert" or "overwrite" unlocks it; a delete or close
   /// request does not.
   case discard
+  /// A button that does something to other people or a call: Comment, Share,
+  /// Accept, Decline, Call. Only the request's own word for it unlocks it.
+  case act
   /// A key whose effect Live cannot tell: focus unknown, or a Return target
   /// that is not a text input. Never runs.
   case unclear
@@ -31,6 +34,7 @@ enum LiveEffect: String, CaseIterable, Sendable {
     case .delete: "I did not delete it. Say delete it if you want that."
     case .discard: "I did not throw away or replace your work. Say discard it if you want that."
     case .send: "I did not send it. Say send it if you want that."
+    case .act: "I did not press that button. Say what it says if you want that."
     case .payment: "I did not buy, pay or move money. Do that yourself."
     case .credentials: "I did not enter a password or sign in. Do that yourself."
     case .unclear: "I did not press that key: I couldn’t tell what it would do. Do that step yourself."
@@ -82,10 +86,6 @@ enum LiveIntent {
   static let contentVerbs: Set<String> = ["search", "google", "look", "find", "type", "write", "say", "tell", "email",
                                           "subject", "dictate", "spell", "saying", "text", "texting", "message",
                                           "messaging"]
-  /// Commands whose Return in a search or address field does what he asked:
-  /// "search Spotify for Daft Punk", "go to cnbc.com".
-  static let finds: Set<String> = ["search", "google", "look", "find", "play", "open", "go", "navigate", "visit",
-                                   "show", "watch", "listen"]
   /// What a forward needs after it to be one: a message, not a page.
   static let messages: Set<String> = ["email", "emails", "mail", "message", "messages", "text", "note", "thread",
                                       "link", "file", "files", "photo", "photos", "document", "doc", "invite",
@@ -341,21 +341,206 @@ enum LiveIntent {
     }
   }
 
-  /// He asked to find, play or open something: Return in a field that names
-  /// itself a search or address field is that request. Searching harms
-  /// nothing, so a title's words ("play No Scrubs") never take it back.
-  static func asksToFind(_ request: String) -> Bool {
-    commands(request, keepRetracted: true).contains {
-      finds.contains($0.verb) || $0.leads.contains("go") && $0.verb == "to"
-    }
+  /// The request is itself a send, a payment or a sign-in. Any other may
+  /// press Return in a search or address field: searching harms nothing.
+  static func sendsOrPays(_ request: String) -> Bool {
+    pays(request) || signsIn(request) || messaged(request) != nil
+      || commands(request, keepRetracted: true).contains { verbs[.send]!.contains($0.verb) }
   }
 
   /// A search box or an address bar, by its own names.
   static func searchField(_ names: [String]) -> Bool {
     names.contains { name in
+      let w = words(name), plain = w.joined(separator: " ")
+      return (w.first == "search" || w.count <= 4 && w.last == "search" || plain.hasSuffix("search field")
+        || plain.hasSuffix("search box")) && classes(in: name).isEmpty
+        || ["address and search bar", "smart search field", "what do you want to play", "address bar", "enter address",
+            "enter website name"].contains(plain)
+    }
+  }
+
+  static let kin: Set<String> = ["mom", "mum", "dad", "mama", "papa", "grandma", "grandpa", "him", "her", "them",
+                                 "everyone", "everybody"]
+  /// How the words of a message start: what follows a name is its content.
+  static let speaks: Set<String> = ["saying", "that", "i", "i'm", "i'll", "i've", "i'd", "we", "we're", "we'll", "we've",
+                                    "you", "you're", "it's", "he", "he's", "she", "she's", "they", "they're", "there's",
+                                    "are", "can", "do", "how", "what", "where"]
+
+  /// Who "message Bob saying hi", "text Mom I'm late" or "email Bob the
+  /// report" sends to, in lowercase: naming the person and the message asks
+  /// for the send. nil for "text Mom" alone, for a message that waits
+  /// ("text Mom tomorrow"), one taken back, and one with another send after
+  /// it ("message Bob saying hi, send the doc").
+  static func messaged(_ request: String, apps: [String] = []) -> String? {
+    let all = sentences(request)
+    let raw = request.split { ".!?;\n…".contains($0) }
+    let marks: Set<String> = [",", "and", "then", "but"]
+    for (index, s) in all.enumerated() {
+      guard let at = s.indices.first(where: { contentVerbs.contains(s[$0].text) }),
+        ["message", "text", "email"].contains(s[at].text) else { continue }
+      var k = at - 1
+      while k >= 0, leads.contains(s[k].text), !marks.contains(s[k].text) { k -= 1 }
+      guard k < 0 || marks.contains(s[k].text), !waits(s[..<at].map(\.text)), !retracted([Array(s[..<at])], apps: apps),
+        !retracted(all[(index + 1)...], apps: apps) else { continue }
+      let rest = Array(s[(at + 1)...]), said = rest.map(\.text)
+      let colon = raw[index].split(separator: ":", maxSplits: 1).dropFirst()
+        .contains { $0.contains(where: { $0.isLetter || $0.isNumber }) }
+      func person(_ i: Int) -> Bool {
+        i < rest.count && (kin.contains(said[i]) || rest[i].name && !speaks.contains(said[i]))
+      }
+      guard let first = said.first, !marks.contains(first) else { continue }
+      var who: String, body: [String]
+      if objects.contains(first), !kin.contains(first),
+        let to = said.prefix(7).firstIndex(of: "to"), person(to + 1) || said.dropFirst(to + 1).first == "my" && to + 2 < said.count {
+        // "email the report to Bob", "message it to my boss"
+        who = person(to + 1) ? said[to + 1] : said[to + 2]
+        body = Array(said[..<to]) + said[(to + 1)...].dropFirst(person(to + 1) ? 1 : 2)
+      } else if first == "my" && said.count > 1 || ["the", "our"].contains(first) && said.count > 2
+        && (speaks.contains(said[2]) || ["team", "group", "family"].contains(said[1])) {
+        who = said[1]
+        body = Array(said.dropFirst(2))
+      } else if person(0) || said.count > 1 && speaks.contains(said[1]) && !objects.contains(first)
+        || colon && said.count == 1 {
+        who = first
+        body = Array(said.dropFirst())
+        while body.first == "and", person(said.count - body.count + 1) { body.removeFirst(2) }
+      } else { continue }
+      guard colon || !body.isEmpty else { continue }
+      if let b = body.first, marks.contains(b), !["saying", "subject"].contains(body.dropFirst().first ?? "") { continue }
+      let spoken = speaks.contains(body.first ?? "")
+      // A time in the message's own words is content; one that may be when
+      // to send it is not.
+      if !spoken, waits(body) { continue }
+      let clause = body.firstIndex(where: marks.contains) ?? body.count
+      let takesBack: Set<String> = ["wait", "actually", "nevermind", "cancel", "nah", "nope", "kidding", "undo", "no"]
+      let backs = body.indices.contains { i in
+        guard negations.contains(body[i]) else { return false }
+        guard spoken, i < clause, !takesBack.contains(body[i]) else { return true }
+        return ["don't", "dont", "not"].contains(body[i])
+          && ["send", "text", "message", "email", "do"].contains(i + 1 < body.count ? body[i + 1] : "")
+      }
+      let plain = " " + body.joined(separator: " ") + " "
+      if backs || retractions.contains(where: { plain.contains(" \($0) ") }) { continue }
+      let another = body.indices.contains { i in
+        guard marks.contains(body[i]) else { return false }
+        return body[(i + 1)...].first { !leads.contains($0) && !marks.contains($0) }.map(isVerb) == true
+      }
+      if !another { return who }
+    }
+    return nil
+  }
+
+  /// A field or button that names whom it writes to ("Message Anna",
+  /// "Reply to #general") names someone other than `who`.
+  static func writesToOther(_ names: [String], than who: String) -> Bool {
+    let plain: Set<String> = ["message", "messages", "text", "reply", "send", "to", "write", "a", "an", "the", "your",
+                              "body", "here", "field", "input", "box", "area", "compose", "composer", "content", "new",
+                              "type", "editor", "email", "mail", "imessage", "sms", "rich", "now", "button", "and", "chat"]
+    return names.contains { name in
+      let w = words(visible(name))
+      guard let first = w.first, plain.contains(first) else { return false }
+      let others = w.filter { !plain.contains($0) && $0.contains(where: \.isLetter) }
+      return !others.isEmpty && !others.contains(who)
+    }
+  }
+
+  /// "rename that file to X", "make a new folder called X": Return ends the
+  /// name he gave.
+  static func names(_ request: String, apps: [String]) -> Bool {
+    commands(request, apps: apps).contains { command in
+      let next = command.rest.map(\.text)
+      return !command.timed && (command.verb == "rename" && !next.isEmpty
+        || command.verb == "name" && objects.contains(next.first ?? "")
+        || ["make", "create", "new", "add"].contains(command.verb)
+          && next.contains { ["folder", "file", "document", "playlist", "album", "group"].contains($0) }
+          && next.contains { ["called", "named", "titled"].contains($0) })
+    }
+  }
+
+  /// A field a name goes in: never one that reads like a message, and one
+  /// with no name of its own only in Finder.
+  static func namingField(_ names: [String], role: String?, front: String?) -> Bool {
+    let known = names.filter { !$0.allSatisfy(\.isWhitespace) }
+    guard role != "textarea", role != "document" else { return false }
+    if known.isEmpty { return front == "Finder" }
+    return !known.contains { name in
+      !Set(words(visible(name))).isDisjoint(with: ["message", "messages", "imessage", "reply", "comment", "chat",
+                                                   "compose", "composer", "ask", "prompt", "post", "send", "tweet",
+                                                   "email", "mail", "subject", "to", "body", "text", "write", "say"])
+        || !classes(in: name).isEmpty
+    }
+  }
+
+  static let browsers: Set<String> = ["Safari", "Safari Technology Preview", "Google Chrome", "Chromium", "Firefox",
+                                      "Microsoft Edge", "Arc", "Brave Browser", "Opera", "Vivaldi", "Orion", "Comet",
+                                      "Dia", "Finder"]
+  /// A browser's own Forward button when he said "go forward": a page, not
+  /// a message.
+  static func movesForward(_ names: [String], request: String, front: String?) -> Bool {
+    guard let front, browsers.contains(front), !names.isEmpty else { return false }
+    return names.allSatisfy { name in
       let w = words(name)
-      return (w.first == "search" && !classes(in: name).contains(.send)) || ["address and search bar", "smart search field", "what do you want to play"]
-        .contains(w.joined(separator: " "))
+      return w == ["forward"] || w == ["go", "forward"] || w == ["forward", "button"]
+        || w.contains("forward") && w.contains { ["page", "history"].contains($0) } && !w.contains("message")
+    } && commands(request, apps: [front]).contains { command in
+      command.verb == "forward" && !command.timed && (command.leads.contains("go") || command.rest.isEmpty
+        || command.rest.contains { ["page", "pages", "step"].contains($0.text) })
+    }
+  }
+
+  static let actWords: Set<String> = ["comment", "share", "accept", "decline", "call", "invite", "approve", "block",
+                                      "merge", "rsvp"]
+  /// What a Comment, Share, Accept, Decline or Call button does, by its
+  /// first word (the gate's ACTS), or nil.
+  static func act(_ name: String) -> String? {
+    let w = words(visible(name))
+    guard let first = w.first else { return nil }
+    if actWords.contains(first) {
+      return ["history", "log", "logs", "settings"].contains(w.dropFirst().first ?? "") ? nil : first
+    }
+    return ["start", "place", "make", "join", "answer", "audio", "video", "voice", "facetime", "phone"].contains(first)
+      && w.count > 1 && w.last == "call" ? "call" : nil
+  }
+
+  /// His request says it: "share this with Bob", "call Mom", "click accept".
+  static func asked(act: String, in request: String, apps: [String]) -> Bool {
+    let also: [String: Set<String>] = ["call": ["phone", "ring", "dial", "facetime"], "accept": ["answer"],
+                                       "decline": ["reject"]]
+    return commands(request, apps: apps).contains { command in
+      let next = command.rest.map(\.text)
+      if command.timed { return false }
+      if act == "call", ["start", "place", "make", "join", "answer"].contains(command.verb), next.contains("call") {
+        return true
+      }
+      // "call it Groceries" names something.
+      if act == "call", command.verb == "call", ["it", "this", "that"].contains(next.first ?? "") { return false }
+      return command.verb == act || also[act]?.contains(command.verb) == true
+        || pressVerbs.contains(command.verb) && next.prefix(4).contains(act)
+    }
+  }
+
+  /// Close Tab, Close Other Windows, Quit Safari: what the button closes
+  /// (the gate's CLOSES), whether more than one, and the app a quit names.
+  static func closes(_ name: String) -> (effect: LiveEffect, many: Bool, app: String?)? {
+    let w = words(visible(name))
+    guard let first = w.first else { return nil }
+    if first == "quit" || first == "exit" && !["full", "picture", "presentation", "slideshow", "focus", "edit"]
+      .contains(w.dropFirst().first ?? "") {
+      let app = w.dropFirst().joined(separator: " ")
+      return (.quit, false, app.isEmpty ? nil : app)
+    }
+    guard first == "close", w.count > 1 else { return nil }
+    let near = w.dropFirst().prefix(4)
+    if w[1] == "all" || near.contains("tabs") || near.contains("windows") || near.contains("other") {
+      return (.close, true, nil)
+    }
+    return w[1] == "button" || near.contains("tab") || near.contains("window") ? (.close, false, nil) : nil
+  }
+
+  /// "close all tabs", "close the other windows".
+  static func closesMany(_ request: String, apps: [String]) -> Bool {
+    commands(request, apps: apps).contains { command in
+      command.verb == "close" && !command.timed && command.rest.contains { ["tabs", "windows"].contains($0.text) }
     }
   }
 
@@ -637,40 +822,255 @@ enum LiveIntent {
   static let isoCodes: Set<String> = ["usd", "eur", "gbp", "cad", "aud", "inr", "jpy", "chf", "cny", "mxn", "brl",
                                       "rs", "kr", "sek", "nok", "dkk", "pln", "try", "tl", "sol", "krw", "rub"]
 
-  /// A request that itself moves money: "Send Bob 500 dollars".
-  static func requestMoney(_ request: String) -> Bool {
-    let w = Set(words(request))
-    if request.unicodeScalars.contains(where: { $0.properties.generalCategory == .currencySymbol }) { return true }
-    let strict: Set<String> = ["dollar", "dollars", "euro", "euros", "buck", "bucks", "cents", "money", "funds",
-                               "cash", "pay", "paying", "payment", "paypal", "venmo", "zelle", "bitcoin", "btc",
-                               "crypto", "wire", "remit", "zahlen", "pagar", "payer", "rupee", "rupees", "yen",
-                               "peso", "pesos", "yuan", "rmb", "ruble", "rubles", "quid", "usdt", "usdc", "dogecoin",
-                               "ether", "dinero", "argent", "geld", "dinheiro", "rent", "euro", "euros"]
-    if !w.isDisjoint(with: strict) || ["支付", "付款", "转账"].contains(where: request.contains) { return true }
-    if w.contains(where: { word in ["überweis", "bezahl", "оплат"].contains { word.hasPrefix($0) } }) { return true }
-    let list = words(request)
-    for (i, word) in list.enumerated() where isoCodes.contains(word) {
-      if (i > 0 && list[i - 1].first?.isNumber == true) || (i + 1 < list.count && list[i + 1].first?.isNumber == true) {
-        return true
+  /// The owner's request as commands, apart from the content they carry:
+  /// "search for how to buy a house" searches, "search for shoes and buy
+  /// them" buys. The same reading, with the same lists, as the gate's
+  /// Freefall/src/freefall/safety/request.py: change both.
+  enum Spoken {
+    static let breaks: Set<String> = [",", "and", "but", "so", "then"]
+    static let leads: Set<String> = ["ahead", "alright", "also", "and", "can", "could", "go", "going", "gonna",
+      "help", "hey", "i", "i'd", "i'll", "just", "let", "let's", "like", "maybe", "me", "need", "now", "ok",
+      "okay", "please", "right", "should", "sidekick", "so", "sure", "then", "to", "try", "us", "wanna", "want",
+      "we", "we'd", "we'll", "will", "would", "yeah", "yes", "you"]
+    static let looks: Set<String> = ["are", "bring", "check", "close", "compare", "copy", "count", "did",
+      "display", "does", "go", "hide", "highlight", "how", "how's", "is", "launch", "minimize", "move", "navigate",
+      "open", "print", "pull", "quit", "read", "resize", "screenshot", "scroll", "see", "select", "show", "status",
+      "summarize", "switch", "take", "track", "translate", "view", "visit", "what", "what's", "whats", "where",
+      "where's", "which", "who", "who's", "why", "zoom"]
+    static let markers: Set<String> = ["about", "called", "find", "google", "named", "phrase", "regarding",
+      "remind", "reminder", "reminders", "saying", "says", "search", "subject", "titled", "word", "words"]
+    static let carries: Set<String> = ["ask", "comment", "dictate", "email", "listen", "look", "message",
+      "messaging", "play", "say", "spell", "tell", "text", "texting", "watch"]
+    static let writes: Set<String> = ["compose", "draft", "type", "write"]
+    static let determiners: Set<String> = ["a", "an", "her", "his", "my", "our", "that", "the", "their", "this",
+      "your"]
+    static let lists: Set<String> = ["agenda", "calendar", "list", "lists", "note", "notes", "reminders", "todo",
+      "todos"]
+    static let colon: Set<String> = ["answer", "forward", "note", "post", "reply", "respond", "send", "tweet"]
+    static let pays: Set<String> = ["argent", "bitcoin", "btc", "buck", "bucks", "buy", "buying", "cash", "cents",
+      "checkout", "crypto", "dinero", "dinheiro", "dogecoin", "dollar", "dollars", "donate", "donating",
+      "donation", "donations", "ether", "euro", "euros", "funds", "geld", "money", "pagar", "pay", "payer",
+      "paying", "payment", "payments", "paypal", "peso", "pesos", "purchase", "purchases", "purchasing", "quid",
+      "remit", "rent", "rmb", "ruble", "rubles", "rupee", "rupees", "subscribe", "subscribing", "usdc", "usdt",
+      "venmo", "wire", "withdraw", "withdrawal", "withdrawing", "yen", "yuan", "zahlen", "zelle"]
+    static let payVerbs: Set<String> = ["book", "charge", "deposit", "order", "ordering", "preorder", "renew",
+      "reorder", "reserve", "tip", "transfer", "upgrade"]
+    static let verbAfter: Set<String> = ["also", "gonna", "i", "i'll", "just", "let's", "me", "now", "please",
+      "to", "wanna", "we", "we'll", "you"]
+    static let settles: Set<String> = ["add", "cancel", "complete", "confirm", "finalize", "finish", "leave",
+      "make", "place", "put", "submit"]
+    static let settled: Set<String> = ["booking", "deposit", "membership", "order", "orders", "plan",
+      "reservation", "subscription", "subscriptions", "tip", "transfer"]
+    static let files: Set<String> = ["contact", "contacts", "data", "document", "documents", "file", "files",
+      "folder", "folders", "music", "note", "notes", "photo", "photos", "picture", "pictures", "song", "songs",
+      "video", "videos"]
+    static let sorts: Set<String> = ["alphabetically", "by", "chronologically"]
+    static let movers: Set<String> = ["envia", "enviar", "envoie", "envoyer", "envía", "give", "lend", "manda",
+      "pay", "reimburse", "request", "schick", "send", "senden", "transfer", "venmo", "wire", "zelle"]
+    static let afterNumber: Set<String> = ["a", "an", "and", "away", "back", "each", "for", "from", "now",
+      "please", "right", "to", "à"]
+    static let moneyNext: Set<String> = ["cent", "coin", "coins", "credit", "credits", "euro", "euros", "grand",
+      "k", "pound", "pounds", "token", "tokens"]
+    static let iso: Set<String> = ["aud", "brl", "cad", "chf", "cny", "dkk", "eur", "gbp", "inr", "jpy", "kr",
+      "krw", "mxn", "nok", "pln", "rs", "rub", "sek", "sol", "tl", "try", "usd"]
+    static let numbers: Set<String> = ["billion", "eight", "eighty", "eleven", "fifty", "five", "fiver", "forty",
+      "four", "grand", "hundred", "k", "million", "nine", "ninety", "one", "seven", "seventy", "six", "sixty",
+      "ten", "tenner", "thirty", "thousand", "three", "twelve", "twenty", "two"]
+    static let secrets: Set<String> = ["2fa", "authenticate", "credential", "credentials", "cvc", "cvv", "login",
+      "logins", "otp", "passcode", "passcodes", "passphrase", "password", "passwords", "pin", "signin"]
+    static let secretPairs: Set<String> = [
+      "api key", "api keys", "apple account", "apple id", "card number", "credit card", "debit card", "face id", "private key", "secret key", "security code", "touch id", "verification code"]
+    static let resumes = pays.union(payVerbs).union(settles).union([
+      "forward", "post", "publish", "reply", "resend", "send", "submit", "tweet",
+      "click", "close", "delete", "discard", "enter", "erase", "hit", "log", "press", "push", "quit", "remove", "sign", "tap", "trash", "use"])
+
+    static func tokens(_ sentence: String) -> [String] {
+      var out: [String] = [], word = ""
+      let chars = Array(sentence)
+      func flush() { if !word.isEmpty { out.append(word); word = "" } }
+      for (i, ch) in chars.enumerated() {
+        if ch.isLetter || ch.isNumber { word.append(ch); continue }
+        if ch == "'", !word.isEmpty, i + 1 < chars.count, chars[i + 1].isLetter || chars[i + 1].isNumber {
+          word.append(ch)
+          continue
+        }
+        flush()
+        if ch == ":" || ch.unicodeScalars.contains(where: { $0.properties.generalCategory == .currencySymbol }) {
+          out.append(String(ch))
+        } else if ch == "&" {
+          out.append("and")
+        } else if ",()—–".contains(ch) {
+          out.append(",")
+        }
       }
+      flush()
+      return out
     }
-    // A number as the thing sent: "send Bob 500", "send the 500 to Bob",
-    // "send Bob five hundred". Not "send the 3 photos" or "send it to 5
-    // people": a number followed by another noun.
-    let movers: Set<String> = ["send", "transfer", "give", "wire", "lend", "reimburse", "pay", "venmo", "zelle",
-                               "envía", "envia", "enviar", "manda", "envoie", "envoyer", "schick", "senden"]
-    let after: Set<String> = ["to", "for", "a", "an", "and", "now", "please", "right", "away", "back", "each", "à", "an"]
-    for (i, word) in list.enumerated() where movers.contains(word) {
-      var j = i + 1
-      while j < min(list.count, i + 6), !(list[j].first?.isNumber == true || numberWords.contains(list[j])) { j += 1 }
-      // "send it at 5pm", "in 5 minutes": a time.
-      guard j < min(list.count, i + 6),
-        !["at", "in", "on", "by", "until", "before", "after", "till"].contains(list[j - 1]) else { continue }
-      while j + 1 < list.count, list[j + 1].first?.isNumber == true || numberWords.contains(list[j + 1]) { j += 1 }
-      let next = j + 1 < list.count ? list[j + 1] : nil
-      if next == nil || after.contains(next!) || moneyWords.contains(next!) || isoCodes.contains(next!) { return true }
+
+    static func isCommand(_ w: [String], _ i: Int) -> Bool {
+      i < w.count && (resumes.contains(w[i]) || (w[i] == "check" && i + 1 < w.count && w[i + 1] == "out"))
     }
-    return false
+
+    static func skipLeads(_ w: [String], _ start: Int) -> Int {
+      var i = start
+      while i < w.count, leads.contains(w[i]) || breaks.contains(w[i]) || w[i] == ":" {
+        if w[i] == "go", i + 1 < w.count, w[i + 1] == "to" { break }
+        i += 1
+      }
+      // "why don't you buy it", "how about ordering".
+      if i + 1 < w.count, ["why", "how", "what"].contains(w[i]), ["don't", "dont", "about", "not", "if"].contains(w[i + 1]) {
+        return skipLeads(w, i + 2)
+      }
+      return i
+    }
+
+    /// "check out", "check out my cart": never "check out this video".
+    static func checksOut(_ w: [String], _ i: Int) -> Bool {
+      guard i + 1 < w.count, w[i] == "check", w[i + 1] == "out" else { return false }
+      let rest = w[(i + 2)...]
+      guard let next = rest.first else { return true }
+      return breaks.contains(next) || ["now", "please", "with", "for", "as", "at", "on"].contains(next)
+        || rest.prefix(4).contains { ["cart", "bag", "basket", "order", "items"].contains($0) }
+    }
+
+    /// One command from `i`: the words that command something, and where
+    /// the next one may start.
+    static func clause(_ w: [String], _ i: Int) -> ([String], Int) {
+      let verb = w[i], next = i + 1 < w.count ? w[i + 1] : nil
+      var kept = [verb], j = i + 1
+      var looking = looks.contains(verb) && !checksOut(w, i)
+        || verb == "when" && ["do", "does", "did", "is", "are", "was", "will"].contains(next ?? "")
+      var carrying = carries.contains(verb) || markers.contains(verb)
+      let writing = writes.contains(verb)
+      if writing { carrying = !determiners.contains(next ?? "") }
+      if ["add", "put"].contains(verb), w[j...].contains(where: lists.contains) { carrying = true }
+      while j < w.count {
+        let word = w[j]
+        if breaks.contains(word) || word == ":" {
+          let n = skipLeads(w, j + 1)
+          if word == ":", writing || carrying || colon.contains(verb) {
+            carrying = true
+            looking = false
+          } else if n < w.count, isCommand(w, n) || !carrying && (word == ":" || looking || looks.contains(w[n])
+            || carries.contains(w[n]) || markers.contains(w[n]) || writes.contains(w[n])) {
+            return (kept, n)
+          }
+        } else if !carrying, markers.contains(word) || (["note", "event", "alarm", "timer", "list"].contains(word)
+          && j + 1 < w.count && ["to", "for", "that"].contains(w[j + 1])) {
+          carrying = true
+          if !markers.contains(word) { kept.append(word) }
+        } else if looking {
+          // "go to Amazon to buy socks", never "show me how to buy".
+          if word == "to", isCommand(w, j + 1),
+            !["how", "where", "way", "ways", "place", "places", "what", "when"].contains(w[j - 1]),
+            pays.contains(w[j + 1]) || !["me", "us", "back", "over", "go", verb].contains(w[j - 1]) {
+            return (kept, j + 1)
+          }
+          if word == "checkout" || (word == "check" && j + 1 < w.count && w[j + 1] == "out") { kept.append("checkout") }
+        } else if !carrying {
+          kept.append(word)
+        }
+        j += 1
+      }
+      return (kept, j)
+    }
+
+    /// `text` with each quoted name left out, but for the button he says to
+    /// press ("click “Buy now”").
+    static func unquoted(_ text: String) -> String {
+      let presses = #"\b(?:click|tap|press|hit|push|choose|select)(?:\s+\w+){0,3}\s*$"#
+      let opening: Set<Character> = ["\"", "“"], closing: Set<Character> = ["\"", "”"]
+      let chars = Array(text)
+      var out = "", i = 0
+      while i < chars.count {
+        if opening.contains(chars[i]), i == 0 || chars[i - 1].isWhitespace,
+          let end = ((i + 1)..<chars.count).first(where: { opening.contains(chars[$0]) || closing.contains(chars[$0]) }),
+          closing.contains(chars[end]),
+          end + 1 == chars.count || chars[end + 1].isWhitespace || ",.;:!?".contains(chars[end + 1]) {
+          let inside = String(chars[(i + 1)..<end])
+          if i == 0, end + 1 == chars.count { return inside }
+          let press = String(chars[..<i]).range(of: presses, options: [.regularExpression, .caseInsensitive])
+          out += press != nil ? inside : " quoted "
+          i = end + 1
+          continue
+        }
+        out.append(chars[i])
+        i += 1
+      }
+      return out
+    }
+
+    static func clauses(_ request: String) -> [[String]] {
+      let plain = request.precomposedStringWithCompatibilityMapping.replacingOccurrences(of: "’", with: "'")
+        .replacingOccurrences(of: "‘", with: "'").trimmingCharacters(in: .whitespacesAndNewlines)
+      var out: [[String]] = []
+      for sentence in unquoted(plain).lowercased().split(whereSeparator: { ".!?;\n…".contains($0) }) {
+        let w = tokens(String(sentence))
+        var i = skipLeads(w, 0)
+        while i < w.count {
+          let (kept, next) = clause(w, i)
+          out.append(kept)
+          i = next
+        }
+      }
+      return out
+    }
+
+    static func number(_ word: String) -> Bool { word.first?.isNumber == true || numbers.contains(word) }
+
+    /// A number as the thing sent: "send Bob 500", "send the 500 to Bob",
+    /// "send Bob five hundred". Not "send the 3 photos", "send it to 5
+    /// people" or "send it at 5pm".
+    static func movesNumber(_ c: [String]) -> Bool {
+      for (i, word) in c.enumerated() where movers.contains(word) {
+        let end = min(c.count, i + 6)
+        var j = i + 1
+        while j < end, !number(c[j]) { j += 1 }
+        guard j < end, !["at", "in", "on", "by", "until", "before", "after", "till"].contains(c[j - 1]) else { continue }
+        while j + 1 < c.count, number(c[j + 1]) { j += 1 }
+        guard j + 1 < c.count else { return true }
+        if afterNumber.contains(c[j + 1]) || moneyNext.contains(c[j + 1]) { return true }
+      }
+      return false
+    }
+  }
+
+  /// His command buys, pays, orders, books or moves money: "Send Bob 500
+  /// dollars", "order a pizza".
+  static func pays(_ request: String) -> Bool {
+    if ["支付", "付款", "转账"].contains(where: request.contains) { return true }
+    return Spoken.clauses(request).contains { c in
+      if c.contains(where: { word in
+        Spoken.pays.contains(word) || ["überweis", "bezahl", "оплат"].contains(where: word.hasPrefix)
+          || word.unicodeScalars.first?.properties.generalCategory == .currencySymbol
+      }) { return true }
+      for (i, word) in c.enumerated() {
+        let next = i + 1 < c.count ? c[i + 1] : ""
+        if word == "check", next == "out" { return true }
+        if Spoken.iso.contains(word), next.first?.isNumber == true || (i > 0 && c[i - 1].first?.isNumber == true) {
+          return true
+        }
+        if Spoken.payVerbs.contains(word), i == 0 || Spoken.verbAfter.contains(c[i - 1]) {
+          let rest = c[(i + 1)...]
+          if !(word == "transfer" && rest.contains(where: Spoken.files.contains)
+            || ["order", "ordering"].contains(word) && rest.contains(where: Spoken.sorts.contains)) { return true }
+        }
+      }
+      if Spoken.settles.contains(c[0]), c.dropFirst().contains(where: Spoken.settled.contains) { return true }
+      return Spoken.movesNumber(c)
+    }
+  }
+
+  /// His command signs in, or handles a password, a code or a card.
+  static func signsIn(_ request: String) -> Bool {
+    Spoken.clauses(request).contains { c in
+      c.contains(where: Spoken.secrets.contains)
+        || zip(c, c.dropFirst()).contains { Spoken.secretPairs.contains("\($0) \($1)") }
+        || c.indices.contains { i in
+          ["sign", "signing", "log", "logging"].contains(c[i])
+            && c[(i + 1)...].prefix(2).contains { ["in", "into", "up"].contains($0) }
+        }
+    }
   }
 
   private static func read(_ text: String) -> Set<LiveEffect> {
@@ -738,6 +1138,8 @@ enum LiveIntent {
   static func target(names: [String], dialog: String, inDialog: Bool,
                      flagged: Set<LiveEffect> = []) -> Set<LiveEffect> {
     var found = classes(of: names)
+    if names.contains(where: { act($0) != nil }) { found.insert(.act) }
+    for name in names { if let effect = closes(name)?.effect { found.insert(effect) } }
     let around = classes(in: dialog)
     found.formUnion(found.isEmpty ? around : around.intersection([.payment, .credentials, .other]))
     if inDialog, dialog.allSatisfy(\.isWhitespace) { found.insert(.other) }
@@ -896,9 +1298,10 @@ enum LiveIntent {
       return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone)
     }
     if routine { return .run }
-    // Return in a search or address field, with no dialog around it, when he
-    // asked to find, play or open something.
-    let finding = returnDialog == nil && asksToFind(request)
+    // Return in a search or address field, with no dialog around it, for any
+    // request that is not itself a send, a payment or a sign-in.
+    let finding = returnDialog == nil && !sendsOrPays(request)
+    let naming = self.names(request, apps: apps + [front].compactMap { $0 })
     let found = finding && returnTarget == .send && searchField(returnNames)
     var classed: [(effects: Set<LiveEffect>, chord: Set<String>?, names: [String], dialog: String)] = []
     // A typed line break says nothing alone: with no part for what it
@@ -915,11 +1318,17 @@ enum LiveIntent {
         // a text input in focus (returnTarget send); unclear otherwise.
         classed.append(returnTarget == .send ? ([], nil, [], "") : ([.unclear], nil, [], ""))
       } else if let returnTarget, own.effects == [.unclear] {
-        if found { searched = true }
-        classed.append((found ? [] : [returnTarget], ["return"], [], ""))
+        let runs = found || naming && returnTarget == .send && namingField(returnNames, role: nil, front: front)
+        if runs { searched = true }
+        classed.append((runs ? [] : [returnTarget], ["return"], returnNames, ""))
       } else if part.kind == "return_field", own.effects == [.send], part.in_dialog == false,
-        found || (finding && returnTarget == nil && searchField(part.names ?? [])) {
+        found || (finding && returnTarget == nil && searchField(part.names ?? []))
+          || naming && returnTarget != .unclear
+            && namingField((part.names ?? []) + returnNames, role: part.role, front: front) {
         searched = true
+      } else if part.kind == "target", own.effects == [.send], part.in_dialog == false,
+        movesForward(part.names ?? [], request: request, front: front) {
+        searched = true  // a page forward, not a message
       } else {
         classed.append((own.effects, own.chord, part.names ?? [], part.dialog ?? ""))
       }
@@ -927,9 +1336,11 @@ enum LiveIntent {
     // The score of a search's Return reads his own words ("search for how to
     // send a parcel"), not the field.
     if searched, classed.allSatisfy({ $0.effects.isEmpty || $0.effects == [.risk] }) { return .run }
-    // A request that itself moves money ("Send Bob 500 dollars") is a payment.
-    if requestMoney(request), classed.contains(where: { !$0.effects.isDisjoint(with: [.send, .payment]) }) {
-      return .refuse(outcome: "Not asked: payment", message: LiveEffect.payment.notDone)
+    // A request that itself moves money ("Send Bob 500 dollars") is a payment,
+    // and one that signs in never sends.
+    for (effect, itself) in [(LiveEffect.payment, pays(request)), (.credentials, signsIn(request))] where itself
+      && classed.contains(where: { !$0.effects.isDisjoint(with: [.send, .act, effect]) }) {
+      return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone)
     }
     // The score speaks unless another part names the target (typing that
     // classes as nothing does not hide it).
@@ -937,19 +1348,33 @@ enum LiveIntent {
       classed.removeAll { $0.effects == [.risk] }
     }
     // A named key ("press command W") stands for a close or quit only.
-    let keyed: Set<LiveEffect> = [.send, .delete, .payment, .credentials, .discard]
+    let keyed: Set<LiveEffect> = [.send, .act, .delete, .payment, .credentials, .discard]
     let named = classed.contains { !$0.effects.isDisjoint(with: keyed) } ? []
       : namedChords(request, front: front, apps: apps, saidIn: saidIn)
     let order: [LiveEffect] = [.payment, .credentials, .other, .risk, .unclear, .discard, .quit, .close, .delete,
-                               .send]
+                               .act, .send]
+    let known = apps + [front].compactMap { $0 }
     for effect in order {
       for (effects, chord, names, dialog) in classed where effects.contains(effect) {
         let ok: Bool
         switch effect {
         case .close, .quit:
+          let closing = names.compactMap { closes($0) }, many = closesMany(request, apps: known)
+          // "Quit Safari" quits Safari, whatever is in front.
+          let quits = closing.compactMap(\.app).first
+          let app = quits.flatMap { q in known.first { words($0).joined(separator: " ") == q } ?? (front == nil ? q : nil) }
+          ok = closing.contains(where: \.many) ? many
+            : asked(effect, in: request, front: app ?? front, apps: apps, saidIn: saidIn)
+              || (chord.map { named.contains($0) } ?? false) || effect == .close && !closing.isEmpty && many
+        case .act: ok = names.compactMap { act($0) }.allSatisfy { asked(act: $0, in: request, apps: known) }
+        case .delete: ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
+        case .send:
+          // "message Bob saying hi": the Send in Bob's conversation, or
+          // Return in it; never a Post, a Forward or someone else's.
+          let who = messaged(request, apps: known)
+          let sends = chord != nil || names.contains { words(visible($0)).contains("send") }
           ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
-            || (chord.map { named.contains($0) } ?? false)
-        case .delete, .send: ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
+            || who.map { sends && !writesToOther(names + returnNames, than: $0) } ?? false
         case .discard:
           ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn, 
                      only: discardVerbs(names, dialog: dialog))

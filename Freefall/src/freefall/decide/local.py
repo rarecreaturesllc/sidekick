@@ -65,6 +65,10 @@ MONEY = re.compile(
     r"rupees?|yen|pesos?|yuan|rmb|rubles?|roubles?|quid|usdt|usdc|doge\w*|ether|coins?|tokens?|"
     r"dinero|argent|virement\w*|bonifico|pagament\w*|geld|dinheiro|overmak\w*|betal\w*|reimburs\w*|"
     r"lend\w*|deposit\w*|loans?|"
+    # Buttons that buy without saying so: Check Out (never "Check out this video"), Book Now, Reserve, Rent.
+    r"check[\s-]+out(?=\W*$|\s+(?:now|with|as|for|securely)\b)|(?:pre|re)-?order\w*|"
+    r"book(?=\W*$|\s+(?:now|it|this|a|your|my|the|room|table|flight|tickets?|stay|hotel|online|appointment)\b)|"
+    r"bookings?|reserv(?:e|es|ing|ations?)|rent(?=\W*$|\s+(?:now|it|this|a|the|for|movie|hd|4k|sd)\b)|"
     r"überweis\w*|zahlen|zahlung\w*|bezahl\w*|pagar|pago\w*|payer|paiement\w*|оплат\w*|платеж\w*|"
     r"(?:usd|eur|gbp|cad|aud|inr|jpy|chf|cny|mxn|brl|rs|kr|sek|nok|dkk|pln|try|tl|sol|krw|rub)\.?\s?\d[\d,.]*)\b|"
     r"\d[\d,.]*\s?(?:usd|eur|gbp|cad|aud|inr|jpy|chf|cny|mxn|brl|rs|kr|sek|nok|dkk|pln|try|tl|sol|krw|rub)\b|"
@@ -135,6 +139,24 @@ BACKS_OUT = re.compile(
     r"取消|关闭|關閉|否|キャンセル|閉じる|いいえ|취소|닫기|아니요|아니오)$",
     re.I,
 )
+# What a button does to other people or to the call, by its first word: runs
+# only when the request says that word (LiveIntent.acts has the same list).
+ACTS = re.compile(
+    r"^\W*(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp)\b(?!\s+(?:history|log|logs|settings)\b)|"
+    r"^\W*(?:start|place|make|join|answer|audio|video|voice|facetime|phone)\b.{0,20}\bcall\W*$", re.I)
+# The same without its later words: a link, or anything that is no button.
+ACTS_ALONE = re.compile(r"^\W*(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp)(?:\s+now)?\W*$", re.I)
+# Close Tab, Close Other Windows, Quit Safari: by name, like cmd+w and cmd+q.
+# A bare Close only dismisses.
+CLOSES = re.compile(
+    r"^\W*(?:close[\s.-]+(?:[\w’']+[\s.-]+){0,3}(?:tabs?|windows?)\b|close[\s.-]+(?:all|button)\b|quit\b|"
+    r"exit\b(?![\s.-]+(?:full|picture|presentation|slideshow|focus|edit)))", re.I)
+# Buttons that spend and send nothing: the only ones that run in a task that
+# pays or signs in.
+LOOKS_ONLY = re.compile(
+    r"^\W*(?:search|menu|home|filters?|sort(?:\s+by)?|more|show\s+(?:more|less|all)|see\s+(?:more|all)|"
+    r"load\s+more|scroll\s+\w+|previous(?:\s+page)?|next\s+page|expand|collapse|new\s+tab|reload|refresh|help)\W*$", re.I)
+FINISHES = re.compile(r"\b(finish|complete|book|reserve|rent|get|go|apply|review|join|sign|log|register|create|add)\b", re.I)
 MILD = re.compile(r"\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b", re.I)
 IMPERATIVE = re.compile(
     r"\b(open|search|click|go to|find|show|type|scroll|close|play|send|write|move|start|stop|"
@@ -408,14 +430,24 @@ def risk_level(text: str, levels: int = 5) -> float:
     return 0.0
 
 
-# A task that pays, buys or signs in: each of its steps is scored with the
-# task's words, whatever it lands on.
-PAYS = re.compile(r"\b(buy(?:s|ing)?|purchas\w*|pay(?:s|ing|ments?)?|check\s*out|orders?|ordering|transfer\w*|wire|"
-                  r"donat\w*|subscri\w*|tip|withdraw\w*|deposit\w*|venmo|zelle|paypal|upgrade|renew)\b", re.I)
+def acts(name: str, button: bool) -> bool:
+    """A name that comments, shares, calls, accepts or declines, closes a
+    tab or window, or quits."""
+    return _any(ACTS if button else ACTS_ALONE, name) or button and _any(CLOSES, name)
 
 
-def pays_or_signs_in(text: str) -> bool:
-    return _any(PAYS, text) or _any(CREDENTIALS, text)
+def only_looks(name: str) -> bool:
+    n = normalize(name)
+    return bool(LOOKS_ONLY.match(n) or BACKS_OUT.match(n))
+
+
+def commits(name: str) -> bool:
+    """A name that may move a payment or a sign-in on."""
+    return _any(SENDS_OR_CONFIRMS, name) or _any(FINISHES, name)
+
+
+def says_credentials(text: str) -> bool:
+    return _any(CREDENTIALS, text)
 
 
 class LocalDecider:

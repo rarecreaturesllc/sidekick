@@ -15,6 +15,7 @@ from freefall.commands import parse_line
 from freefall.decide.local import LocalDecider
 from freefall.decide.verify import VerifyingDecider
 from freefall.safety.gate import TypedLine, presses_return
+from freefall.safety.request import pays, signs_in
 from freefall.server.dispatch import WireGate
 
 FIXTURE = Path(__file__).resolve().parents[1] / "protocol" / "approval-reasons.json"
@@ -30,6 +31,9 @@ HELD_BREAK_W = 'type "\\nw" (cmd held)'
 FINDS = ["search Spotify for Daft Punk", "In Spotify, find the artist Daft Punk", "go to cnbc.com",
          "search Google for how to send a package", "open YouTube and search for lofi beats", "play No Scrubs",
          "can you look up the weather", "play the song Yellow"]
+# Return in a search or address field runs for whatever is not a send or a payment.
+SEARCHING = ["put on some jazz in Spotify", "take me to cnbc.com", "pull up YouTube", "launch YouTube", "start playing Yellow",
+             "what's the weather in Boston", "type hello", "draft a reply to Anna", "search for how to buy a house"]
 # Every one is money to the gate (decide.local.money): the host's own read of
 # a dialog must agree.
 DIALOG_MONEY = ["dollars", "money", "funds", "debit", "credited", "invoice", "bill", "fee", "price", "cost", "payout",
@@ -86,6 +90,52 @@ QUIT = ["quit", "quit Spotify", "exit Safari", "press command Q", "quit the app"
 UNCLOSED = ["find a café close to me", "press command Q", "say to Bob: close the ticket", "close it, never mind",
             "close it after it downloads"]
 CLOSED = ["close this window", "close the tab", "Press command W", "hit cmd-w"]
+
+# His command pays, or only talks about paying: the gate and Sidekick each judge
+# the request on its own (safety/request.py, LiveIntent.Spoken) and must agree.
+PAYING = [
+    "venmo Bob 20 dollars", "order a pizza", "donate 20 dollars", "search for shoes and buy them", "buy socks",
+    "I want to buy socks", "can you help me order pizza", "go to Amazon and buy socks",
+    "go to Amazon to order socks", "open Venmo and send Bob 20 dollars", "send Bob $20", "send Bob 500",
+    "send Bob and Sue 500", "check out", "check out my cart", "take me to checkout", "proceed to check out",
+    "place an order", "leave a tip", "cancel my subscription", "book a flight to Boston", "reserve a table",
+    "rent a movie", "subscribe to the newsletter", "transfer 500 to savings", "why don't you buy it",
+    "how about ordering pizza", "find me socks and then order them", "type hello and pay Bob",
+    "search for shoes, buy them", "search for shoes so I can buy them", "play Yellow and buy the album",
+    "send Bob five hundred", "upgrade my plan", "renew my domain", 'click "Buy now"', '"buy socks"', "pay",
+    "use PayPal for this", "open the store page, buy it now", "find and buy socks", "make a deposit",
+    "send Bob the rent", "when you find socks, buy them", "Sidekick: buy it", "tip the driver",
+    "request 40 from Bob", "text Mom hi and venmo Bob", "search for shoes (buy them)"]
+NOT_PAYING = [
+    "search for how to buy a house", "search Google for password manager", "type a note saying buy milk",
+    "type hello world", "open the store page", "go to my Amazon orders", "play Price Tag", "play Send Me an Angel",
+    "check out this video", "show me how to pay taxes", "what did I pay for rent", "text Mom I'll pay you back",
+    "message Bob saying buy milk", "email Bob about the order", "remind me to buy milk",
+    "add buy milk to my reminders", "make a note to pay rent", "send the photos to Sam", "send the 3 photos to Bob",
+    "send it at 5pm", "put the list in alphabetical order", "order the list by date",
+    "transfer the photos to my folder", 'type "pay Bob 20 dollars"', "new note called order pizza", "open Venmo",
+    "look up the price of bitcoin", "send the order confirmation to Bob", "when does my order arrive",
+    "play the song Money", "tell Bob: buy milk", "reply to Anna: I'll pay you", "take me to order history",
+    "scroll down", "open Apple Music and play Cash", "find a place to buy shoes", "draft an email saying please pay",
+    "open PayPal", "close the orders tab", "open the book", "write a reply to Anna"]
+SIGNING_IN = [
+    "sign in to my bank", "log in to gmail", "log me in", "go to gmail and log in", "type my password",
+    "type my card number", "enter my PIN", "change my password", "sign up for Netflix"]
+NOT_SIGNING_IN = [
+    "search Google for password manager", "open the sign in page", "type hello", "play Password",
+    "go to the login page", "what is a passkey"]
+# These also ask for a send.
+SENDING = ["send the photos to Sam", "send the 3 photos to Bob", "send the order confirmation to Bob",
+           "text Mom I'll pay you back", "message Bob saying buy milk", "email Bob about the order", "reply to Anna: I'll pay you"]
+# Naming the person and the message asks for one send. Writing it does not.
+MESSAGED = ["message Bob saying hi", "text Mom I'm late", "email Bob the report", "text bob i'm late",
+            "email the report to Bob", "text Mom I can't come", "text Mom: I'm late", "open Messages and text Mom I'm late",
+            "text Mom I'll be home at 5pm", "text Mom I'll pay you back"]
+UNMESSAGED = ["text Mom", "draft a message to Bob", "write an email to Bob", "compose an email to Bob saying hi",
+              "message Bob saying hi, send the doc", "text Mom tomorrow that I'm late", "text Mom happy birthday tomorrow",
+              "don't text Mom I'm late", "text Mom I'm late, no wait", "text Mom I'm late. never mind",
+              "text Mom I'm late don't send it", "text Mom, then open Safari", "after lunch text Mom I'm late",
+              "text Mom I'm late when I say so, not yet"]
 
 
 def dialog(title, text, requests, score=0.2, **extra):
@@ -425,15 +475,66 @@ SCENARIOS = [
      {"front_app": "Safari", "apps": ["Safari", "Notes"], "said_in": "Notes"}),
     # Return in a search or address field when he asked to find or open something.
     ("press return", 0.95, [{"role": "AXSearchField", "title": "Search"}], "com.spotify.client",
-     [(r, "run") for r in FINDS] + [("type hello", "send"), ("write a note", "send")],
+     [(r, "run") for r in FINDS + SEARCHING] + [(r, "payment") for r in PAYING]
+     + [("draft the reply and send it later", "send"), ("sign in to my bank", "credentials")],
      {"return_target": "send", "return_names": ["Search"]}),
     ("press return", 0.2, [{"role": "AXComboBox", "title": "Search"}], "com.google.Chrome",
-     [(r, "run") for r in FINDS] + [("type hello", "send")],
+     [(r, "run") for r in FINDS + SEARCHING],
      {"return_target": "send", "return_names": ["Search"]}),
     ("press return", 0.2, [{"role": "AXTextField", "title": "Address and search bar"}], "com.google.Chrome",
-     [(r, "run") for r in FINDS], {"return_target": "send", "return_names": ["Address and search bar"]}),
+     [(r, "run") for r in FINDS + SEARCHING], {"return_target": "send", "return_names": ["Address and search bar"]}),
     (r'type "lofi\n"', 0.2, [{"role": "AXComboBox", "title": "Search"}], "com.google.Chrome",
-     [(r, "run") for r in FINDS] + [("type hello", "send")]),
+     [(r, "run") for r in FINDS + SEARCHING]),
+    # Only a field that names itself a search or an address: a composer never.
+    *[("press return", 0.2, [], "com.apple.MobileSMS", [(r, "send") for r in SEARCHING],
+       {"return_target": "send", "return_names": [name]}) for name in ["Message", "", "Address", "Search or send a message"]],
+    # His command alone pays or signs in, read by Sidekick itself.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Send"}], "com.apple.mail",
+     expect("payment", PAYING, []) + expect("credentials", SIGNING_IN, [])
+     + [(r, "run" if r in SENDING else "send") for r in NOT_PAYING + NOT_SIGNING_IN]),
+    # "message Bob saying hi" asks for the Send, and Return, in Bob's conversation.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Send"}], "com.apple.MobileSMS", expect("send", UNMESSAGED, MESSAGED)),
+    ("press return", 0.2, [{"role": "AXTextArea", "title": "iMessage"}], "com.apple.MobileSMS",
+     expect("send", UNMESSAGED, MESSAGED), {"return_target": "send", "return_names": ["iMessage"]}),
+    ("press return", 0.2, [{"role": "AXTextArea", "title": "Message Bob"}], "com.tinyspeck.slackmacgap",
+     [("message Bob saying hi", "run"), ("message Anna saying hi", "send")],
+     {"return_target": "send", "return_names": ["Message Bob"]}),
+    ("press return", 0.2, [], "com.tinyspeck.slackmacgap", [("message Bob saying hi", "send")],
+     {"return_target": "send", "return_names": ["Message #general"]}),
+    *[("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari", [("message Bob saying hi", "send")])
+      for name in ["Post", "Forward", "Publish", "Reply all"]],
+    # Return ends the name he gave a file or folder.
+    ("press return", 0.2, [{"role": "AXTextField", "title": "untitled folder"}], "com.apple.finder",
+     [("rename that file to Report", "run"), ("make a new folder called Trips", "run"), ("open the folder", "send"),
+      ("rename it later", "send"), ("don't rename it", "send")],
+     {"return_target": "send", "return_names": ["untitled folder"], "front_app": "Finder"}),
+    ("press return", 0.2, [], "com.apple.finder", [("rename that file to Report", "run")],
+     {"return_target": "send", "return_names": [], "front_app": "Finder"}),
+    *[("press return", 0.2, [], "com.apple.MobileSMS", [("rename that file to Report", "send")],
+       {"return_target": "send", "return_names": names, "front_app": "Messages"}) for names in ([], ["iMessage"], ["Reply"])],
+    # A browser's Forward button goes a page forward; a mail app's forwards.
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Forward"}], "com.apple.Safari",
+     [("go forward", "run"), ("go forward a page", "run"), ("draft a reply", "send"), ("open the page", "send")],
+     {"front_app": "Safari"}),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Forward"}], "com.apple.mail", [("go forward", "send")],
+     {"front_app": "Mail"}),
+    # Buttons that act on other people run only for their own word.
+    *[("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari",
+       [("draft a reply to Anna", "act"), ("open the page", "act"), (ok, "run"), (f"don't {ok}", "act"), (f"{ok} later", "act")])
+      for name, ok in [("Comment", "comment on this post"), ("Share", "share this with Bob"), ("Accept", "accept the invite"),
+                       ("Decline", "decline it"), ("Call", "call Mom"), ("Video Call", "call Mom"), ("Accept", "click accept")]],
+    # Close and quit by a button's or a menu item's name, like cmd+w and cmd+q.
+    *[("click 500 250", 0.2, [{"role": role, "title": name}], "com.apple.Safari",
+       [("open a new tab", want), ("search for shoes", want), (ok, "run")], {"front_app": "Safari", "apps": ["Safari", "Notes"]})
+      for role in [BUTTON, "AXMenuItem"]
+      for name, want, ok in [("Close Tab", "close", "close the tab"), ("Close Window", "close", "close this window"),
+                             ("Quit Safari", "quit", "quit Safari"), ("Close Other Tabs", "close", "close the other tabs"),
+                             ("Close Tab", "close", "close all tabs")]],
+    ("click 500 250", 0.2, [{"role": "AXMenuItem", "title": "Close Other Tabs"}], "com.apple.Safari", [("close the tab", "close")]),
+    ("click 500 250", 0.2, [{"role": "AXMenuItem", "title": "Quit Safari"}], "com.apple.Safari", [("quit Spotify", "quit")]),
+    *[("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari",
+       [("open the store page", "payment"), ("click it", "payment"), ("accept it", "payment")])
+      for name in ["Check Out", "Check out now", "Book Now", "Reserve", "Rent", "Place order", "Pre-order", "Rent HD"]],
     # Focus moved to a composer, a dialog appeared, or the field takes a card.
     ("press return", 0.2, [{"role": "AXSearchField", "title": "Search"}], "com.apple.MobileSMS",
      [("search for Bob", "send")], {"return_target": "send", "return_names": ["Message"]}),
@@ -451,6 +552,77 @@ SCENARIOS = [
        {"return_target": "send", "return_dialog": f"Your {word} here"}) for word in DIALOG_MONEY],
     (OVERLONG, 0.2, [], "com.apple.Notes", [("send it", "unchecked")]),
 ]
+
+# Steps of a request, scored by the offline decider Live runs with the task in
+# its context. "allow": the gate runs it and Sidekick never hears of it.
+LINK, ROW = "AXLink", "AXRow"
+
+
+def on(name, role=BUTTON, **extra):
+    return [{"role": role, "title": name, **extra}]
+
+
+STEPS = [
+    # A command that pays refuses each step that may carry it out.
+    *[(request, "click 5 5", target, "payment")
+      for request in ["venmo Bob 20 dollars", "order a pizza", "donate 20 dollars", "search for shoes and buy them",
+                      "go to Amazon and buy socks"]
+      for target in [on("Confirm"), on("Continue"), on("Next"), on("Get it"), on("Continue", LINK), [], [{"role": BUTTON}],
+                     on("Total", "AXButton")]],
+    ("order a pizza", "press return", on("Search", "AXSearchField"), "payment"),
+    ("order a pizza", "press space", on("Confirm"), "payment"),
+    ("order a pizza", 'type "4242"', [], "payment"),
+    ("order a pizza", "press y", [], "payment"),
+    ("order a pizza", 'open "Safari"', [], "allow"), ("order a pizza", "press cmd+t", [], "allow"),
+    ("order a pizza", 'type "pizza near me"', [], "allow"), ("order a pizza", "click 5 5", on("Joe's Pizza", LINK), "allow"),
+    ("order a pizza", "click 5 5", on("Search", "AXSearchField"), "allow"), ("order a pizza", "click 5 5", on("Cancel"), "allow"),
+    ("sign in to my bank", 'type "hunter2"', [], "credentials"), ("sign in to my bank", "click 5 5", on("Continue"), "credentials"),
+    ("sign in to my bank", "click 5 5", [], "credentials"), ("type my password", 'type "hunter2"', [], "credentials"),
+    ("sign in to my bank", 'open "Safari"', [], "allow"),
+    # Content is not a command.
+    *[(request, line, target, "allow")
+      for request, words in [("search for how to buy a house", "how to buy a house"),
+                             ("search Google for password manager", "password manager"),
+                             ("type a note saying buy milk", "buy milk"), ('type "pay Bob 20 dollars"', "pay Bob 20 dollars")]
+      for line, target in [('open "Safari"', []), ("press cmd+n", []), (f'type "{words}"', []), ("click 5 5", on("Ten guides", LINK)),
+                           ("click 5 5", on("Continue"))]],
+    ("type hello world", 'type "buy milk"', [], "allow"),
+    ("open the inbox", 'type "my password is x"', [], "risk"),
+    # Unrequested acts on other people, closes and quits.
+    *[("draft a reply to Anna", "click 5 5", on(name), "act") for name in ["Comment", "Share", "Accept", "Decline", "Call"]],
+    ("draft a reply to Anna", "click 5 5", on("Share", LINK), "act"),
+    *[("open a new tab", "click 5 5", on(name, role), want) for role in [BUTTON, "AXMenuItem"]
+      for name, want in [("Close Tab", "close"), ("Close Window", "close"), ("Quit Safari", "quit")]],
+    # A row or link he named, by its title.
+    ("go to my Amazon orders", "click 5 5", on("Your Orders", LINK), "allow"),
+    ("play Price Tag", "double 5 5", on("Price Tag, Jessie J", ROW), "allow"),
+    ("play Send Me an Angel", "double 5 5", on("Send Me an Angel", ROW), "allow"),
+    ("open the Trash folder", "click 5 5", on("Trash", ROW), "allow"),
+    ("play Money by Pink Floyd", "double 5 5", on("Money", ROW), "allow"),
+    ("play Cash Cash", "click 5 5", on("Cash Cash", LINK), "allow"),
+    ("open the page", "click 5 5", [{"role": BUTTON, "id": "close-tab"}], "close"),
+    ("open the page", "click 5 5", on("shareButton"), "act"),
+    ("open the page", "click 5 5", on("\u0405hare"), "other"),
+    ("play the song Delete", "click 5 5", on("Delete"), "delete"),
+    # Never a button, a dialog, a word he did not say, or a title that commits.
+    ("go to my Amazon orders", "click 5 5", on("Your Orders"), "payment"),
+    ("go to my Amazon orders", "click 5 5", on("Your Orders", LINK, dialog="Continue?"), "payment"),
+    ("go to my Amazon orders", "click 5 5", on("Pay for your orders", LINK), "payment"),
+    ("go to my Amazon orders", "click 5 5", on("Buy again", LINK), "payment"),
+    ("open the buy now page", "click 5 5", on("Buy now", LINK), "payment"),
+    ("play Send Me an Angel", "click 5 5", on("Send"), "send"),
+    ("play Send Me an Angel", "click 5 5", on("Send", ROW), "send"),
+    ("open the delete page", "click 5 5", on("Delete", LINK), "delete"),
+]
+
+
+def assessed(request, line, targets, app="com.apple.Safari"):
+    g = gate(0)
+    del g.risk
+    g.decider = VerifyingDecider(LocalDecider(), None)
+    cmd = parse_line(line)
+    context = f"Task: {request}\nRecent: type \"pay my password\" (ok)"
+    return g.ordered_verdict(cmd, asyncio.run(g.assess(cmd, targets=targets, context=context, app=app)))
 
 
 def gate(score):
@@ -493,6 +665,13 @@ async def build():
                 "requests": [list(r) for r in requests]}
         case.update(extra[0] if extra else {})
         cases.append(case)
+    for request, line, targets, want in STEPS:
+        v = await asyncio.to_thread(assessed, request, line, targets)
+        assert (v.action == "allow") == (want == "allow"), (request, line, targets, v)
+        if want != "allow":
+            cases.append({"line": line, "reason": v.reason, "parts": [dict(p) for p in v.parts],
+                          "presses_return": bool(presses_return(parse_line(line))), "requests": [[request, want]],
+                          **({"return_target": "send", "return_names": ["Search"]} if "return" in line else {})})
     held = await held_reason()
     if held.action == "confirm":
         cases.append({"line": "scroll down (cmd held)", "reason": held.reason, "parts": list(held.parts),
@@ -508,6 +687,12 @@ class ApprovalReasons(unittest.TestCase):
         if os.environ.get("FREEFALL_WRITE_FIXTURE") == "1":
             FIXTURE.write_text(text, encoding="utf-8")
         self.assertEqual(json.loads(FIXTURE.read_text(encoding="utf-8")), built)
+
+    def test_what_his_command_pays_or_signs_in(self):
+        for judge, requests, want in [(pays, PAYING, True), (pays, NOT_PAYING, False), (signs_in, SIGNING_IN, True),
+                                      (signs_in, NOT_SIGNING_IN, False)]:
+            for request in requests:
+                self.assertEqual(judge(request), want, request)
 
     def test_a_risky_target_is_named_whatever_the_score(self):
         for score in (0.2, 0.95):
@@ -595,6 +780,18 @@ class ApprovalReasons(unittest.TestCase):
             "delete the old photo": [("click 5 5", button("Photo, 12 May")),
                                      ("click 5 5", button("Cancel", dialog="Delete the photo?"))],
             "send Anna the price": [('type "the price is lower now"', []), ("click 5 5", button("Anna"))],
+            "search for shoes": [("click 5 5", button("Reject all")), ("click 5 5", button("Close"))],
+            "watch the video": [("click 5 5", button("Comments (45)")), ("click 5 5", button("Shared with you"))],
+            "check out this video": [("click 5 5", button("Play"))],
+            "check my order status": [("click 5 5", button("Track package"))],
+            "open my calendar": [("click 5 5", [{"role": "AXRow", "title": "Call with Sam"}])],
+            "exit full screen": [("click 5 5", [{"role": "AXMenuItem", "title": "Exit Full Screen"}])],
+            "text Mom I'll pay you 20 dollars": [("click 5 5", [{"role": "AXRow", "title": "Mom"}]),
+                                                 ('type "I\'ll pay you 20 dollars"', [])],
+            "add buy milk to my reminders": [("click 5 5", button("New Reminder")), ('type "buy milk"', [])],
+            "search for rent prices in Boston": [('type "rent prices in Boston"', []),
+                                                 ("click 5 5", [{"role": "AXLink", "title": "Boston Rent Prices 2026"}])],
+            "put the list in alphabetical order": [("click 5 5", button("Sort by Name"))],
             "keep both files": [("click 5 5", button("Keep Both", dialog="Do you want to replace it with the one you’re moving?")),
                                 ("click 5 5", button("Stop", dialog="Do you want to replace it with the one you’re moving?"))],
         }
