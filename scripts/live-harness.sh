@@ -55,13 +55,13 @@ ui)
   # The whole app (companion, dashboard, menu bar) in the private home, for recordings.
   [[ -p "$fifo" ]] || mkfifo "$fifo"
   open -g -n "$app" --env CFFIXED_USER_HOME="$home" --stdout "$root/harness.stdout" --stderr "$root/harness.stderr" \
-    --args --live-harness --ui --fifo "$fifo" --log "$log"
+    --args -liveMLX "${SIDEKICK_HARNESS_MODEL:-small}" -completedSetupV2 YES --live-harness --ui --fifo "$fifo" --log "$log"
   ;;
 run)
   [[ -p "$fifo" ]] || mkfifo "$fifo"
   # LaunchServices makes the test app its own responsible process for privacy checks.
   open -g -n "$app" --env CFFIXED_USER_HOME="$home" --stdout "$root/harness.stdout" --stderr "$root/harness.stderr" \
-    --args --live-harness --fifo "$fifo" --log "$log"
+    --args -liveMLX "${SIDEKICK_HARNESS_MODEL:-small}" --live-harness --fifo "$fifo" --log "$log"
   ;;
 send) shift; printf '%s\n' "$*" > "$fifo" ;;
 stop) printf 'quit\n' > "$fifo" ;;
