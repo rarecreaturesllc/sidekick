@@ -2166,14 +2166,15 @@ public final class ClientSession {
 
     private func dispatchInput(_ cmd: WireCommand, _ command: Command, backend: Executor,
                                mapping: Mapping?, ticket: UUID, entry: ElementEntry<AXNode>? = nil,
-                               verifyReturn: (() -> Bool)? = nil) {
+                               verifyReturn: (() -> Bool)? = nil, yieldingSince: Double? = nil) {
+        let started = yieldingSince ?? clock.now()
         // Once per command: a revalidated one that lost its sample again fails below.
         if frameCheck(cmd.frame_seq, command, mapping, id: cmd.cmd_id) == .unsampled,
            dispatchLock.withLock({ revalidated != cmd.cmd_id }) {
             let now = clock.now()
             awaitSample(cmd, command, since: now, deadline: now + sampleWait) { [weak self] in
                 self?.dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket,
-                                    entry: entry, verifyReturn: verifyReturn)
+                                    entry: entry, verifyReturn: verifyReturn, yieldingSince: yieldingSince)
             }
             return
         }
@@ -2198,7 +2199,7 @@ public final class ClientSession {
                 return
             case .wait(let seconds):
                 let now = clock.now()
-                let since = hold?.since ?? now
+                let since = hold?.since ?? yieldingSince ?? now
                 guard now - since < yieldLimit else {
                     // Still busy: say so, and give the line back unrun. The
                     // brain looks again and sends the next one, which waits too.
@@ -2212,18 +2213,33 @@ public final class ClientSession {
                     guard let self, self.hold?.id == id, self.generation == ticket,
                           self.inFlight?.cmd_id == cmd.cmd_id else { return }
                     self.dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket,
-                                       entry: entry, verifyReturn: verifyReturn)
+                                       entry: entry, verifyReturn: verifyReturn, yieldingSince: yieldingSince)
                 }
                 return
             }
         }
         if !command.isGuideSafe { dispatching = cmd.cmd_id }
+        // The user's input stopped the line before it did anything: it waits
+        // for the pause and goes through every check again, within one
+        // `yieldLimit` in all. Not an open or an element line (either may have
+        // acted without posting events), nor one with a one-shot approval.
+        var again: (() -> Void)?
+        if verifyReturn == nil, entry == nil, Self.drivesInput(command) {
+            again = { [weak self] in
+                self?.dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket,
+                                    yieldingSince: started)
+            }
+        }
+        let waitAgain: () -> (() -> Void)? = { [weak self] in
+            guard let self, self.clock.now() - started < self.yieldLimit else { return nil }
+            return again
+        }
         let run: (Executor.DriveTarget?) -> Void = { [weak self] target in
             guard let self, self.generation == ticket else { return }
             // Yield mode: the user's input abandons the command before its next event.
             let live = { self.generation == ticket && !self.yielded(cmd.cmd_id) }
             if !live() {
-                DispatchQueue.main.async { self.yieldResult(cmd, ticket: ticket, posted: 0, nil) }
+                DispatchQueue.main.async { self.yieldResult(cmd, ticket: ticket, posted: 0, nil, again: waitAgain()) }
                 return
             }
             // Installed only on the serial executor for this one command,
@@ -2333,7 +2349,7 @@ public final class ClientSession {
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if self.yielded(cmd.cmd_id) {
-                    self.yieldResult(cmd, ticket: ticket, posted: posted, out)
+                    self.yieldResult(cmd, ticket: ticket, posted: posted, out, again: waitAgain())
                     return
                 }
                 if let entry, out.ok, case .draw(let d) = command, let area = out.area {
@@ -2369,7 +2385,7 @@ public final class ClientSession {
                     self.work.async { run(target) }
                 } catch {
                     guard self.generation == ticket else { return }
-                    if self.yielded(cmd.cmd_id) { self.yieldResult(cmd, ticket: ticket, posted: 0, nil); return }
+                    if self.yielded(cmd.cmd_id) { self.yieldResult(cmd, ticket: ticket, posted: 0, nil, again: waitAgain()); return }
                     self.finish(cmd, self.staleOutcome(cmd, self.staleReason(cmd, command, mapping, fallback: "approach_cancelled")))
                 }
             }
@@ -2399,16 +2415,23 @@ public final class ClientSession {
 
     /// Yield mode: the result of a command the user's input abandoned. One
     /// that finished stands as it is; one that posted nothing did not run
-    /// (`user_active`); one that posted part of its input may have partly
-    /// run (`user_active_partial`), so the brain checks before repeating it.
-    private func yieldResult(_ cmd: WireCommand, ticket: UUID, posted: Int, _ out: ExecOutcome?) {
+    /// (`user_active`), so it waits and runs `again` when it may; one that
+    /// posted part of its input, or wrote text it could not read back, may
+    /// have partly run (`user_active_partial`), so the brain checks before
+    /// repeating it.
+    private func yieldResult(_ cmd: WireCommand, ticket: UUID, posted: Int, _ out: ExecOutcome?, again: (() -> Void)?) {
         guard generation == ticket else { return }
+        let wrote = posted > 0 || ["insertion_unverified", "replacement_unverified"].contains(out?.error)
         if let out, out.ok {
             finish(cmd, out)
+        } else if !wrote, let again {
+            dispatching = nil
+            dispatchLock.withLock { _abandoned = nil }
+            again()
         } else {
             var given = out ?? ExecOutcome(ok: false, via: "none")
             given.ok = false
-            given.error = posted > 0 ? Self.userActivePartial : Self.userActive
+            given.error = wrote ? Self.userActivePartial : Self.userActive
             finish(cmd, given)
         }
     }

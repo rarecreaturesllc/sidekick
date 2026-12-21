@@ -207,6 +207,36 @@ import Testing
         }
     }
 
+    /// Input that arrives after a line was handed over but before it posted
+    /// anything delays the line; it is not given back to be planned again.
+    @Test func inputBeforeTheFirstEventDelaysTheLine() async throws {
+        let f = fixture(idle: 0.05)
+        defer { f.s.close() }
+        label(f.s, "Working")
+        for (id, line) in [("c1", "click 100 100"), ("c2", "type \"hello\"")] {
+            let gate = DispatchSemaphore(value: 0)
+            f.s.work.async { gate.wait() }
+            f.deliver(id, line)
+            #expect(f.s.dispatching == id)
+            let touched = f.user(.keyDown, key: 0)
+            gate.signal()
+            let before = f.posts.count
+            await settle(f)
+            #expect(f.results.last?.cmd_id == id && f.results.last?.ok == true, "\(line): \(String(describing: f.results.last?.error))")
+            #expect(f.posts.count > before && f.posts[before] >= touched + 0.05)
+        }
+        #expect(f.nacks.isEmpty)
+        // One limit for all of its waits.
+        f.s.yieldLimit = 0
+        let gate = DispatchSemaphore(value: 0)
+        f.s.work.async { gate.wait() }
+        f.deliver("c3", "click 100 100")
+        f.user(.mouseDown, x: 5)
+        gate.signal()
+        await settle(f)
+        #expect(f.results.last?.cmd_id == "c3" && f.results.last?.error == ClientSession.userActive)
+    }
+
     /// Input after a command posted part of its input stops it before its
     /// next event; it comes back as possibly partly run, never as unrun.
     @Test func inputMidCommandAbandonsItAndTheTaskGoesOn() async throws {
