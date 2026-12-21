@@ -14,7 +14,7 @@ On-device dictation and a screen assistant in one app, for Apple silicon and mac
 
 [![Sidekick opens a site, answers a question about it, scrolls, searches Spotify, plays and pauses music, then quits Spotify](docs/media/demo.webp)](docs/media/demo.mp4)
 
-<sub>Sidekick 0.2.41 on an M6 Mac with the smallest local model, Gemma 4 E2B. Each time shown is how long that request took. The clip runs at normal speed. Requests were entered as text for the recording, and private parts of the screen are blurred. [Watch the video](docs/media/demo.mp4).</sub>
+<sub>Sidekick 0.2.41 on an M6 Mac with the smallest local model, Gemma 4 E2B. Each time shown is how long that request took. The clip runs at normal speed. Requests were entered as text for the recording, and private parts of the screen are blurred. [Watch the video](docs/media/demo.mp4). Version 0.2.41 is on its way; the current download is 0.2.40.</sub>
 
 ## Two ways to use it
 
