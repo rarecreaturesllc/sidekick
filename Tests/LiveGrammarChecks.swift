@@ -238,23 +238,35 @@ import Foundation
     LiveRouter.playerInFront = { true }
     for phrase in pauses { expect(phrase, .actions([.media(.pause)])) }
     expect("Unpause", .actions([.media(.play)]))
-    expect("Search for Radiohead", .planner)
+    expect("Search for Radiohead", .actions([.webSearch("Radiohead")]))
     expect("Search for Radiohead on the web", .actions([.webSearch("Radiohead")]))
     expect("Google Radiohead", .actions([.webSearch("Radiohead")]))
     for (phrase, control) in [("Pause", LiveControl.pause), ("Stop", .stop), ("Stop it", .stop), ("Stop that", .stop)] {
       expect(phrase, .control(control))
     }
+    // Spotify merely in front: only music is searched there.
     LiveRouter.spotifyInFront = { true }
-    for verb in ["Search for", "Look up", "Look for", "Find"] {
-      expect("\(verb) Radiohead", spotify("Radiohead"))
+    for verb in ["Search for", "Find"] {
       expect("\(verb) the artist Daft Punk", spotify("Daft%20Punk"))
+      expect("\(verb) songs by Radiohead", spotify("songs%20by%20Radiohead"))
+      expect("\(verb) the album OK Computer", spotify("the%20album%20OK%20Computer"))
     }
+    for (phrase, query) in [("Look up flights to Boston", "flights to Boston"), ("Search for cnbc", "cnbc"),
+                            ("Look for a new job", "a new job"), ("Search for Radiohead", "Radiohead")] {
+      expect(phrase, .actions([.webSearch(query)]))
+    }
+    expect("Find Radiohead", .planner)
+    expect("Look for the Submit button", .planner)
+    // Right after a Spotify action a bare search is its own; "look up" never is.
+    LiveRouter.spotifyRecent = { true }
+    for verb in ["Search for", "Find"] { expect("\(verb) Radiohead", spotify("Radiohead")) }
+    for verb in ["Look up", "Look for"] { expect("\(verb) Radiohead", .actions([.webSearch("Radiohead")])) }
     expect("Search for The Who", spotify("The%20Who"))
     expect("Google Radiohead", .actions([.webSearch("Radiohead")]))
     expect("Search for Radiohead on the web", .actions([.webSearch("Radiohead")]))
     expect("Search for Radiohead in Safari", .actions([.openApp("Safari"), .webSearch("Radiohead")]))
     for phrase in ["Find the play button", "Find out who sings this", "Find me a good song", "Find my playlist", "Find another artist",
-                   "Search for a song", "Search for Radiohead on YouTube", "Play the first song", "Play a song", "Play Creep"] {
+                   "Search for a song", "Play the first song", "Play a song", "Play Creep"] {
       expect(phrase, .planner)
     }
     for phrase in ["Find a file named Creep", "Find Creep on this page"] {
@@ -263,12 +275,65 @@ import Foundation
       }
     }
     LiveRouter.spotifyInFront = { false }
+    LiveRouter.spotifyRecent = { false }
     LiveRouter.playerInFront = { false }
     LiveRouter.isRunning = { $0 == "Spotify" }
     expect("Pause Spotify", .actions([.media(.pause)]))
     LiveRouter.isRunning = { _ in true }  // Music is open too: which one plays is unknown here
     expect("Pause Spotify", .planner)
     LiveRouter.isRunning = { _ in false }
+    for phrase in ["Open a tab", "Create a tab"] { expect(phrase, .actions([.browser(.newTab)])) }
+    for phrase in ["Open and close a tab", "Open and then close a new tab"] {
+      expect(phrase, .actions([.browser(.newTab), .browser(.closeTab)]))
+    }
+    expect("Open and close Finder", .actions([.openApp("Finder"), .window(.closeWindow)]))
+    let sites = LiveRoute.actions([url("cnbc.com"), url("hgtv.com"), url("ign.com")])
+    for phrase in ["Go to cnbc.com, hgtv.com, and ign.com.", "Pull up cnbc, hgtv and ign", "Visit cnbc.com and hgtv.com and then ign.com"] {
+      expect(phrase, sites)
+    }
+    for phrase in ["Go to cnbc.com, my email, and ign.com", "Go to cnbc.com and buy it", "Open Mail and cnbc.com"] {
+      if case .actions = LiveRouter.route(phrase) { preconditionFailure(phrase) }
+    }
+    // Closed apps: said so, never planned. A word that may be on the screen is still a task.
+    for phrase in ["Close Spotify", "Quit Spotify.", "Close the Spotify app"] { expect(phrase, .clarify("Spotify isn’t open.")) }
+    expect("Quit Notes", .clarify("Notes isn’t open."))
+    for phrase in ["Close notes", "Close the preview", "Close Safari"] { expect(phrase, .planner) }
+    expect("Close Spotify and reopen it", .actions([.openApp("Spotify")]))
+    LiveRouter.isRunning = { $0 == "Spotify" }
+    for phrase in ["Close Spotify and reopen it", "Quit Spotify, then open it again", "Close Spotify and then relaunch it"] {
+      expect(phrase, .actions([.quitApp("Spotify"), .openApp("Spotify")]))
+    }
+    LiveRouter.isRunning = { _ in false }
+    // The direct part of a request that ends in a choice for the planner.
+    let search = LiveAction.url(URL(string: "spotify:search:Radiohead")!)
+    for (phrase, lead) in [("Open Spotify and search for Radiohead and play it", [.openApp("Spotify"), search]),
+                           ("Search Spotify for Radiohead and play the first song.", [search]),
+                           ("Please search for Radiohead on Spotify, then play something", [search])] as [(String, [LiveAction])] {
+      expect(phrase, .planner)
+      precondition(LiveRouter.directLead(phrase) == lead, phrase)
+    }
+    for phrase in ["Open Spotify and play it", "Search for Radiohead and play it", "Search Spotify for Radiohead and play it and delete it",
+                   "Search Spotify for my password and play it", "Don't search Spotify for Radiohead and play it", "Search Spotify for Radiohead"] {
+      precondition(LiveRouter.directLead(phrase) == nil, phrase)
+    }
+    precondition(LiveAction.url(URL(string: "spotify:search:Daft%20Punk")!).searchReport(LiveRouter.searchedNote) == "Searched Spotify for Daft Punk")
+    precondition(search.searchReport("Sent to app") == nil && url("cnbc.com").searchReport(LiveRouter.searchedNote) == nil)
+    // Bare "pause" and "resume" go to the player only when Live gives them up.
+    func final(_ text: String) -> LiveRoute { LiveRouter.route(text, finalSpeech: true) }
+    let kept: [(String, LiveControl)] = [("Pause Live", .pause), ("Please pause", .pause), ("Please pause Live", .pause),
+      ("Stop", .stop), ("Stop listening", .stopListening), ("Resume Live", .resume), ("Cancel", .cancel)]
+    precondition(final("Pause.") == .control(.pause) && final("Resume") == .control(.resume))
+    LiveRouter.playerTakes = { _ in true }
+    for speech in [false, true] {
+      precondition(LiveRouter.route("Pause.", finalSpeech: speech) == .actions([.media(.pause)]))
+      precondition(LiveRouter.route("resume", finalSpeech: speech) == .actions([.media(.play)]))
+      for (phrase, control) in kept { precondition(LiveRouter.route(phrase, finalSpeech: speech) == .control(control), phrase) }
+    }
+    precondition(LiveRouter.route("Pause") == .control(.pause))  // The offline safety probe keeps its word.
+    precondition(final("Play") == .actions([.media(.play)]))
+    LiveRouter.playerTakes = { $0 == .play }
+    precondition(final("Pause") == .control(.pause))  // Nothing is playing.
+    LiveRouter.playerTakes = { _ in false }
     print("Everyday commands passed")
   }
 

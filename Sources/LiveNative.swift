@@ -38,6 +38,9 @@ struct LiveNativeResult: Sendable {
   init() {
     current = NSWorkspace.shared.frontmostApplication
     LiveRouter.spotifyInFront = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.spotifyID }
+    LiveRouter.spotifyRecent = { [weak self] in
+      self?.lastInSpotify == true && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.spotifyID
+    }
     LiveRouter.playerInFront = {
       Self.players.contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
     }
@@ -63,8 +66,26 @@ struct LiveNativeResult: Sendable {
   /// action stops before its next event while this is true.
   var userActive: @MainActor () -> Bool = { false }
 
+  /// The last action opened or searched Spotify. Playback and volume keep it.
+  private var lastInSpotify = false
+  nonisolated static func inSpotify(_ action: LiveAction, before: Bool) -> Bool {
+    switch action {
+    case .openApp(let name): return name == "Spotify"
+    case .url(let url): return LiveRouter.spotifyQuery(url) != nil
+    case .media, .volume: return before
+    default: return false
+    }
+  }
+
   func execute(_ action: LiveAction, binding: Binding? = nil, pasteGeneration: Int? = nil,
                allowed: @escaping Permission) async -> LiveNativeResult {
+    let result = await perform(action, binding: binding, pasteGeneration: pasteGeneration, allowed: allowed)
+    if [.verified, .dispatched].contains(result.status) { lastInSpotify = Self.inSpotify(action, before: lastInSpotify) }
+    return result
+  }
+
+  private func perform(_ action: LiveAction, binding: Binding?, pasteGeneration: Int?,
+                       allowed: @escaping Permission) async -> LiveNativeResult {
     let run = Run(allowed: allowed, binding: binding, userActive: userActive)
     do {
       try Task.checkCancellation()
