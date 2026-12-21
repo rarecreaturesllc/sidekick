@@ -732,6 +732,7 @@ struct DictationDraft {
         let words = try await model.decode(samples)
         guard !Task.isCancelled, !words.isEmpty, words.utf8.count <= 160,
           case .control(let control) = LiveRouter.route(FillerRemoval.clean(words)),
+          LiveRouter.playerCommand(FillerRemoval.clean(words)) == nil,
           let self, let capture, self.listeningAllowed?() == true, !IsSecureEventInputEnabled(),
           !Task.isCancelled, self.generation == token, self.segment == part,
           self.liveMode, self.phase == .listening, self.current === capture, !self.editingTurn,

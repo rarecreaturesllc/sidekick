@@ -462,7 +462,7 @@ extension LiveNative {
     var shown = false
     if let pid = running?.processIdentifier, AXIsProcessTrusted() {
       askForTree(pid)
-      shown = try await Self.background { Self.showsSearch(query, pid) }
+      shown = try await Self.background { Self.searchField(query, pid) == .holds }
     }
     let opened = try await LaunchReceipt().wait(for: app, urls: [url], run: run)
     guard opened.bundleIdentifier == app.id, opened.bundleURL?.resolvingSymlinksInPath().path == app.url.path,
@@ -471,16 +471,21 @@ extension LiveNative {
       })
     else { throw Failure.uncertain("Spotify didn’t take focus") }
     run.didDispatch()
-    run.dispatchNote = "Spotify opened the search, but doesn’t show it to Accessibility"
-    guard AXIsProcessTrusted(), !shown else { return }
+    guard AXIsProcessTrusted() else { return }
     let pid = opened.processIdentifier
     if running == nil { askForTree(pid) }
-    run.verified = try await Self.until(1500) {
+    let settled = ContinuousClock.now + .milliseconds(400)
+    var window = false, field = SearchField.unreadable
+    run.verified = try await Self.until(running == nil ? 5000 : 1500) {
       try run.require(opened, front: false)
-      return try await Self.background {
-        Self.covering(Self.screenWindows(), displays: Self.displays(), only: pid) > 0 && Self.showsSearch(query, pid)
+      (window, field) = try await Self.background {
+        (Self.covering(Self.screenWindows(), displays: Self.displays(), only: pid) > 0, Self.searchField(query, pid))
       }
-    }
+      // Its page may never be readable: no use waiting for it then.
+      if window, shown || field == .unreadable, ContinuousClock.now >= settled { return true }
+      return window && !shown && field == .holds
+    } && !shown && field == .holds
+    if !run.verified, window, shown || field == .unreadable { run.dispatchNote = LiveRouter.searchedNote }
   }
 
   /// Spotify is a Chromium shell: ask for its tree as for the other ones.
@@ -503,24 +508,27 @@ extension LiveNative {
       && value.map(LiveControlQuery.normalized) == LiveControlQuery.normalized(query)
   }
 
-  nonisolated static func showsSearch(_ query: String, _ pid: pid_t) -> Bool {
-    guard let window = Target.focusedWindow(pid) else { return false }
+  enum SearchField { case holds, other, unreadable }
+  nonisolated static func searchField(_ query: String, _ pid: pid_t) -> SearchField {
+    guard let window = Target.focusedWindow(pid) else { return .unreadable }
+    var found = SearchField.unreadable
     let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXHiddenAttribute, kAXChildrenAttribute] as CFArray
     let deadline = ContinuousClock.now + .milliseconds(200)
     var pending = [window], index = 0
     while index < pending.count, index < 2000 {
-      guard !Task.isCancelled, ContinuousClock.now < deadline else { return false }
+      guard !Task.isCancelled, ContinuousClock.now < deadline else { return found }
       let node = Target.bounded(pending[index])
       index += 1
       guard let (role, values) = Target.roleAndValues(node.element, attributes), values[2] as? Bool != true,
         values[1] as? String != "AXSecureTextField" else { continue }
       if AXNode.textRoles.contains(role) || role == "AXSearchField" || role == "AXComboBox" {
-        if searchField(role, node.value, holds: query) { return true }
+        if searchField(role, node.value, holds: query) { return .holds }
+        found = .other
       } else if let children = values[3] as? [AXUIElement] {
         pending.append(contentsOf: children.map(AXNode.init))
       }
     }
-    return false
+    return found
   }
 
   /// The front browser shows a new tab: no web page, and its own empty

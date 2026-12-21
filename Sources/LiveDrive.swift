@@ -32,6 +32,14 @@ extension LiveController {
       return self.driveInProgress && self.approval == nil && NSApp.modalWindow == nil
     }
     wireUserActivity()
+    // A bare "pause" is Live's own while anything of Live is running, and
+    // "resume" is while Live is not listening or has work to resume.
+    LiveRouter.playerTakes = { [weak self] op in
+      guard let self, self.consent, self.mode == .drive, !self.demo, !self.working, self.objective == nil,
+            self.approval == nil, !self.guardrail.interruptionPending, !self.guardrail.emergencyPending,
+            op != .play || (self.listening && !self.recoveryAvailable) else { return false }
+      return LiveNative.playerTakes(op)
+    }
     // Local questions go to the brain that already holds the model; the
     // worker answers only after that brain has stopped.
     reason.brain = { [weak self] question in
@@ -386,6 +394,20 @@ extension LiveController {
         }
       }
       return true
+    case .planner where mode == .drive && LiveRouter.directLead(value) != nil:
+      // The direct part first, then the planner with the whole request.
+      let lead = LiveRouter.directLead(value) ?? []
+      performance.routed(.planner, ms: routeMS)
+      if connected { closePlanner() }
+      guard validDrive(id), guardrail.start() else {
+        completeTurn(id, outcome: "Controls unavailable", message: "Check macOS input access and secure fields.")
+        return true
+      }
+      trace("Native route", lead.map { $0.descriptor.id }.joined(separator: " · ") + " · then planner")
+      status = "Working"
+      let initial = NSWorkspace.shared.frontmostApplication
+      execution = Task { [weak self] in await self?.drive(lead, id: id, initial: initial, handOff: value) }
+      return true
     case .planner where builtIn && LivePlanBuilder.localQuestion(value):
       // A read-only request gets the same screenshot answer as a question,
       // without starting the planner and its pointer controls.
@@ -470,7 +492,7 @@ extension LiveController {
   }
 
   func drive(_ actions: [LiveAction], id: UUID, initial: NSRunningApplication?, requiredApp: String? = nil,
-             editor: LiveNative.Binding? = nil, choiceOwner: NSRunningApplication? = nil) async {
+             editor: LiveNative.Binding? = nil, choiceOwner: NSRunningApplication? = nil, handOff: String? = nil) async {
     guard !actions.isEmpty, validDrive(id) else {
       completeTurn(id, outcome: "Suspended", message: "Control permission changed.")
       return
@@ -498,6 +520,7 @@ extension LiveController {
     }
     var priorApp: NSRunningApplication?
     var verified = true
+    var searched: String?
     if !actions[0].needsForeground && actions.dropFirst().contains(where: \.needsForeground) {
       guard await prepareDesktop(transitionLimitMS: 100, id: id) else {
         if operationID == id && !Task.isCancelled {
@@ -535,6 +558,11 @@ extension LiveController {
           }
           return
         }
+      }
+      // A search that was only sent: nothing that changes the app in front may build on it.
+      if searched != nil && action.needsForeground && action.descriptor.risk != .navigation {
+        completeTurn(id, outcome: "Unverified dependency", message: "Check the previous step before changing anything.")
+        return
       }
       // A verified navigation cannot prove an earlier dispatch reached its target.
       if !verified && action.descriptor.risk != .navigation {
@@ -642,7 +670,7 @@ extension LiveController {
             suspected: failed)
       switch result.status {
       case .verified: break
-      case .dispatched: verified = false
+      case .dispatched: verified = verified && action.searchReport(result.message) != nil
       case .unsupported, .uncertain, .denied:
         let warning = typedCheckID == id && result.status == .uncertain
           ? "Local result uncertain. Check the app before trying again." : result.message
@@ -650,16 +678,27 @@ extension LiveController {
         return
       }
       priorApp = NSWorkspace.shared.frontmostApplication
+      searched = action.searchReport(result.message) ?? searched
       if index + 1 < actions.count, actions[index + 1].needsForeground,
          let expected = result.bundleID, expected != priorApp?.bundleIdentifier {
         completeTurn(id, outcome: "Target changed", message: "The active app changed. Check the destination.")
         return
       }
     }
+    if let handOff {
+      execution = nil
+      performance.fallbacks += 1
+      trace("Screen planner", "After the direct part")
+      beginPlanner(handOff)
+      return
+    }
     let local = typedCheckID == id
-    let note = verified ? "Local action verified." : "Local result unverified. Check the app before trying again."
-    completeTurn(id, outcome: verified ? "Native verified" : "Dispatched without proof",
-                 message: local || !verified ? note : "", success: verified, suspected: false, quiet: !local && verified)
+    // A sent search is not a failure: requests waiting behind it still run.
+    let sent = verified ? searched : nil
+    let note = sent ?? (verified ? "Local action verified." : "Local result unverified. Check the app before trying again.")
+    completeTurn(id, outcome: verified && sent == nil ? "Native verified" : "Dispatched without proof",
+                 message: local || !verified || sent != nil ? note : "", success: verified, suspected: false,
+                 quiet: !local && verified && sent == nil)
   }
 
   private func navigate(_ action: LiveAction, target: NSRunningApplication?,

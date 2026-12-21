@@ -6,14 +6,29 @@ import FreefallClient
 struct LiveTabStrip<ID: Hashable & Sendable>: Sendable {
   let tabs: [ID]
   let selected: ID
+  /// Safari is recycling the elements of tabs scrolled out of view, so only
+  /// the count and the selected position are the same tab from read to read.
+  let crowded: Bool
 
-  init?(_ tabs: [ID], selected: ID) {
+  init?(_ tabs: [ID], selected: ID, crowded: Bool = false) {
     guard !tabs.isEmpty, tabs.count <= 128, tabs.contains(selected), Set(tabs).count == tabs.count else { return nil }
     self.tabs = tabs
     self.selected = selected
+    self.crowded = crowded
   }
 
   func confirms(_ op: LiveAction.Browser, after: Self) -> Bool {
+    if crowded || after.crowded {
+      guard let from = tabs.firstIndex(of: selected), let to = after.tabs.firstIndex(of: after.selected) else { return false }
+      let n = tabs.count
+      switch op {
+      case .newTab: return after.tabs.count == n + 1 && (to == from + 1 || to == n)
+      case .closeTab: return after.tabs.count == n - 1 && after.selected != selected
+      case .nextTab: return n > 1 && after.tabs.count == n && to == (from + 1) % n
+      case .previousTab: return n > 1 && after.tabs.count == n && to == (from + n - 1) % n
+      default: return false
+      }
+    }
     switch op {
     case .newTab:
       return !tabs.contains(after.selected) && after.tabs.filter { $0 != after.selected } == tabs
@@ -101,11 +116,11 @@ enum LiveSafariTabs {
     return exposed == .unknown || exposed == hinted ? hinted : .invalid
   }
 
-  static func resolve<ID>(_ controls: [(ID, State)], declared: ID?) -> LiveTabStrip<ID>? {
+  static func resolve<ID>(_ controls: [(ID, State)], declared: ID?, crowded: Bool = false) -> LiveTabStrip<ID>? {
     guard controls.allSatisfy({ $0.1 == .on || $0.1 == .off }) else { return nil }
     let active = controls.filter { $0.1 == .on }
     guard active.count == 1, let selected = active.first?.0, declared == nil || declared == selected else { return nil }
-    return LiveTabStrip(controls.map { $0.0 }, selected: selected)
+    return LiveTabStrip(controls.map { $0.0 }, selected: selected, crowded: crowded)
   }
 }
 
@@ -209,6 +224,7 @@ extension LiveNative {
     let identity = [kAXRoleAttribute, kAXIdentifierAttribute, kAXHiddenAttribute] as CFArray
     let selection = [kAXSelectedAttribute, kAXValueAttribute] as CFArray
     let pid = window.pid
+    var crowded = false
     for item in items {
       stage("Tab metadata unavailable")
       guard !Task.isCancelled, ContinuousClock.now < deadline,
@@ -217,7 +233,10 @@ extension LiveNative {
       let identifier = metadata[1] as? String ?? ""
       let nativeTab = group.native != nil && declared != nil && identifier.isEmpty
         && ["AXRadioButton", "AXTab", "AXTabButton"].contains(role)
-      guard nativeTab || LiveSafariTabs.isTab(role, identifier: identifier) else {
+      // Tabs scrolled out of a crowded Safari bar lose their identifier. The
+      // bar itself is marked, so its radio buttons are still its tabs.
+      let bareTab = group.native == nil && identifier.isEmpty && role == "AXRadioButton"
+      guard nativeTab || bareTab || LiveSafariTabs.isTab(role, identifier: identifier) else {
         stage("Unrecognized tab control")
         // Ignore decoration such as an Add button. Never drop an unrecognized
         // tab, since doing so would make the inferred order unreliable.
@@ -225,6 +244,7 @@ extension LiveNative {
           !LiveSafariTabs.marker(identifier, "TabBarTab") else { return nil }
         continue
       }
+      crowded = crowded || bareTab
       stage("Hidden or unavailable tab")
       var raw: CFArray?
       guard metadata[2] as? Bool != true,
@@ -233,14 +253,18 @@ extension LiveNative {
       let tab = Tab(element: item)
       let state = LiveSafariTabs.state(selected: values[0], value: values[1], identifier: identifier)
       // A native strip may provide only the group selection. Never override a contradictory signal.
-      if state == .unknown, group.native != nil, let declared {
+      if state == .unknown, bareTab {
+        // Safari keeps the selected tab in view. One tab must still say it is
+        // selected (`resolve`), so this cannot invent a selection.
+        controls.append((tab, .off))
+      } else if state == .unknown, group.native != nil, let declared {
         controls.append((tab, tab == declared ? .on : .off))
       } else {
         controls.append((tab, state))
       }
     }
     stage(controls.isEmpty ? "Empty tab bar" : "Ambiguous active tab")
-    return LiveSafariTabs.resolve(controls, declared: declared)
+    return LiveSafariTabs.resolve(controls, declared: declared, crowded: crowded)
   }
 
   /// The tab strip, and whether Safari shows none because of a single tab.

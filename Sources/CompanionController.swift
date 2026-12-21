@@ -299,7 +299,7 @@ private final class CompanionPanel: NSPanel {
   }
 
   func reply(_ text: String) {
-    let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleaned = Self.plain(text)
     guard !cleaned.isEmpty,
       !["Idle", "Listening", "Thinking", "Working", "Done", "Paused", "Error"].contains(cleaned)
     else { return }
@@ -309,6 +309,19 @@ private final class CompanionPanel: NSPanel {
     replyText = cleaned
     presentReply(expanded: false)
     scheduleDismissal()
+  }
+
+  /// The bubble shows plain text: models still send some Markdown, which
+  /// would show as stray stars and pounds and waste its few lines.
+  static func plain(_ text: String) -> String {
+    text.components(separatedBy: .newlines).compactMap { line -> String? in
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      guard !trimmed.isEmpty else { return nil }
+      return trimmed
+        .replacingOccurrences(of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
+        .replacingOccurrences(of: #"^[*+-]\s+"#, with: "• ", options: .regularExpression)
+        .replacingOccurrences(of: #"\*\*(\S(?:.*?\S)?)\*\*"#, with: "$1", options: .regularExpression)
+    }.joined(separator: "\n")
   }
 
   func hideReply() {
@@ -703,7 +716,7 @@ private struct CompanionReply: View {
       if expanded {
         ScrollView { message }.frame(height: 210)
       } else {
-        message.lineLimit(4).fixedSize(horizontal: false, vertical: true)
+        message.lineLimit(7).fixedSize(horizontal: false, vertical: true)
       }
     }
     .padding(12 * scale).frame(width: (expanded ? 414 : 255) * scale)

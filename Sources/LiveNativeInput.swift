@@ -149,7 +149,7 @@ extension LiveNative {
         try run.require(target.app)
         try run.willDispatch()
         do {
-          try CGEventPoster().post(OSEvent(.scroll, x: p.x, y: p.y, dy: -lines), to: .process(target.app.processIdentifier))
+          try CGEventPoster().post(OSEvent(.scroll, x: p.x, y: p.y, dy: -lines), to: .system)
         } catch { throw Failure.uncertain("The app didn’t confirm scrolling") }
         run.didDispatch()
       }
