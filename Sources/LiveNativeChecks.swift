@@ -377,6 +377,11 @@ extension LiveNative {
                           ("AXTextField", "Radiohead Creep"), ("AXTextArea", "Radiohead")] as [(String, String?)] {
       precondition(!searchField(role, value, holds: "Radiohead"))
     }
+    let search = LiveAction.url(LiveRouter.spotifyURL("Radiohead")!)
+    precondition(inSpotify(.openApp("Spotify"), before: false) && inSpotify(search, before: false))
+    precondition(inSpotify(.media(.pause), before: true) && !inSpotify(.media(.pause), before: false))
+    precondition(!inSpotify(.openApp("Safari"), before: true) && !inSpotify(.browser(.newTab), before: true))
+    precondition(!inSpotify(.url(URL(string: "https://cnbc.com")!), before: true) && !inSpotify(.quitApp("Spotify"), before: true))
     precondition(!handles("spotify", URL(fileURLWithPath: "/System/Applications/Mission Control.app")))
   }
 

@@ -377,6 +377,7 @@ private extension LiveAction.Browser {
                        "address bar", "address field", "address box", "location bar", "location field", "omnibox"])
     case .newTab:
       return variants(["open", "create", "add", "make", "give me", ""], ["a new", "new", "a fresh", "another", "one more"], ["tab", "browser tab"])
+        + variants(["open", "create", "add", "make"], ["a tab", "a browser tab"])
     case .closeTab:
       return variants(["close"], article + ["that", "the new", "that new", "this new"], ["tab", "browser tab"])
     case .reopenTab:

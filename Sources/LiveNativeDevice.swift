@@ -165,6 +165,12 @@ extension LiveNative {
     }
   }
 
+  /// The player in front can take a bare "pause" (its sound is on) or "resume".
+  static func playerTakes(_ op: LiveAction.Media) -> Bool {
+    guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier, players.contains(id) else { return false }
+    return op != .pause || playsAudio(id, app.processIdentifier) == true
+  }
+
   /// The player's sound started or stopped with the command. No change, or
   /// no reading, is not evidence.
   nonisolated static func playbackChanged(_ op: LiveAction.Media, before: Bool?, now: Bool?) -> Bool {
