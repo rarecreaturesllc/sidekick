@@ -132,7 +132,7 @@ import Foundation
     }
     // Windows, panes, folders, meetings, Finder, protected, unknown or closed apps are not quit natively.
     for phrase in ["close this window", "close the window", "close this tab", "close it", "close Finder", "quit Finder",
-                   "quit System Settings", "close settings", "close the report", "quit Sidekick", "quit Keychain Access",
+                   "close the report", "quit Sidekick", "quit Keychain Access",
                    "close the preview", "close the console", "exit zoom", "exit Spotify", "quit out of Spotify",
                    "close my music", "close music", "quit Music", "close home", "close Home", "quit the Spotify",
                    "close the Spotify", "close my Spotify", "quit Notes", "close Slack"] {
@@ -147,7 +147,16 @@ import Foundation
       precondition(LiveRouter.route(phrase) == .actions([.openApp("Finder"), .window(.closeWindow)]), phrase)
     }
     precondition(LiveRouter.route("close the Zed window") == .actions([.openApp("Zed"), .window(.closeWindow)]))
-    precondition(LiveRouter.route("close the settings window") == .planner)  // protected
+    if case .actions = LiveRouter.route("close the Passwords window") { preconditionFailure("protected app") }
+    // System Settings works like any other app.
+    precondition(LiveRouter.route("close the settings window") == .actions([.openApp("System Settings"), .window(.closeWindow)]))
+    precondition(LiveRouter.route("quit System Settings") == .actions([.quitApp("System Settings")]))
+    precondition(!LiveAppCatalog.protectedApps.contains("com.apple.systempreferences"))
+    precondition(LiveAppCatalog.protectedApps.isSuperset(of: ["com.apple.Passwords", "com.apple.keychainaccess", "com.apple.SecurityAgent"]))
+    // Finder is never quit: "close Finder" closes its window.
+    for phrase in ["Close Finder.", "close the Finder", "Close the Finder app", "Open Finder and close it"] {
+      precondition(LiveRouter.route(phrase) == .actions([.openApp("Finder"), .window(.closeWindow)]), phrase)
+    }
     precondition(LiveRouter.route("close the Finder window and the Safari window") == .planner)
     precondition(LiveAction.window(.closeWindow).descriptor.risk == .sensitive)
     LiveRouter.isRunning = { running.contains($0) }
@@ -157,8 +166,71 @@ import Foundation
     print("Lead-ins and quit routing passed")
   }
 
+  /// Sites, tabs, the desktop and playback, one spoken request at a time.
+  static func verifyEverydayCommands() {
+    func url(_ host: String) -> LiveAction { .url(URL(string: "https://" + host)!) }
+    for site in ["cnbc", "hgtv", "ign"] {
+      let visit = LiveRoute.actions([url(site + ".com")])
+      for verb in ["Go to", "Pull up", "Bring up", "Show me", "Take me to", "Head over to", "Load", "Visit"] {
+        for place in ["\(site).com", site, "the \(site) website", "\(site) dot com", "the \(site).com website"] {
+          expect("\(verb) \(place).", visit)
+        }
+      }
+      expect("Open the \(site) website", visit)
+      expect("Open \(site)", .lookup(site, following: [], explicit: false))  // may be an installed app
+      expect("Go to \(site).com in Safari", .actions([.openApp("Safari"), url(site + ".com")]))
+    }
+    guard case .actions(let spelled) = LiveRouter.route("Go to C N B C dot com"), case .url(let cnbc)? = spelled.first
+    else { preconditionFailure("Spelled site") }
+    precondition(cnbc.host?.lowercased() == "cnbc.com")
+    for phrase in ["Pull up report.pdf", "Show me notes.txt", "Show me the money", "Bring up my notes from yesterday",
+                   "Pull up https://a:b@example.org", "Go to cnbc.com in Safari and buy it"] {
+      if case .actions(let actions) = LiveRouter.route(phrase), actions.contains(where: { if case .url = $0 { true } else { false } }) {
+        preconditionFailure(phrase)
+      }
+    }
+    for phrase in ["Close that tab", "Close the new tab", "Close the tab"] { expect(phrase, .actions([.browser(.closeTab)])) }
+    expect("Open a new tab and close it", .actions([.browser(.newTab), .browser(.closeTab)]))
+    expect("Open a new tab in Safari", .actions([.openApp("Safari"), .browser(.newTab)]))
+    expect("Close it", .planner)
+    for phrase in ["Show the desktop", "Go to the desktop", "Take me to the desktop", "Show me my desktop"] {
+      expect(phrase, .actions([.window(.desktop)]))
+    }
+    for phrase in ["Open the desktop", "Go to the desktop folder", "Show the desktop in Finder"] {
+      expect(phrase, .actions([.openFolder("Desktop")]))
+    }
+    for phrase in ["Reopen Spotify", "Re-open Spotify", "Open Spotify again", "Open Spotify back up"] {
+      expect(phrase, .actions([.openApp("Spotify")]))
+    }
+    // A search inside a player is a task on its screen, never a refusal or a web search.
+    for phrase in ["Search Spotify for Radiohead", "Search for Radiohead on Spotify", "Look up Daft Punk in Spotify",
+                   "In Spotify, search for Radiohead", "Find the artist Radiohead"] { expect(phrase, .planner) }
+    expect("Search for Radiohead in Safari", .actions([.openApp("Safari"), .webSearch("Radiohead")]))
+    // "It", and a bare search, depend on what is in front.
+    let pauses = ["Pause it", "Pause that", "Stop the music", "Stop playing", "Pause this track"]
+    for phrase in pauses + ["Unpause"] { expect(phrase, .planner) }
+    expect("Search for Radiohead", .actions([.webSearch("Radiohead")]))
+    LiveRouter.playerInFront = { true }
+    for phrase in pauses { expect(phrase, .actions([.media(.pause)])) }
+    expect("Unpause", .actions([.media(.play)]))
+    expect("Search for Radiohead", .planner)
+    expect("Search for Radiohead on the web", .actions([.webSearch("Radiohead")]))
+    expect("Google Radiohead", .actions([.webSearch("Radiohead")]))
+    for (phrase, control) in [("Pause", LiveControl.pause), ("Stop", .stop), ("Stop it", .stop), ("Stop that", .stop)] {
+      expect(phrase, .control(control))
+    }
+    LiveRouter.playerInFront = { false }
+    LiveRouter.isRunning = { $0 == "Spotify" }
+    expect("Pause Spotify", .actions([.media(.pause)]))
+    LiveRouter.isRunning = { _ in true }  // Music is open too: which one plays is unknown here
+    expect("Pause Spotify", .planner)
+    LiveRouter.isRunning = { _ in false }
+    print("Everyday commands passed")
+  }
+
   static func main() {
     verifyLeadInsAndQuit()
+    verifyEverydayCommands()
     verifySearchBoundaries()
     verifySpokenTargets()
     verifyDraftRequests()

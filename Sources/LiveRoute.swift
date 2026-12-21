@@ -332,7 +332,9 @@ private extension LiveAction.Window {
         + variants(["put", "get"], ["this app", "the app", "this window", "the window"], ["in", "into"], ["full screen", "fullscreen"])
     case .exitFullScreen:
       return variants(["exit", "leave", "get out of", "get me out of", "go out of"], ["fullscreen", "full screen", "full screen mode"])
-    case .desktop: return variants(["show", "reveal"], ["", "my", "the"], ["desktop"])
+    case .desktop:
+      return variants(["show", "reveal", "show me", "go to", "go back to", "switch to"], ["", "my", "the"], ["desktop"])
+        + ["take me to the desktop", "take me to my desktop"]
     case .left, .right:
       let side = rawValue
       return variants(["move", "tile", "snap", "put"], article, window, ["to the", "to", "on the", ""],
@@ -375,7 +377,8 @@ private extension LiveAction.Browser {
                        "address bar", "address field", "address box", "location bar", "location field", "omnibox"])
     case .newTab:
       return variants(["open", "create", "add", "make", "give me", ""], ["a new", "new", "a fresh", "another", "one more"], ["tab", "browser tab"])
-    case .closeTab: return variants(["close"], article, ["tab", "browser tab"])
+    case .closeTab:
+      return variants(["close"], article + ["that", "the new", "that new", "this new"], ["tab", "browser tab"])
     case .reopenTab:
       return variants(["reopen", "re open", "restore", "bring back", "open"], ["the", "my", ""],
                       ["last closed", "most recently closed", "previously closed"], ["tab"])
