@@ -16,12 +16,14 @@ enum LiveVisualRead {
   }
 
   static func normalized(_ question: String) -> String {
-    let text = question.lowercased().replacingOccurrences(of: "’", with: "'")
+    let edges = CharacterSet(charactersIn: ".!?, ")
+    var text = question.lowercased().replacingOccurrences(of: "’", with: "'")
       .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-      .trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
-    for prefix in ["please ", "can you ", "could you "] where text.hasPrefix(prefix) {
-      return String(text.dropFirst(prefix.count))
+      .trimmingCharacters(in: edges)
+    while let prefix = ["please", "can you", "could you"].first(where: { text.hasPrefix($0 + " ") || text.hasPrefix($0 + ", ") }) {
+      text = text.dropFirst(prefix.count).trimmingCharacters(in: edges)
     }
+    if text.hasSuffix(" please") { text = text.dropLast(7).trimmingCharacters(in: edges) }
     return text
   }
 
@@ -47,6 +49,7 @@ enum LiveVisualRead {
   private struct Region {
     let prefix: String
     let position: String
+    let ofWindow: Bool
 
     static func parse(_ question: String) -> Region? {
       let text = question.replacingOccurrences(of: "-", with: " ")
@@ -54,15 +57,16 @@ enum LiveVisualRead {
         of: #"\b(?:(?:top|upper|lower|bottom) (?:left|right)(?: corner)?|(?:top|bottom|left|right) (?:half|side|third|edge)|(?:top|bottom) bar|(?:left|right) sidebar|(?:center|centre|middle)(?: third)?)(?: of (?:my |the |this )?(?:screen|display|window))?$"#,
         options: .regularExpression) else { return nil }
       let prefix = String(text[..<match.lowerBound]).trimmingCharacters(in: .whitespaces)
-      guard prefix.range(of: #"\b(?:compare|between|and|or|versus|whole|entire|all|both|other|outside|except|upper|lower|top|bottom|left|right|center|centre|middle)\b"#,
+      guard prefix.range(of: #"\b(?:compare|between|and|or|versus|whole|entire|all|both|other|outside|except|how|to|into|not|without|besides|than|move|put|snap|drag|resize|upper|lower|top|bottom|left|right|center|centre|middle)\b"#,
                          options: .regularExpression) == nil else { return nil }
-      let position = String(text[match]).components(separatedBy: " of ")[0]
+      let place = String(text[match]).components(separatedBy: " of ")
+      let position = place[0]
       // A bare "center" in a name such as Notification Center is not a region.
       if ["center", "centre", "middle"].contains(position),
          !["in the", "at the", "on the", "read the"].contains(where: { prefix == $0 || prefix.hasSuffix(" " + $0) }) {
         return nil
       }
-      return Region(prefix: prefix, position: position)
+      return Region(prefix: prefix, position: position, ofWindow: place.count > 1 && place[1].hasSuffix("window"))
     }
 
     var wantsText: Bool {
@@ -127,22 +131,57 @@ enum LiveVisualRead {
     return "Focused button “\(title)”"
   }
 
-  private static func read(_ image: CGImage) -> String? {
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .fast
-    request.usesLanguageCorrection = false
-    do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { return nil }
-    guard let lines = request.results, (1...20).contains(lines.count) else { return nil }
-    var text = [String]()
-    for line in lines {
-      guard let best = line.topCandidates(1).first, best.confidence >= 0.5 else { return nil }
-      text.append(best.string)
-    }
-    let answer = text.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    return (1...1200).contains(answer.utf8.count) ? answer : nil
+  /// The front window of `pid` in the pixels of an image that shows `area`
+  /// (global points, top-left origin).
+  private static func frontWindow(_ pid: pid_t, in area: CGRect, width: Int, height: Int) -> CGRect? {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    guard let window = list?.first(where: {
+      $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
+    }), let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+      let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+    return pixels(frame, in: area, width: width, height: height)
   }
 
-  private static func process(_ question: String, image: Data, pid: pid_t?) -> Result {
+  static func pixels(_ frame: CGRect, in area: CGRect, width: Int, height: Int) -> CGRect? {
+    let shown = frame.intersection(area)
+    guard area.width > 0, area.height > 0, shown.width >= 32, shown.height >= 32 else { return nil }
+    let x = CGFloat(width) / area.width, y = CGFloat(height) / area.height
+    return CGRect(x: (shown.minX - area.minX) * x, y: (shown.minY - area.minY) * y,
+                  width: shown.width * x, height: shown.height * y).integral
+      .intersection(CGRect(x: 0, y: 0, width: width, height: height))
+  }
+
+  private static func lines(_ image: CGImage, _ level: VNRequestTextRecognitionLevel) -> [VNRecognizedText] {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = level
+    request.usesLanguageCorrection = false
+    do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { return [] }
+    return (request.results ?? []).compactMap { $0.topCandidates(1).first }
+  }
+
+  private static func read(_ image: CGImage) -> String? {
+    // The fast level swaps look-alikes (0 and O) at full confidence. The
+    // accurate level can find nothing on some dense pages.
+    var found = lines(image, .accurate)
+    if found.isEmpty { found = lines(image, .fast) }
+    // An icon misread as a letter must not discard a screen of clear text.
+    let clear = found.filter { $0.confidence >= 0.5 }.map(\.string)
+    let unclear = found.count - clear.count
+    guard !clear.isEmpty, unclear * 4 <= found.count else { return nil }
+    var answer = "", used = 0
+    for line in clear {
+      if answer.count + line.count > 2000 { break }
+      answer += (used == 0 ? "" : "\n") + line
+      used += 1
+    }
+    guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    // Never pass a shortened reading off as everything on the screen.
+    if used < clear.count { answer += "\n… and \(clear.count - used) more lines." }
+    if found.contains(where: { $0.confidence < 0.5 && $0.string.count > 2 }) { answer += "\n(Some text was unclear.)" }
+    return answer
+  }
+
+  private static func process(_ question: String, image: Data, pid: pid_t?, area: CGRect?) -> Result {
     let kind = intent(question)
     if kind == .app || kind == .button {
       return Result(answer: pid.flatMap { focusedAnswer(kind, pid: $0) })
@@ -150,7 +189,14 @@ enum LiveVisualRead {
     let region = kind == .text ? nil : Region.parse(question)
     guard kind == .text || region != nil,
           let source = CGImageSourceCreateWithData(image as CFData, nil),
-          let frame = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return Result() }
+          var frame = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return Result() }
+    if region?.ofWindow ?? question.hasSuffix(" window") {
+      if let pid, let area {
+        guard let rect = frontWindow(pid, in: area, width: frame.width, height: frame.height),
+              let window = frame.cropping(to: rect) else { return Result() }
+        frame = window
+      } else if region != nil { return Result() } // the display's corner is not the window's
+    }
     if kind == .text { return Result(answer: read(frame)) }
     guard let region, let rect = region.rect(width: frame.width, height: frame.height),
           let crop = frame.cropping(to: rect) else { return Result() }
@@ -164,10 +210,12 @@ enum LiveVisualRead {
     return Result(detail: CGImageDestinationFinalize(output) ? bytes as Data : nil)
   }
 
-  static func inspect(_ question: String, image: Data, pid: pid_t?) async -> Result {
+  /// `area`: the global rectangle, in points, that the image shows. With it a
+  /// question about "this window" reads only the front window of `pid`.
+  static func inspect(_ question: String, image: Data, pid: pid_t?, area: CGRect? = nil) async -> Result {
     guard !Task.isCancelled, !image.isEmpty, question.utf8.count <= 512 else { return Result() }
     let result = await Task.detached(priority: .userInitiated) {
-      autoreleasepool { process(normalized(question), image: image, pid: pid) }
+      autoreleasepool { process(normalized(question), image: image, pid: pid, area: area) }
     }.value
     return Task.isCancelled ? Result() : result
   }

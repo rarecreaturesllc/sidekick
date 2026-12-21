@@ -16,8 +16,45 @@ import AppKit
     return image.representation(using: .jpeg, properties: [.compressionFactor: 0.85])!
   }
 
+  static func page(_ lines: [String]) -> Data {
+    let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1920, pixelsHigh: 1200,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
+    NSColor.white.setFill()
+    NSRect(x: 0, y: 0, width: 1920, height: 1200).fill()
+    for (i, line) in lines.enumerated() {
+      (line as NSString).draw(at: NSPoint(x: 60, y: 1160 - i * 28),
+        withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.black])
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    return image.representation(using: .jpeg, properties: [.compressionFactor: 0.84])!
+  }
+
   static func main() async {
     typealias Read = LiveVisualRead
+    // An ordinary full page: more than 20 lines, digits next to letters.
+    let short = (0..<30).map { "Row \($0): order 48\($0) ships on Tuesday" }
+    let whole = await Read.inspect("Can you please read the screen?", image: page(short), pid: nil)
+    precondition(whole.answer == short.joined(separator: "\n"), "Page read \(whole.answer ?? "nil")")
+    let long = (0..<40).map { "Row \($0): the quick brown fox jumps over the lazy dog, order 48\($0) ships on Tuesday" }
+    let cut = await Read.inspect("Read my screen, please", image: page(long), pid: nil)
+    precondition(cut.answer!.hasPrefix(long[0] + "\n" + long[1]) && cut.answer!.hasSuffix(" more lines."))
+    // A question about moving something, or about a window, is not a display crop.
+    for query in ["How do I move this window to the right half of the screen?", "what is next to the button in the top left",
+                  "What's in the top left of this window?"] {
+      let none = await Read.inspect(query, image: fixture(), pid: nil)
+      precondition(none.detail == nil && none.answer == nil, query)
+    }
+    precondition(Read.region("read the text from the top left", width: 1280, height: 720) != nil)
+    // Second display, left of and above the main one, at 2x scale down to 1920 wide.
+    let area = CGRect(x: -2560, y: -200, width: 2560, height: 1440)
+    precondition(Read.pixels(CGRect(x: -2560, y: -200, width: 1280, height: 720), in: area, width: 1920, height: 1080)
+      == CGRect(x: 0, y: 0, width: 960, height: 540))
+    precondition(Read.pixels(CGRect(x: -640, y: 520, width: 1280, height: 1440), in: area, width: 1920, height: 1080)
+      == CGRect(x: 1440, y: 540, width: 480, height: 540))
+    precondition(Read.pixels(CGRect(x: 100, y: 0, width: 800, height: 600), in: area, width: 1920, height: 1080) == nil)
     precondition(Read.intent(Read.normalized(" What app   am I USING? ")) == .app)
     precondition(Read.intent(Read.normalized("Read the focused button.")) == .button)
     for query in ["Read the text and explain it", "Read the button", "Read my password", "Click this",
