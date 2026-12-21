@@ -439,6 +439,8 @@ SCENARIOS = [
      [("search for Bob", "send")], {"return_target": "send", "return_names": ["Message"]}),
     ("press return", 0.2, [{"role": "AXSearchField", "title": "Search"}], "com.apple.Safari",
      [("search for Bob", "payment")], {"return_target": "send", "return_names": ["Search"], "return_dialog": "Send 500?"}),
+    ("press return", 0.2, [], "com.apple.Safari", [("search for Bob", "send")],
+     {"return_target": "send", "return_names": ["Search or send a message"]}),
     ("press return", 0.2, [], "com.apple.Safari", [("search for Bob", "payment")],
      {"return_target": "send", "return_names": ["Search", "Card number"]}),
     # What only the fresh read sees is read as widely as the gate reads.

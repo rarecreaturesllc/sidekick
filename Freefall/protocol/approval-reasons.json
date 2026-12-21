@@ -9996,6 +9996,26 @@
    "requests": [
     [
      "search for Bob",
+     "send"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Search or send a message"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "search for Bob",
      "payment"
     ]
    ],

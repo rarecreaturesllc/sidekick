@@ -354,7 +354,7 @@ enum LiveIntent {
   static func searchField(_ names: [String]) -> Bool {
     names.contains { name in
       let w = words(name)
-      return w.first == "search" || ["address and search bar", "smart search field", "what do you want to play"]
+      return (w.first == "search" && !classes(in: name).contains(.send)) || ["address and search bar", "smart search field", "what do you want to play"]
         .contains(w.joined(separator: " "))
     }
   }
