@@ -530,7 +530,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
-
+    // macOS can decline the activation. Never leave the window behind another app's.
+    window.orderFrontRegardless()
   }
   @objc func willSleep() {
     session.flushForInterruption()

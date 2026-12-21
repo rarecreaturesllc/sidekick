@@ -79,14 +79,27 @@ import InputBridge
         revision == token
     }
     func abort() { stop(ifCurrent: token) }
-    let native = Insertion.shared.ready
-    guard eligible() else { abort(); return }
-    if (!native || DirectInsertion.chatEditor(id)), let field = DirectInsertion.capture(app) {
+    func arm(_ field: DirectInsertion.Target) {
       guard eligible() else { abort(); return }
       direct = field
       session.returnPending = false
       session.returnArmed = true
       changed()
+    }
+    let native = Insertion.shared.ready
+    let typed = DirectInsertion.typedEditor(id)
+    guard eligible() else { abort(); return }
+    if !native || typed, let field = DirectInsertion.capture(app) { arm(field); return }
+    // An Electron composer builds its accessibility tree only after listening starts.
+    if typed && !DirectInsertion.chatEditor(id) {
+      connection = Task {
+        for delay in [40, 60, 100, 200, 400] {
+          try? await Task.sleep(for: .milliseconds(delay))
+          guard eligible() else { abort(); return }
+          if let field = DirectInsertion.capture(app) { arm(field); return }
+        }
+        abort()
+      }
       return
     }
     guard native, revision == token else { abort(); return }

@@ -71,7 +71,7 @@ struct UninstallPlan: Sendable {
   }
 
   func files() throws -> [URL] {
-    var urls = ["transcripts.json", "Diagnostics", "Models/Parakeet", "Planner",
+    var urls = ["transcripts.json", "Diagnostics", "Models/Parakeet", "Planner", "Live",
                 "Models/mlx-community/gemma-4-26b-a4b-it-4bit",
                 "Models/mlx-community/gemma-4-e4b-it-4bit",
                 "Models/mlx-community/gemma-4-e2b-it-4bit"].map { support.appending(path: $0) }

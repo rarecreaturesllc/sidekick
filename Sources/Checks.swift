@@ -464,6 +464,18 @@ extension App {
       precondition(phases == [.finishing, .retry, .finishing, .ready])
       precondition(session.preview.isEmpty && session.notice.isEmpty)
     }
+    // The accessibility tree outlives a failed insertion, so Retry can find a web composer.
+    let insertion = Insertion.shared
+    let ask = insertion.askForTree
+    var asked = 0
+    insertion.askForTree = { asked += 1 }
+    defer { insertion.askForTree = ask }
+    insertion.requestEditorTree()
+    session.phase = .finishing
+    session.completeInsertion(.focusChanged, text: text)
+    precondition(asked == 1 && insertion.treeRequest.held && session.phase == .retry)
+    session.cancel()
+    precondition(!insertion.treeRequest.held && asked == 1)
     print("Immediate dismissal after insertion and visible recovery on failure passed")
   }
 

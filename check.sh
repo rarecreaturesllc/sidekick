@@ -6,9 +6,13 @@ trap 'rm -rf "$work"' EXIT
 # CI runs the native fixtures without packaging, speech synthesis or input registration.
 run_checks() {
     python3 -IB scripts/test-sidekick-mcp.py
-    python3 -IB Tests/LiveModelProperties.py
+    for test in Tests/Live*Properties.py; do python3 -IB "$test"; done
     swiftc -swift-version 5 -parse-as-library Sources/Live{Grammar,Route,NativeCatalog,Queue,Objective,PlanBuilder,VisualRead}.swift Tests/LivePlanChecks.swift -o "$work/check-plan"
     "$work/check-plan"
+    # The grammar's offline checks (also in scripts/test-live-properties.sh).
+    xcrun swiftc -parse-as-library -swift-version 5 -enable-bare-slash-regex -j 2 \
+        Sources/Live{Grammar,Route,NativeCatalog}.swift Tests/LiveGrammarChecks.swift -o "$work/check-grammar"
+    "$work/check-grammar"
     ./scripts/check-webkit.sh
     ./scripts/check-model-download.sh
     swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
@@ -18,7 +22,21 @@ run_checks() {
     swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
         Sources/Live{NativeCatalog,VisualRead}.swift Tests/LiveVisualReadChecks.swift -o "$work/check-vision"
     "$work/check-vision"
-    swift test --package-path Freefall/app --filter ObservationHistoryTests
+    # The one dictation rule set that needs no app: extract it from the sources that ship.
+    {
+        sed -n '/^struct EditorTreeRequest {/,/^}$/p' Sources/Insertion.swift
+        echo 'enum Routes {'
+        sed -n '/^  static func chatEditor(/,/^  }$/p; /^  static func typedEditor(/,/^  }$/p' Sources/DirectInsertion.swift
+        echo '}'
+    } > "$work/EditorTree.swift"
+    swiftc -parse-as-library -swift-version 5 -warnings-as-errors "$work/EditorTree.swift" Tests/EditorTreeChecks.swift -o "$work/check-editor"
+    "$work/check-editor"
+    uv run --no-project --python 3.13 --with-editable ./Freefall \
+        python -B -m unittest discover -s Freefall/tests
+    # FreefallCore whole, and the client suites that use fakes instead of a window, a microphone or a permission.
+    swift test --package-path Freefall/app --disable-automatic-resolution --filter '^FreefallCoreTests\.' \
+        --filter '/(ApplicationNames|BrainAnswer|ChangedCells|Client|FlightDispatch|FrameGateCoverage|FrameGateDrift|Guide|InstantClient|KeyBinding|ObservationHistory|PointerApproach|ProtectedFrontHold|ReturnApproval|SampleStall|SecureFieldMask|YieldToUser)Tests\.swift' \
+        --skip guideSessionRefusesAClickLineFromTheWire
 }
 if [[ "${1:-}" == "--ci" ]]; then
     swift build --disable-automatic-resolution
@@ -52,10 +70,6 @@ say -v Samantha -o "$work/fixture.aiff" 'Please schedule the meeting for Tuesday
 "$app/Contents/MacOS/Sidekick" --test-audio "$work/fixture.aiff"
 "$app/Contents/MacOS/Sidekick" --test-live
 ./scripts/test-live-engine.sh --focus-only
-# The grammar's offline checks (also in scripts/test-live-properties.sh).
-xcrun swiftc -parse-as-library -swift-version 5 -enable-bare-slash-regex -j 2 \
-    Sources/Live{Grammar,Route,NativeCatalog}.swift Tests/LiveGrammarChecks.swift -o "$work/check-grammar"
-"$work/check-grammar"
 # Exercise the same conversation driver against isolated AppKit controls.
 # This test never opens a real chat or controls the user's desktop.
 swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
