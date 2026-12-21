@@ -335,6 +335,11 @@ public final class ClientSession {
     /// planned on a frame post only while it is; a frame whose window was not
     /// read refuses them. Read off the main thread. Under dispatchLock.
     private var windowAt: [UInt32: () -> Bool] = [:]
+    /// Where each frame's keys would go, read with `windowAt`. Under dispatchLock.
+    private var keyTargetAt: [UInt32: KeyTarget] = [:]
+    /// A read that came back this long after its frame went out may show a
+    /// later focus than the frame does.
+    static let keyTargetAge = 1.0
     let windowReads = DispatchQueue(label: "freefall.frame-window", qos: .userInitiated)
     /// When each frame went out (session clock). Under dispatchLock.
     private var sentAt: [UInt32: Double] = [:]
@@ -362,6 +367,9 @@ public final class ClientSession {
     /// The front app's focused window at approval: a check that it is still
     /// focused with no sheet, or nil. Replaced in tests.
     public var focusedWindow: (pid_t) -> (() -> Bool)? = FrontApp.focusedWindow
+
+    /// Where the front app's keys go now. Replaced in tests.
+    public var keyTarget: (pid_t) -> KeyTarget? = KeyTarget.read
 
     /// Another app came to the front at `t` (session clock).
     func noteActivation(at t: Double) {
@@ -1037,13 +1045,19 @@ public final class ClientSession {
     /// there, never here). Keys run seconds later, after the model's turn.
     func readWindow(_ seq: UInt32, front: FrontApp?) {
         guard config.captureEnabled, let pid = front?.pid else { return }
-        let read = focusedWindow
+        let read = focusedWindow, readTarget = keyTarget
         windowReads.async { [weak self] in
             let window = read(pid)
             guard let self else { return }
             self.dispatchLock.withLock {
                 self.windowAt[seq] = window ?? { false }
                 if self.windowAt.count > 64, let oldest = self.windowAt.keys.min() { self.windowAt[oldest] = nil }
+            }
+            guard self.config.mode == .drive, let target = readTarget(pid) else { return }
+            self.dispatchLock.withLock {
+                guard let sent = self.sentAt[seq], self.clock.now() - sent <= Self.keyTargetAge else { return }
+                self.keyTargetAt[seq] = target
+                if self.keyTargetAt.count > 64, let oldest = self.keyTargetAt.keys.min() { self.keyTargetAt[oldest] = nil }
             }
         }
     }
@@ -2017,18 +2031,67 @@ public final class ClientSession {
         return .valid
     }
 
+    /// How much of the front window may change around the focused field (a
+    /// caret, a line of text), and in all (an animated ad), before keys
+    /// planned on an older frame are stale. A dialog drawn inside a page
+    /// covers more, dims the page, or takes the focus.
+    static let fieldChange = 0.02, windowChange = 0.15
+
+    /// Keys planned on `seq` act on `window` and the `field` focused in it
+    /// (Quartz global points): did only little change there since? What
+    /// changed outside the window does not count; a change that was not
+    /// measured, or a window outside the frame, does. The host still checks
+    /// that window and field are the same (`KeyTarget.problem`).
+    static func keysUndisturbed(seq: UInt32, history: FrameHistory, mapping: Mapping, window: CGRect, field: CGRect?) -> Bool {
+        guard let index = history.entries.lastIndex(where: { $0.seq == seq }) else { return false }
+        var all = ChangeMask(cols: FrameGate.cols, rows: FrameGate.rows, width: mapping.shotW, height: mapping.shotH)
+        for e in history.entries[(index + 1)...] {
+            guard let r = e.changedRect else { return false }
+            if r.isEmpty { continue }
+            if let mask = e.mask {
+                guard all.add(mask) else { return false }
+            } else {
+                guard r.count == 4, r[2] >= 0, r[3] >= 0 else { return false }
+                all.set(x0: Double(r[0]), y0: Double(r[1]), x1: Double(r[0] + r[2]), y1: Double(r[1] + r[3]))
+            }
+        }
+        let d = mapping.display, sx = Double(mapping.shotW) / d.widthPt, sy = Double(mapping.shotH) / d.heightPt
+        func count(_ r: CGRect, margin: Double) -> (changed: Int, all: Int) {
+            all.count(x0: (r.minX - d.x) * sx - margin, y0: (r.minY - d.y) * sy - margin,
+                      x1: (r.maxX - d.x) * sx + margin, y1: (r.maxY - d.y) * sy + margin)
+        }
+        guard window.intersects(CGRect(x: d.x, y: d.y, width: d.widthPt, height: d.heightPt)) else { return false }
+        let inWindow = count(window, margin: 0)
+        guard inWindow.all > 0 else { return false }
+        // An unknown field may be anywhere in the window.
+        var near = inWindow
+        if let field {
+            let part = field.intersection(window)
+            if !part.isEmpty { near = count(part, margin: FrameHistory.cellMargin) }
+        }
+        return Double(inWindow.changed) <= windowChange * Double(inWindow.all)
+            && Double(near.changed) <= fieldChange * Double(inWindow.all)
+    }
+
     /// The command's frame was not freshly sampled: ScreenCaptureKit can
     /// deliver late or seldom while a local model fills the GPU. Wait up to
     /// `sampleWait` for a sample taken after the command arrived, then run
     /// it only if that sample shows its target unchanged since the planned
-    /// frame (`revalidation`). A lost or moved screen, held frames or a
+    /// frame (`revalidation`; for plain keys and text, the window and field
+    /// they go to: `keysUndisturbed`, `KeyTarget`). A lost or moved screen, held frames or a
     /// changed target still fail as stale_target: never act on a screen
     /// that changed under the command.
-    private func awaitSample(_ cmd: WireCommand, _ command: Command, since: Double, deadline: Double, retry: @escaping () -> Void) {
+    /// `confirmed`: the window and field were just found to be the same.
+    private func awaitSample(_ cmd: WireCommand, _ command: Command, since: Double, deadline: Double, confirmed: Bool = false,
+                             retry: @escaping () -> Void) {
         let ticket = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (confirmed ? 0 : 0.05)) { [weak self] in
             guard let self, self.generation == ticket, self.inFlight?.cmd_id == cmd.cmd_id else { return }
             let now = self.clock.now()
+            // Close, quit and delete keys act on more than the focused field.
+            let plainKeys = command.isKeyInput && !command.closesOrDeletes(held: self.executor.held.keys)
+                && self.config.mode == .drive && (cmd.mode ?? InputMode.drive.rawValue) == InputMode.drive.rawValue
+            var confirm: KeyTarget?
             let (verdict, why): (FrameCheck, String) = self.dispatchLock.withLock {
                 if case .open = command {
                     if let held = self.framesHeld { return (.stale, "frames_held:\(held.why)") }
@@ -2044,10 +2107,27 @@ public final class ClientSession {
                 guard let t = self.screenSample, t > since else { return (.unsampled, "no_new_sample") }
                 var end: (x: Int, y: Int)?
                 if case .drag(_, _, let x, let y) = command { end = (x, y) }
-                let v = Self.revalidation(seq: seq, point: command.point, end: end, history: self.history,
+                var v = Self.revalidation(seq: seq, point: command.point, end: end, history: self.history,
                                           sample: self.screenSample, since: since, now: now, maxAge: self.softSampleAge)
-                if v == .valid { self.revalidated = cmd.cmd_id }
+                if v == .stale, plainKeys, self.openedOn[seq] == nil, let target = self.keyTargetAt[seq],
+                   Self.keysUndisturbed(seq: seq, history: self.history, mapping: mapping, window: target.window, field: target.field) {
+                    v = .valid
+                    if !confirmed { confirm = target }
+                }
+                if v == .valid, confirm == nil { self.revalidated = cmd.cmd_id }
                 return (v, v == .stale ? "region_changed" : "no_new_sample")
+            }
+            if let confirm {
+                // Accessibility can take a moment: never on main or under the lock.
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    let problem = confirm.problem()
+                    DispatchQueue.main.async {
+                        guard let self, self.generation == ticket, self.inFlight?.cmd_id == cmd.cmd_id else { return }
+                        if let problem { return self.finish(cmd, self.staleOutcome(cmd, problem)) }
+                        self.awaitSample(cmd, command, since: since, deadline: deadline, confirmed: true, retry: retry)
+                    }
+                }
+                return
             }
             switch verdict {
             case .valid:

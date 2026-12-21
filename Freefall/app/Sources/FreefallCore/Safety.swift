@@ -252,6 +252,38 @@ public struct ChangeMask: Equatable, Sendable {
         Double(bits.reduce(0) { $0 + $1.nonzeroBitCount }) / Double(cols * rows)
     }
 
+    /// Mark every cell overlapping the box (frame pixels, inclusive).
+    public mutating func set(x0: Double, y0: Double, x1: Double, y1: Double) {
+        guard let (c, r) = cells(x0: x0, y0: y0, x1: x1, y1: y1) else { return }
+        for row in r { for col in c { set(col: col, row: row) } }
+    }
+
+    /// Add the cells of `other`; false when it divides another frame size.
+    public mutating func add(_ other: ChangeMask) -> Bool {
+        guard (cols, rows, width, height) == (other.cols, other.rows, other.width, other.height) else { return false }
+        for i in bits.indices { bits[i] |= other.bits[i] }
+        return true
+    }
+
+    /// The changed cells overlapping the box, and all cells overlapping it.
+    public func count(x0: Double, y0: Double, x1: Double, y1: Double) -> (changed: Int, all: Int) {
+        guard let (c, r) = cells(x0: x0, y0: y0, x1: x1, y1: y1) else { return (0, 0) }
+        var changed = 0
+        for row in r { for col in c where isSet(col: col, row: row) { changed += 1 } }
+        return (changed, c.count * r.count)
+    }
+
+    private func cells(x0: Double, y0: Double, x1: Double, y1: Double) -> (ClosedRange<Int>, ClosedRange<Int>)? {
+        guard [x0, y0, x1, y1].allSatisfy(\.isFinite) else { return nil }
+        // Clamped before the conversion: a box can lie far off the frame.
+        func cell(_ v: Double, _ size: Int, _ n: Int) -> Int {
+            Int((min(max(v, -1), Double(size)) / (Double(size) / Double(n))).rounded(.down))
+        }
+        let c0 = max(0, cell(x0, width, cols)), c1 = min(cols - 1, cell(x1, width, cols))
+        let r0 = max(0, cell(y0, height, rows)), r1 = min(rows - 1, cell(y1, height, rows))
+        return c0 <= c1 && r0 <= r1 ? (c0...c1, r0...r1) : nil
+    }
+
     /// Any changed cell overlapping the box (frame pixels, inclusive).
     public func any(x0: Double, y0: Double, x1: Double, y1: Double) -> Bool {
         let cw = Double(width) / Double(cols), rh = Double(height) / Double(rows)
