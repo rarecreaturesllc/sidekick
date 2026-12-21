@@ -21,9 +21,14 @@ import Foundation
   }
 
   static func isQuestion(_ raw: String) -> Bool {
-    let text = String(raw.prefix(80)).lowercased()
-    return text.range(of: #"^(?:who|why|what|when|where|which|how|can i|could i|is this|is that|is there|does this|does that|should i|tell me how|explain|describe)\b"#,
-                      options: .regularExpression) != nil
+    let text = String(raw.prefix(160)).lowercased()
+    // "When the download finishes, open it" is an order; "when does it finish" is not.
+    if text.range(of: #"^when(?:ever)? (?!(?:is|are|was|were|do|does|did|will|can|could|should|would|has|have)\b)[^,?]+,"#,
+                  options: .regularExpression) != nil { return false }
+    return text.range(of: #"^(?:who|why|what|when|where|which|how|can i|could i|is this|is that|is there|are there|does this|does that|should i|tell me how|explain|describe)\b"#,
+                      options: .regularExpression) != nil ||
+      text.range(of: #"^(?:is|are|was|were|does|did|has|have) (?:the|my|any|it|these|those)\b.*\?$"#,
+                 options: .regularExpression) != nil
   }
 
   /// "Read the error and explain it", "summarize this page": an answer about

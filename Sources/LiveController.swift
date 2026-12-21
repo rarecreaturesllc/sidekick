@@ -806,7 +806,7 @@ import SwiftUI
       log.finish(requestID, "Ignored spoken reply")
       return
     }
-    if fromSpeech && !queued { interruptAnswer(for: value) }
+    if fromSpeech && !queued { interruptAnswer(for: value, accepted: true) }
     if fromSpeech && mode == .drive && !demo && !safetyControl {
       let overlap = !queued && mixedReply(value, route: route, replies: capturedReplies ?? [])
       // Only an explicit listening control after a known reply can win

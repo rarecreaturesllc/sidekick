@@ -51,6 +51,12 @@ struct LiveNative {
                       "Run objective nightly review now"] {
       guard case .plan = LivePlanBuilder.detect(objective, route: .planner) else { preconditionFailure(objective) }
     }
+    for order in ["When the download finishes, open it", "When I say go, close this window"] {
+      precondition(!LivePlanBuilder.isQuestion(order), order)
+    }
+    for question in ["When does it finish", "Are there any errors here", "Is the build finished?", "When is the meeting, today?"] {
+      precondition(LivePlanBuilder.isQuestion(question), question)
+    }
     // Checks and waits the plan states itself must fit before its deadline.
     precondition(LivePlanBuilder.window(parsed) == 15 * 60 + 42)
     precondition(LivePlanBuilder.window(LivePlanBuilder.parseList("verify within 3600 seconds file /tmp/a.pdf")) == 75 * 60)
