@@ -242,10 +242,90 @@ enum LiveGuard {
   }
 }
 
+// @sends
+
+/// One send per message he asks for, over every order of results.
+enum Sends {
+  static func check() {
+    typealias Part = LiveIntent.Part
+    func step(_ parts: [Part], _ request: String, target: LiveEffect? = nil, names: [String] = [],
+              dialog: String? = nil, front: String? = nil) -> LiveSends.Step {
+      LiveSends.step(parts, request: request, returnTarget: target, returnNames: names, returnDialog: dialog, front: front)
+    }
+    func on(_ kind: String, _ role: String, _ name: String) -> [Part] {
+      [Part(kind: kind, role: role, names: [name], dialog: "", in_dialog: false)]
+    }
+    let chord = [Part(kind: "key", rule: "sends", keys: ["cmd", "return"])]
+    let review = [Part(kind: "return_review")]
+    for (got, want) in [
+      (step(on("target", "button", "Send"), "send it"), .sends), (step(chord, "send it"), .sends),
+      (step(chord + on("return_field", "textarea", "Message Body"), "send it"), .sends),
+      (step(on("return_field", "textarea", "Message"), "send it"), .sends),
+      (step(review, "text Mom I'm late", target: .send, names: ["iMessage"]), .sends),
+      (step(review, "send it", target: .send), .sends),
+      (step(review, "send it", target: .send, names: ["Search"], dialog: "Send?"), .sends),
+      (step(on("target", "button", "Post"), "post it"), .sends),
+      (step(on("target", "button", "Reply"), "reply to Bob saying yes"), .opens),
+      (step(on("target", "button", "Reply All"), "reply to Bob saying yes"), .opens),
+      (step(on("target", "button", "Send Reply"), "reply to Bob saying yes"), .sends),
+      (step(on("target", "textarea", "Post your reply"), "post a reply"), .none),
+      (step(on("return_field", "textarea", "Message Body"), "send it"), .none),
+      (step(on("return_field", "textfield", "Subject"), "send it"), .none),
+      (step(review, "find Bob and send it", target: .send, names: ["Search"]), .none),
+      (step(on("return_field", "textfield", "untitled folder"), "rename that to X and send it"), .none),
+      (step(on("target", "button", "Forward"), "go forward", front: "Safari"), .none),
+      (step([Part(kind: "focus_unknown", rule: "typed")], "send it", target: .send), .none),
+      (step([Part(kind: "key", rule: "closes", keys: ["cmd", "w"])], "close it"), .none),
+    ] as [(LiveSends.Step, LiveSends.Step)] { precondition(got == want, "\(got) \(want)") }
+    for (request, want) in [
+      ("send it", 1), ("send", 1), ("send them", 1), ("send messages to everyone", 1), ("reply to Bob and send it", 1),
+      ("type hello and send it to Bob", 1), ("message Bob saying hi", 1), ("message Bob saying hi and send it", 1),
+      ("send a message to Bob and send the message", 1), ("reply to Bob and send the message", 1),
+      ("send Bob a note saying I called 3 times", 1), ("send Bob a note saying send 4 emails", 1),
+      ("reply to Bob: send Alice 5 emails", 1), ("send Bob \"send it twice\"", 1), ("send 3 photos to Bob", 1),
+      ("send 500 messages to Bob", 1), ("send Bob 1 message", 1), ("send Bob and Alice the doc", 1),
+      ("send Bob hi and send Alice hello", 2), ("send it to Bob and send it to Alice", 2),
+      ("send the photo and send the invoice", 2), ("send it to Bob, then forward it to my boss", 2),
+      ("text Mom I'm late. Text Dad I'm late.", 2), ("send it twice", 2), ("send both emails", 2),
+      ("send 3 messages to Bob", 3), ("send Bob three separate emails", 3), ("send it to Bob 4 times", 4),
+    ] { precondition(LiveSends.limit(request) == want, "\(request) → \(LiveSends.limit(request))") }
+    // Results: sent, partly sent, uncertain, given back, stale before a post.
+    let results: [(ok: Bool, error: String?, via: String, posted: Bool, unrun: Bool)] = [
+      (true, nil, "hid-events", true, false), (false, "user_active_partial", "none", false, false),
+      (false, "target_changed", "hid-events", true, false), (false, "stale_target", "hid-events", true, false),
+      (false, nil, "none", false, false), (false, "user_active", "none", false, true),
+      (false, "stale_target", "none", false, true),
+    ]
+    for limit in 1...3 {
+      for code in 0..<Int(pow(7.0, 4)) {
+        var sends = LiveSends(), used = 0, code = code
+        for index in 0..<4 {
+          let result = results[code % 7], id = "c_\(index)"
+          code /= 7
+          let may = sends.take(.sends, id: id, limit: limit)
+          precondition(may == (used < limit) && sends.take(.none, id: "x\(index)", limit: limit))
+          guard may else { continue }
+          precondition(sends.take(.sends, id: id, limit: limit))  // the same line is one send
+          let unrun = LiveSends.unrun(ok: result.ok, error: result.error, via: result.via, posted: result.posted)
+          precondition(unrun == result.unrun)
+          if unrun { sends.giveBack(id) } else { used += 1 }
+        }
+      }
+    }
+    // A Reply that opens leaves the send; a second one is a send itself.
+    var sends = LiveSends()
+    precondition(sends.take(.opens, id: "a", limit: 1) && sends.take(.opens, id: "b", limit: 1))
+    precondition(!sends.take(.sends, id: "c", limit: 1) && !sends.take(.opens, id: "d", limit: 1))
+    sends = LiveSends()
+    precondition(sends.take(.sends, id: nil, limit: 1) && !sends.take(.sends, id: nil, limit: 1))
+  }
+}
+
 @main enum Properties {
   static func main() async {
     await Pause.check()
     Turn.check()
+    Sends.check()
     for mask in 0..<32 {
       let notice = "Download your model in Live settings."
       for old in [notice, notice + " ", "Ready", "Paused", "Interrupted"] {

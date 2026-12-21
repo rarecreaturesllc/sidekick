@@ -24,6 +24,7 @@ insert("ending", "LiveController", "enum PlannerEnding {")
 insert("tracking", "LiveController", "let failureCode = String(", "      failureStreak = (key, verb, code, count)\n    }")
 insert("limits", "LiveController", "static func endsTurn(")
 insert("pause", "LiveDrive", "func waitForUserPause(")
+insert("sends", "LiveController", "struct LiveSends {", "\n}\n")
 insert("replies", "CompanionController", "func reply(_ text: String)", "    response.orderFrontRegardless()\n  }")
 insert("limit", "Speech", "static let maximumSeconds =", "\n")
 insert("elapsed", "Design", "private func elapsed(")
@@ -31,5 +32,5 @@ with tempfile.TemporaryDirectory() as tmp:
     script = Path(tmp) / fixture.name
     script.write_text(source, encoding="utf8")
     exe = Path(tmp) / "lifecycle"
-    subprocess.run(["swiftc", "-parse-as-library", script, "-o", exe], check=True)
+    subprocess.run(["swiftc", "-parse-as-library", script, fixture.parents[1] / "Sources/LiveIntent.swift", "-o", exe], check=True)
     subprocess.run([exe], check=True)

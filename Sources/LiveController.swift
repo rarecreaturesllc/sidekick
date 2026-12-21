@@ -333,6 +333,8 @@ import SwiftUI
   private var ownerWords = ""
   /// A cmd+q already approved for this request: one quit per request.
   private var quitApproved = false
+  /// The sends already approved for this request: one per message he asks for.
+  private var sendApproved = LiveSends()
   private var pending: String?
   private var pendingAfter: Double?
   private static let screenWait: Double = 4
@@ -971,6 +973,7 @@ import SwiftUI
     requestFront = arrival
     ownerWords = value
     quitApproved = false
+    sendApproved = LiveSends()
     if !demo && routeLive(value, route: route, request: request, routeMS: routeMS, heardIn: arrival,
                           allowChatChoice: builtIn && fromSpeech && !queued) { return }
     beginPlanner(value)
@@ -1345,6 +1348,7 @@ import SwiftUI
         let why = ([event.command ?? "?"] + (event.parts ?? []).map(Self.traced)).joined(separator: " · ")
         self.asked = (event.cmd_id, event.parts.map(Self.intentParts), String(why.prefix(240)))
       }
+      if event.withdrawn == true { self.sendApproved.giveBack(event.cmd_id) }  // the brain never sent the line
       if event.withdrawn == true { self.trace("Action withdrawn", "Planner did not send the action", suspected: true) }
     }
     session.events.commandStarting = { [weak self] command in
@@ -1357,6 +1361,9 @@ import SwiftUI
     session.events.commandDone = { [weak self] command, result in
       guard let self, self.generation == id else { return }
       self.recordAction(command, result)
+      if LiveSends.unrun(ok: result.ok, error: result.error, via: result.via, posted: result.postedAt != nil) {
+        self.sendApproved.giveBack(command.cmd_id)
+      }
       if result.error == "protected_app" {
         // Never driven: say so at once instead of letting the planner retry.
         let name = result.localNote.map { String($0.dropLast(" is protected".count)) } ?? "that app"
@@ -1752,6 +1759,16 @@ import SwiftUI
     if decision == .run, parts?.contains(where: { $0.kind == "key" && Set($0.keys ?? []) == ["cmd", "q"] }) == true {
       if quitApproved { return .refuse(outcome: "Not asked: quit", message: LiveEffect.quit.notDone) }
       quitApproved = true
+    }
+    // One send per message he asks for, however often the planner tries.
+    if decision == .run, !routine {
+      let name = front == .current ? nil : front?.localizedName
+      let step = LiveSends.step(parts ?? [], request: ownerWords, returnTarget: returnTarget, returnNames: returnNames,
+                                returnDialog: returnDialog, front: name, apps: apps)
+      let limit = LiveSends.limit(ownerWords, apps: apps + [name].compactMap { $0 })
+      if !sendApproved.take(step, id: request.cmd_id, limit: limit) {
+        return .refuse(outcome: "Not asked: another send", message: LiveSends.notAgain(limit))
+      }
     }
     return decision
   }
@@ -2265,6 +2282,121 @@ import SwiftUI
     try? FileManager.default.removeItem(at: dir)
     print("Live checks passed")
     exit(0)
+  }
+}
+
+/// The sends one request has used. A send counts from its approval until the
+/// client says nothing of it ran; one that may have run stays counted.
+struct LiveSends {
+  enum Step { case none, opens, sends }
+  private var sent = Set<String>(), opened = Set<String>(), unnamed = 0
+
+  /// Whether this step may run. A Reply or Forward button that opens a message
+  /// is not its send, but only once per message: on some pages it posts.
+  mutating func take(_ step: Step, id: String?, limit: Int) -> Bool {
+    if step == .none || id.map({ sent.contains($0) || opened.contains($0) }) == true { return true }
+    if step == .opens, let id, opened.count < limit { opened.insert(id); return true }
+    guard sent.count + unnamed < limit else { return false }
+    if let id { sent.insert(id) } else { unnamed += 1 }
+    return true
+  }
+
+  mutating func giveBack(_ id: String?) {
+    guard let id else { return }
+    sent.remove(id)
+    opened.remove(id)
+  }
+
+  /// The client posted nothing: given back to a busy user, or refused before
+  /// its first event because the screen changed. Anything else may have sent.
+  static func unrun(ok: Bool, error: String?, via: String, posted: Bool) -> Bool {
+    !ok && !posted && via == "none" && ["user_active", "stale_target"].contains(error)
+  }
+
+  static func notAgain(_ limit: Int) -> String {
+    "I did not send again. You asked for \(limit == 1 ? "one send" : "\(limit) sends"). Say send it if you want another."
+  }
+
+  /// What a line LiveIntent lets run does. Return in a search, name, address
+  /// or subject field or an email's body sends nothing, nor does a click on a
+  /// text field or typing in one.
+  static func step(_ parts: [LiveIntent.Part], request: String, returnTarget: LiveEffect? = nil,
+                   returnNames: [String] = [], returnDialog: String? = nil, front: String? = nil,
+                   apps: [String] = []) -> Step {
+    let naming = LiveIntent.names(request, apps: apps + [front].compactMap { $0 })
+    func quiet(_ names: [String], role: String?) -> Bool {
+      LiveIntent.searchField(names) || naming && LiveIntent.namingField(names, role: role, front: front)
+        || names.contains { ["to", "cc", "bcc", "subject", "message body", "email body"]
+          .contains(LiveIntent.words($0).joined(separator: " ")) }
+    }
+    var step = Step.none
+    for part in parts {
+      let effects = LiveIntent.classify(part).effects, names = part.names ?? []
+      switch part.kind {
+      case "key" where effects.contains(.send): return .sends
+      case "return_field" where effects.contains(.send):
+        if part.in_dialog == true || !quiet(names + returnNames, role: part.role) { return .sends }
+      case "focus_unknown" where part.rule == "typed": continue
+      case "focus_unknown", "return_review":
+        if returnTarget == .send, returnDialog != nil || !quiet(returnNames, role: nil) { return .sends }
+      case "target" where effects.contains(.send):
+        if ["textfield", "textarea", "searchfield", "combobox", "field", "document"].contains(part.role ?? "")
+          || LiveIntent.movesForward(names, request: request, front: front) { continue }
+        let opens = part.in_dialog != true && !names.isEmpty && names.allSatisfy {
+          let w = LiveIntent.words($0)
+          return ["reply", "forward"].contains(w.first) && w.dropFirst().allSatisfy(["all", "to", "button"].contains)
+        }
+        if !opens { return .sends }
+        step = .opens
+      default: continue
+      }
+    }
+    return step
+  }
+
+  /// How many sends his words clearly ask for: "send it to Bob and send it to
+  /// Alice", "send the photo and send the invoice", "send Bob 3 messages",
+  /// "send it twice". One when that is unclear ("send them", "reply to Bob and
+  /// send it"). Nothing after a colon or a quote counts: it may be content.
+  static func limit(_ request: String, apps: [String] = []) -> Int {
+    let said = String(request.prefix { !":\"“”".contains($0) })
+    let pronouns: Set<String> = ["it", "this", "that", "these", "those", "them", "him", "her"]
+    let general: Set<String> = ["message", "email", "mail", "reply", "text", "note", "post", "response", "answer"]
+    let plurals: Set<String> = ["messages", "emails", "texts", "replies", "posts", "notes", "tweets", "invites",
+                                "copies", "times"]
+    let counts = ["both": 2, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                  "ten": 10]
+    var people = Set<String>(), things: [String: Set<String>] = [:], number = 1
+    if LiveIntent.messaged(said, apps: apps) != nil {
+      people.formUnion(said.split { ".!?;\n".contains($0) }.compactMap { LiveIntent.messaged(String($0), apps: apps) })
+    }
+    for command in LiveIntent.commands(said, apps: apps)
+      where !command.timed && LiveIntent.verbs[.send]!.contains(command.verb) {
+      let rest = command.rest, next = rest.map(\.text)
+      if next.contains("draft") || next.contains("drafts") { continue }
+      func person(_ i: Int) -> String? {
+        guard i < rest.count, !pronouns.contains(next[i]) else { return nil }
+        if next[i] == "my", i + 1 < rest.count { return next[i + 1] }
+        return rest[i].name || LiveIntent.kin.contains(next[i]) ? next[i] : nil
+      }
+      if let who = next.firstIndex(of: "to").flatMap({ person($0 + 1) }) ?? (next.first == "my" ? nil : person(0)) {
+        people.insert(who)
+      }
+      if let first = next.first, LiveIntent.objects.contains(first), !pronouns.contains(first), next.count > 1 {
+        things[command.verb, default: []].insert(general.contains(next[1]) ? "message" : next[1])
+      }
+      // The number comes before any word that could start the message.
+      for (i, word) in next.enumerated() {
+        if word == "twice" { number = max(number, 2); break }
+        if let n = counts[word] ?? Int(word) {
+          if (2...20).contains(n), next[(i + 1)...].prefix(2).contains(where: plurals.contains) { number = max(number, n) }
+          break
+        }
+        guard word == "to" || general.contains(word) || LiveIntent.objects.contains(word) || person(i) != nil
+          || i > 0 && next[i - 1] == "my" else { break }
+      }
+    }
+    return max(1, people.count, things.values.map(\.count).max() ?? 0, number)
   }
 }
 
