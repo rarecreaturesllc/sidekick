@@ -160,10 +160,11 @@ struct SetupView: View {
     HStack(spacing: 0) {
       sidebar
       VStack(alignment: .leading, spacing: 0) {
-        Text(page.title).font(.system(size: 26, weight: .bold, design: .rounded))
+        Text(page.title).font(.system(size: 28, weight: .bold, design: .rounded)).tracking(-0.4)
+          .accessibilityAddTraits(.isHeader)
         Text(page.detail).font(.system(size: 14)).lineSpacing(2)
           .foregroundStyle(scheme.detail).fixedSize(horizontal: false, vertical: true)
-          .padding(.top, 8).padding(.bottom, 20)
+          .padding(.top, 6).padding(.bottom, 18)
         ScrollView {
           VStack(alignment: .leading, spacing: 10) {
             switch page {
@@ -172,44 +173,38 @@ struct SetupView: View {
             case .model: modelSettings
             case .finish, .done: summary
             }
-          }.frame(width: 440, alignment: .leading)
-        }.id(page)
-        Divider().padding(.vertical, 16)
+          }.frame(width: Self.column, alignment: .leading).padding(.horizontal, 4).padding(.bottom, 8)
+        }.scrollBounceBehavior(.basedOnSize).padding(.horizontal, -4).id(page)
+        RowDivider().padding(.bottom, 16)
         HStack {
           if page == .model {
             Button(action: chooseDictation) {
               Label("Dictation only", systemImage: "waveform")
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 16).frame(height: 36)
-                .foregroundStyle(scheme.highlight).background(scheme.wash, in: Capsule())
-                .contentShape(Capsule())
-            }.buttonStyle(Pressable())
+            }.buttonStyle(QuietButton(height: 36))
           } else {
             Button {
               go(page.previous ?? .model)
             } label: {
               Label(page == .dictation ? "Add Live" : "Back", systemImage: "chevron.left")
-            }.buttonStyle(Pressable()).fontWeight(.medium)
+            }.buttonStyle(QuietButton(height: 36))
           }
           Spacer()
           if page != .model || qualified {
             let primary = ready(page) || page.last
-            Button(action: next) {
-              Text(page.last ? "Open Sidekick" : ready(page) ? "Continue" : "Skip for now")
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 20).frame(height: 36)
-                .foregroundStyle(primary ? scheme.onAccent : scheme.detail)
-                .background(primary ? scheme.accent : .clear, in: Capsule())
-                .contentShape(Capsule())
-            }.buttonStyle(Pressable())
+            let label = page.last ? "Open Sidekick" : ready(page) ? "Continue" : "Skip for now"
+            if primary {
+              Button(label, action: next).buttonStyle(PrimaryButton(height: 36)).keyboardShortcut(.defaultAction)
+            } else {
+              Button(label, action: next).buttonStyle(QuietButton(height: 36))
+            }
           } else if !models.busy && !voice.checking {
             Text("No Live download needed").foregroundStyle(scheme.detail)
           }
         }.disabled(session.phase == .loading)
-      }.frame(width: 440).padding(.top, 46).padding(.bottom, 24)
-        .padding(.horizontal, 26).foregroundStyle(scheme.text)
+      }.frame(width: Self.column).padding(.top, 44).padding(.bottom, 22)
+        .padding(.horizontal, 30).foregroundStyle(scheme.text)
     }
-    .frame(width: 690, height: 560).background(scheme.canvas)
+    .frame(width: Metrics.setup.width, height: Metrics.setup.height).background(scheme.canvas)
     .onAppear {
       guard !initialized else { return }
       initialized = true
@@ -239,10 +234,14 @@ struct SetupView: View {
     }
   }
 
+  private static let rail: CGFloat = 216
+  private static let column = Metrics.setup.width - rail - 60
+
   private var sidebar: some View {
     VStack(spacing: 6) {
-      CompanionFace().frame(width: 106, height: 106).accessibilityHidden(true)
-      Text("Sidekick").font(.system(size: 23, weight: .bold, design: .rounded)).padding(.bottom, 36)
+      CompanionPortrait(size: 116)
+      Text("Sidekick").font(.system(size: 24, weight: .heavy, design: .rounded)).tracking(-0.6)
+        .padding(.top, 2).padding(.bottom, 32)
       ForEach(Array(page.pages.enumerated()), id: \.element) { index, page in
         let selected = self.page == page
         Button {
@@ -256,22 +255,27 @@ struct SetupView: View {
                 Text("\(index + 1)")
               }
             }.font(.system(size: 12, weight: .bold, design: .rounded))
-              .frame(width: 23, height: 23).background(.white.opacity(0.18), in: Circle())
+              .frame(width: 24, height: 24)
+              .background(selected ? ink.opacity(0.14) : .white.opacity(0.16), in: Circle())
             Text(page.label).font(.system(size: 14, weight: .semibold, design: .rounded))
             Spacer()
           }.padding(11).contentShape(Rectangle())
             .foregroundStyle(selected ? ink : .white)
-            .background(selected ? scheme.bright : .clear, in: RoundedRectangle(cornerRadius: 13))
+            .background(selected ? scheme.bright : .clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         }.buttonStyle(Pressable()).accessibilityAddTraits(selected ? .isSelected : [])
           .disabled(session.phase == .loading || (!step.dictationOnly && !qualified && page != .model))
       }
       Spacer()
-    }.padding(.top, 56).padding(.horizontal, 14).frame(width: 198)
+    }.padding(.top, 58).padding(.horizontal, 14).frame(width: Self.rail)
       .foregroundStyle(.white)
       .background(
-        LinearGradient(
-          colors: [ink.mix(with: scheme.bright, by: 0.22), ink],
-          startPoint: .topLeading, endPoint: .bottom))
+        MeshGradient(
+          width: 2, height: 3, points: [[0, 0], [1, 0], [0, 0.34], [1, 0.26], [0, 1], [1, 1]],
+          colors: [
+            ink.mix(with: scheme.theme.tones.0, by: 0.55), ink.mix(with: scheme.theme.tones.1, by: 0.45),
+            ink.mix(with: scheme.theme.tones.1, by: 0.30), ink.mix(with: scheme.theme.tones.0, by: 0.60),
+            ink, ink.mix(with: scheme.theme.tones.0, by: 0.14),
+          ]))
   }
 
   private func row(
@@ -287,18 +291,16 @@ struct SetupView: View {
         Text(description).font(.system(size: 13)).foregroundStyle(scheme.detail).lineSpacing(1)
       }.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
       if done {
-        Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+        Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(scheme.good)
           .accessibilityLabel("Ready")
       } else {
         Button(action: run) {
-          Text(action).fontWeight(.semibold).fixedSize()
-            .padding(.horizontal, 13).frame(height: 30)
-            .foregroundStyle(scheme.highlight).background(scheme.wash, in: Capsule())
-        }.buttonStyle(Pressable()).accessibilityLabel("\(action) \(name)")
+          Text(action).fixedSize()
+        }.buttonStyle(QuietButton()).accessibilityLabel("\(action) \(name)")
       }
     }.padding(15).frame(minHeight: 86)
-      .background(scheme.raised, in: RoundedRectangle(cornerRadius: 16))
-      .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(scheme.hairline))
+      .background(scheme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(scheme.hairline))
   }
 
   @ViewBuilder private var modelSettings: some View {

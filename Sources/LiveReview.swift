@@ -137,6 +137,7 @@ extension LiveController {
 }
 
 struct LiveObjectiveControls: View {
+  @InterfaceColors private var scheme
   @ObservedObject var controller: LiveController
   @State private var names = [String]()
   @State private var expanded = false
@@ -154,6 +155,10 @@ struct LiveObjectiveControls: View {
       let name = url.deletingPathExtension().lastPathComponent
       return (try? LiveObjective.named(name)) != nil ? name : nil
     }.sorted()
+  }
+
+  private func note(_ text: String) -> some View {
+    Text(text).font(.system(size: 13)).foregroundStyle(scheme.detail).fixedSize(horizontal: false, vertical: true)
   }
 
   private func request(_ text: String) {
@@ -185,31 +190,32 @@ struct LiveObjectiveControls: View {
           if let report = controller.reportURL {
             Button("Show report") { NSWorkspace.shared.activateFileViewerSelecting([report]) }
           }
-        }.controlSize(.small)
+        }.buttonStyle(QuietButton())
         .onChange(of: controller.recoveryAvailable && !controller.working, initial: true) {
           refreshSavedTask()
         }
         if !controller.working {
-          DisclosureGroup("Extended tasks", isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 8) {
-              Text("Describe a goal and a time limit, or paste a list of steps into Live. You’ll review the apps, actions and time before anything runs.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 10) {
+              note("Describe a goal and a time limit, or paste a list of steps into Live. You’ll review the apps, actions and time before anything runs.")
               if !names.isEmpty {
-                Text("When idle, Check and Test delivery work without a model or microphone. Sending a test message needs your approval.")
-                  .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                note("When idle, Check and Test delivery work without a model or microphone. Sending a test message needs your approval.")
               }
               ForEach(names, id: \.self) { name in
-                Text(name).font(.headline)
+                Text(name).font(.system(size: 14, weight: .semibold))
                 HStack {
                   Button("Check") { request("Check objective " + name) }
                   Button("Test delivery…") { request("Test objective " + name) }
                   Button("Review…") { request("Run objective " + name) }
-                }.buttonStyle(.bordered).controlSize(.small)
+                }.buttonStyle(QuietButton(height: 28))
               }
               if !controller.consent || controller.mode != .drive {
-                Text("Select Drive and approve Live, then press Send.").font(.caption).foregroundStyle(.secondary)
+                note("Select Drive and approve Live, then press Send.")
               }
-            }.padding(.top, 6)
+            }.padding(.top, 8).padding(.leading, 4)
+          } label: {
+            Text("Extended tasks").font(.system(size: 13, weight: .semibold, design: .rounded))
+              .foregroundStyle(scheme.detail)
           }
           .onAppear { refresh() }
           .onChange(of: expanded) { _, open in if open { refresh() } }

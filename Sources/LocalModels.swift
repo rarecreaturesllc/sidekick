@@ -161,19 +161,20 @@ enum LiveModel: String, CaseIterable {
 }
 
 struct MacSummary: View {
+  @InterfaceColors private var scheme
   let mac: MacProfile
 
   var body: some View {
-    HStack(spacing: 11) {
+    HStack(spacing: 12) {
       Image(systemName: "cpu")
         .font(.system(size: 17, weight: .medium))
-        .foregroundStyle(.tint)
-        .frame(width: 34, height: 34)
-        .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+        .foregroundStyle(scheme.highlight)
+        .frame(width: 36, height: 36)
+        .background(scheme.wash, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(mac.displayName).font(.headline)
-        Text(mac.summary).font(.callout).foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(mac.displayName).font(.system(size: 14, weight: .semibold))
+        Text(mac.summary).font(.system(size: 13)).foregroundStyle(scheme.detail)
       }.fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -183,54 +184,86 @@ struct MacSummary: View {
 }
 
 struct LocalModelView: View {
+  @InterfaceColors private var scheme
   @ObservedObject var manager: LocalModelManager
   private var model: LiveModel { manager.selection }
   private var size: String { String(format: "%.1f GB", Double(model.files.totalBytes) / 1e9) }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 11) {
-      MacSummary(mac: manager.mac)
-      if let best = manager.mac.recommendation {
-        Divider()
-        HStack {
-          Text(best == model ? "Recommended for this Mac" : "Smaller model")
-            .font(.subheadline.bold()).foregroundStyle(Color.accentColor)
-          Spacer()
-          Text("4-bit MLX").font(.caption.bold()).foregroundStyle(.secondary)
-        }
-        Picker("Model", selection: Binding(get: { model }, set: manager.choose)) {
-          ForEach(manager.available, id: \.self) { option in
-            Text(option.title + (option == best ? "  ★" : "")).tag(option)
+    Panel {
+      VStack(alignment: .leading, spacing: 12) {
+        MacSummary(mac: manager.mac)
+        if let best = manager.mac.recommendation {
+          VStack(spacing: 6) {
+            ForEach(manager.available, id: \.self) { choice($0, best: $0 == best) }
           }
-        }.labelsHidden().accessibilityLabel("Local Live model").disabled(manager.busy)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        Text(model.description).font(.callout).foregroundStyle(.secondary)
-        if model != best && manager.isReady {
-          Toggle("Use a larger installed model for complex objective plans", isOn: $manager.specializePlans)
-            .help("Switching models can add startup time. No extra downloads.")
-        }
-        if manager.isReady {
-          Label("Installed · Ready offline", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-        } else if manager.busy {
-          ProgressView(value: manager.progress)
-          HStack {
-            Text(manager.progress >= 1 ? "Verifying files…" : "\(Int(manager.progress * 100))% of \(size)")
-              .monospacedDigit()
-            Spacer()
-            Button("Pause") { manager.pause() }
+          .disabled(manager.busy)
+          .accessibilityElement(children: .contain).accessibilityLabel("Local Live model")
+          if model != best && manager.isReady {
+            Toggle("Use a larger installed model for complex objective plans", isOn: $manager.specializePlans)
+              .toggleStyle(SwitchStyle()).font(.system(size: 13))
+              .help("Switching models can add startup time. No extra downloads.")
+          }
+          if manager.isReady {
+            Label("Installed · Ready offline", systemImage: "checkmark.circle.fill")
+              .font(.system(size: 13, weight: .semibold)).foregroundStyle(scheme.good)
+          } else if manager.busy {
+            ProgressView(value: manager.progress).tint(scheme.accent)
+            HStack {
+              Text(manager.progress >= 1 ? "Verifying files…" : "\(Int(manager.progress * 100))% of \(size)")
+                .font(.system(size: 13)).monospacedDigit().foregroundStyle(scheme.detail)
+              Spacer()
+              Button("Pause") { manager.pause() }.buttonStyle(QuietButton())
+            }
+          } else {
+            if let message = manager.message {
+              Text(message).font(.system(size: 13)).foregroundStyle(scheme.detail)
+            }
+            HStack {
+              Button { manager.download() } label: {
+                Label(manager.message == nil ? "Download · \(size)" : "Resume download", systemImage: "arrow.down")
+              }.buttonStyle(PrimaryButton())
+              Spacer()
+              Link("Gemma terms", destination: URL(string: "https://ai.google.dev/gemma/terms")!)
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(scheme.highlight)
+            }
           }
         } else {
-          if let message = manager.message { Text(message).font(.callout) }
-          HStack {
-            Button(manager.message == nil ? "Download · \(size)" : "Resume download") { manager.download() }
-              .buttonStyle(.borderedProminent).controlSize(.large)
-            Spacer()
-            Link("Gemma terms", destination: URL(string: "https://ai.google.dev/gemma/terms")!).font(.caption)
+          Text("Local Live needs Apple silicon and enough Metal memory. You can still set up dictation.")
+            .font(.system(size: 13)).foregroundStyle(scheme.detail)
+        }
+      }
+    }.fixedSize(horizontal: false, vertical: true)
+      .onAppear { manager.refresh() }
+  }
+
+  private func choice(_ option: LiveModel, best: Bool) -> some View {
+    let selected = option == model
+    return Button { if !selected { manager.choose(option) } } label: {
+      HStack(alignment: .top, spacing: 10) {
+        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+          .font(.system(size: 15)).foregroundStyle(selected ? scheme.highlight : scheme.detail.opacity(0.6))
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 8) {
+            Text(option.title).font(.system(size: 14, weight: .semibold))
+            if best {
+              Text("Recommended").font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(scheme.highlight)
+            }
+            Spacer(minLength: 4)
+            Text(String(format: "%.1f GB", Double(option.files.totalBytes) / 1e9))
+              .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(scheme.detail)
+          }
+          if selected {
+            Text(option.description).font(.system(size: 13)).foregroundStyle(scheme.detail)
+              .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
           }
         }
-      } else {
-        Text("Local Live needs Apple silicon and enough Metal memory. You can still set up dictation.")
       }
-    }.fixedSize(horizontal: false, vertical: true).padding(15)
-      .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
+      .padding(.horizontal, 11).padding(.vertical, 9)
+      .background(selected ? scheme.wash : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+      .contentShape(Rectangle())
+    }.buttonStyle(Pressable()).accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
