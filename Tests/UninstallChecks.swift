@@ -15,6 +15,7 @@ extension InstallerChecks {
       plan.library.appending(path: "Application Support/FluidAudio/model"),
       plan.library.appending(path: "Application Support/yap/transcripts.json"),
       plan.support.appending(path: "unrelated.txt"), plan.support.appending(path: "Models/other/keep"),
+      plan.support.appending(path: "mcp.json"),
       temp.appending(path: "sidekick-user.toml"), temp.appending(path: "SidekickAudio-private/context.wav")
     ]
     let remove = [
@@ -22,6 +23,7 @@ extension InstallerChecks {
       plan.support.appending(path: "Models/Parakeet/speech"),
       plan.support.appending(path: "Models/mlx-community/gemma-4-26b-a4b-it-4bit/.partial/weight"),
       plan.support.appending(path: "Planner/local"),
+      plan.support.appending(path: "Live/Plans/plan.json"),
       plan.support.appending(path: "Diagnostics/report.json"),
       plan.library.appending(path: "Preferences/\(UninstallPlan.inputID).plist"),
       plan.library.appending(path: "Logs/Sidekick/planner.log"),
