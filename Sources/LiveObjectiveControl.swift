@@ -101,7 +101,7 @@ extension LiveController {
         let candidate = front == .current ? native.mostRecent : front
         guard let app = next.app, candidate?.bundleIdentifier == app,
               let restored = await restoreDesktop(initial: front), restored.bundleIdentifier == app else {
-          if guardrail.userActive && validDrive(id) { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
+          if status == LiveGuard.waitingForPause && validDrive(id) { throw LiveFailure(LiveGuard.unfinishedWhileActive) }
           throw LiveFailure("Focus the approved app for step \(next.index + 1) before continuing.")
         }
       }
@@ -363,9 +363,6 @@ extension LiveController {
       throw CancellationError()
     }
     guard validDrive(id) else { throw CancellationError() }
-    let began = Date()
-    let expires = min(plan.endsAt, began.addingTimeInterval(120))
-    let permitted: () -> Bool = { authorized() && Date() < expires }
     if previous == nil {
       try LiveFiles.write(Data("Awaiting verified destination · \(ticket)".utf8), to: file)
     }
@@ -377,6 +374,10 @@ extension LiveController {
       throw CancellationError()
     }
     guard validDrive(id) else { throw CancellationError() }
+    // Counted from here: waiting for the user takes nothing from the time to send.
+    let began = Date()
+    let expires = min(plan.endsAt, began.addingTimeInterval(120))
+    let permitted: () -> Bool = { authorized() && Date() < expires }
     driveInProgress = true
     defer { if operationID == id { driveInProgress = false } }
     var intent = false

@@ -196,8 +196,55 @@ final class Turn {
   }
 }
 
+enum LiveGuard {
+  static let pauseIdle = 0.05, pauseNotice = 0.2, pauseLimit = 0.8
+  static let waitingForPause = "Waiting for you to pause"
+}
+
+/// The real wait, with the user's last input as a closure.
+@MainActor final class Pause {
+  typealias Task<S: Sendable, F: Error> = _Concurrency.Task<S, F>
+  final class Guard { var userIdle = 0.0 }
+  let guardrail = Guard()
+  var operationID = UUID(), status = "Working", actionHint = "Closing window"
+  func showAction(_ label: String) { actionHint = label }
+
+  // @pause
+
+  func quiet() -> Bool { status == "Working" && actionHint == "Closing window" }
+
+  static func check() async {
+    // Short: nothing shows. Long: it says so, then clears when the step goes ahead.
+    for (busy, shows) in [(0.06, false), (0.5, true)] {
+      let p = Pause()
+      let wait = Task { await p.waitForUserPause(p.operationID) }
+      try? await Task.sleep(for: .seconds(busy))
+      precondition(p.quiet() != shows && (p.status == LiveGuard.waitingForPause) == shows)
+      p.guardrail.userIdle = 1
+      let done = await wait.value
+      precondition(done && p.quiet())
+    }
+    // It runs out only at the limit, and still says why.
+    let p = Pause()
+    let start = ContinuousClock.now
+    let done = await p.waitForUserPause(p.operationID)
+    precondition(!done && ContinuousClock.now - start >= .seconds(LiveGuard.pauseLimit) && p.status == LiveGuard.waitingForPause)
+    // Stop ends it at once and keeps its own status.
+    let s = Pause()
+    let wait = Task { await s.waitForUserPause(s.operationID) }
+    try? await Task.sleep(for: .seconds(0.4))
+    s.operationID = UUID(); s.status = "Stopped"; s.actionHint = ""
+    s.guardrail.userIdle = 1
+    let stopped = ContinuousClock.now
+    wait.cancel()
+    let went = await wait.value
+    precondition(!went && ContinuousClock.now - stopped < .seconds(0.3) && s.status == "Stopped" && s.actionHint.isEmpty)
+  }
+}
+
 @main enum Properties {
-  static func main() {
+  static func main() async {
+    await Pause.check()
     Turn.check()
     for mask in 0..<32 {
       let notice = "Download your model in Live settings."

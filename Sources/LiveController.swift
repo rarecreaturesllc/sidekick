@@ -798,7 +798,11 @@ import SwiftUI
       log.finish(requestID, "Check in progress · request not queued")
       return
     }
-    if !safetyControl, fromSpeech, !queued, isSpokenReply(value, route: route, captured: capturedReplies) {
+    // A long transcript may hold a misheard word and still be the reply being read.
+    if !safetyControl, fromSpeech, !queued,
+       isSpokenReply(value, route: route, captured: capturedReplies)
+         || (value.split(whereSeparator: \.isWhitespace).count >= 5
+             && LiveAnswerSpeech.echoes(value, replies: capturedReplies ?? [])) {
       log.finish(requestID, "Ignored spoken reply")
       return
     }
