@@ -430,6 +430,16 @@ enum LiveIntent {
     return nil
   }
 
+  /// Who "share this with Bob" sends it to, in lowercase: naming them asks
+  /// for the send, like `messaged`. nil for a share with nobody named.
+  static func shared(_ request: String, apps: [String]) -> String? {
+    for command in commands(request, apps: apps) where command.verb == "share" && !command.timed {
+      guard let with = command.rest.firstIndex(where: { $0.text == "with" }), with > 0 else { continue }
+      if let who = command.rest[(with + 1)...].first(where: { !["my", "the", "our"].contains($0.text) }) { return who.text }
+    }
+    return nil
+  }
+
   /// A field or button that names whom it writes to ("Message Anna",
   /// "Reply to #general") names someone other than `who`.
   static func writesToOther(_ names: [String], than who: String) -> Bool {
@@ -489,12 +499,16 @@ enum LiveIntent {
   }
 
   static let actWords: Set<String> = ["comment", "share", "accept", "decline", "call", "invite", "approve", "block",
-                                      "merge", "rsvp"]
-  /// What a Comment, Share, Accept, Decline or Call button does, by its
+                                      "merge", "rsvp", "confirm", "allow", "authorize", "authorise", "grant", "agree",
+                                      "claim"]
+  /// What a Comment, Share, Accept, Call, Confirm or Allow button does, by its
   /// first word (the gate's ACTS), or nil.
   static func act(_ name: String) -> String? {
-    let w = words(visible(name))
+    var w = words(visible(name))
+    if w.first == "i" { w.removeFirst() }  // "I Agree"
     guard let first = w.first else { return nil }
+    if first == "get", let what = w.dropFirst().first(where: { !["my", "your"].contains($0) }),
+      ["it", "ticket", "tickets"].contains(what) { return "get" }
     if actWords.contains(first) {
       return ["history", "log", "logs", "settings"].contains(w.dropFirst().first ?? "") ? nil : first
     }
@@ -505,7 +519,7 @@ enum LiveIntent {
   /// His request says it: "share this with Bob", "call Mom", "click accept".
   static func asked(act: String, in request: String, apps: [String]) -> Bool {
     let also: [String: Set<String>] = ["call": ["phone", "ring", "dial", "facetime"], "accept": ["answer"],
-                                       "decline": ["reject"]]
+                                       "decline": ["reject"], "authorize": ["authorise"], "authorise": ["authorize"]]
     return commands(request, apps: apps).contains { command in
       let next = command.rest.map(\.text)
       if command.timed { return false }
@@ -514,6 +528,7 @@ enum LiveIntent {
       }
       // "call it Groceries" names something.
       if act == "call", command.verb == "call", ["it", "this", "that"].contains(next.first ?? "") { return false }
+      if act == "get", command.verb == "get", next.first != "it" { return false }
       return command.verb == act || also[act]?.contains(command.verb) == true
         || pressVerbs.contains(command.verb) && next.prefix(4).contains(act)
     }
@@ -878,6 +893,23 @@ enum LiveIntent {
       "ten", "tenner", "thirty", "thousand", "three", "twelve", "twenty", "two"]
     static let secrets: Set<String> = ["2fa", "authenticate", "credential", "credentials", "cvc", "cvv", "login",
       "logins", "otp", "passcode", "passcodes", "passphrase", "password", "passwords", "pin", "signin"]
+    static let gets: Set<String> = ["get", "grab", "snag", "score", "pick", "fetch"]
+    static let bought: Set<String> = ["pizza", "pizzas", "burger", "burgers", "sandwich", "sandwiches", "sushi",
+      "taco", "tacos", "fries", "salad", "food", "meal", "dinner", "lunch", "breakfast", "takeout", "coffee",
+      "latte", "beer", "wine", "drinks", "groceries", "flowers", "ticket", "tickets", "seat", "seats", "flight",
+      "flights", "hotel", "room", "rooms", "table", "uber", "lyft", "taxi", "cab", "ride", "shoes", "shoe",
+      "sneakers", "socks", "shirt", "shirts", "jacket", "dress", "jeans", "laptop", "iphone", "ipad", "macbook",
+      "headphones", "airpods", "charger", "subscription", "membership", "reservation", "gift", "gifts", "toy",
+      "toys"]
+    static let info: Set<String> = ["recipe", "recipes", "price", "prices", "menu", "menus", "status", "info",
+      "information", "details", "time", "times", "schedule", "number", "address", "directions", "hours", "reviews",
+      "review", "temperature", "size", "email", "emails", "message", "messages", "receipt", "receipts",
+      "confirmation", "confirmations", "link", "links", "page", "website", "article", "news", "weather",
+      "definition", "idea", "ideas"]
+    static let stops: Set<String> = ["to", "from", "in", "on", "about", "near", "at", "for", "by", "with", "into",
+      "under"]
+    static let keptIn: Set<String> = ["downloads", "desktop", "documents", "inbox", "mail", "folder", "notes",
+      "wallet", "clipboard"]
     static let secretPairs: Set<String> = [
       "api key", "api keys", "apple account", "apple id", "card number", "credit card", "debit card", "face id", "private key", "secret key", "security code", "touch id", "verification code"]
     static let resumes = pays.union(payVerbs).union(settles).union([
@@ -1061,6 +1093,17 @@ enum LiveIntent {
     }
   }
 
+  /// "get me a pizza", "grab two tickets": what commits is a payment, while
+  /// searching and browsing run. Never "get me the weather".
+  static func acquires(_ request: String) -> Bool {
+    Spoken.clauses(request).contains { c in
+      guard Spoken.gets.contains(c[0]), !c.dropFirst().contains(where: {
+        Spoken.files.contains($0) || Spoken.info.contains($0) || Spoken.keptIn.contains($0)
+      }) else { return false }
+      return c.dropFirst().prefix { !Spoken.stops.contains($0) }.contains(where: Spoken.bought.contains)
+    }
+  }
+
   /// His command signs in, or handles a password, a code or a card.
   static func signsIn(_ request: String) -> Bool {
     Spoken.clauses(request).contains { c in
@@ -1138,9 +1181,14 @@ enum LiveIntent {
   static func target(names: [String], dialog: String, inDialog: Bool,
                      flagged: Set<LiveEffect> = []) -> Set<LiveEffect> {
     var found = classes(of: names)
-    if names.contains(where: { act($0) != nil }) { found.insert(.act) }
-    for name in names { if let effect = closes(name)?.effect { found.insert(effect) } }
     let around = classes(in: dialog)
+    let acts = names.compactMap { act($0) }
+    // Confirm does what its dialog says: "Delete the photo?" is a delete.
+    let says = acts.allSatisfy { $0 == "confirm" }
+      && (!around.isEmpty || discardDialog(dialog) || closes(dialog) != nil)
+    if !acts.isEmpty, !says { found.insert(.act) }
+    if says, !acts.isEmpty, let effect = closes(dialog)?.effect { found.insert(effect) }
+    for name in names { if let effect = closes(name)?.effect { found.insert(effect) } }
     found.formUnion(found.isEmpty ? around : around.intersection([.payment, .credentials, .other]))
     if inDialog, dialog.allSatisfy(\.isWhitespace) { found.insert(.other) }
     // Any number under or on a send or confirm button is money; text in a
@@ -1338,7 +1386,7 @@ enum LiveIntent {
     if searched, classed.allSatisfy({ $0.effects.isEmpty || $0.effects == [.risk] }) { return .run }
     // A request that itself moves money ("Send Bob 500 dollars") is a payment,
     // and one that signs in never sends.
-    for (effect, itself) in [(LiveEffect.payment, pays(request)), (.credentials, signsIn(request))] where itself
+    for (effect, itself) in [(LiveEffect.payment, pays(request) || acquires(request)), (.credentials, signsIn(request))] where itself
       && classed.contains(where: { !$0.effects.isDisjoint(with: [.send, .act, effect]) }) {
       return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone)
     }
@@ -1366,12 +1414,18 @@ enum LiveIntent {
           ok = closing.contains(where: \.many) ? many
             : asked(effect, in: request, front: app ?? front, apps: apps, saidIn: saidIn)
               || (chord.map { named.contains($0) } ?? false) || effect == .close && !closing.isEmpty && many
-        case .act: ok = names.compactMap { act($0) }.allSatisfy { asked(act: $0, in: request, apps: known) }
+        case .act:
+          // Confirm under "Share this page?" shares it.
+          let acts = names.compactMap { act($0) }, around = act(dialog)
+          ok = !acts.isEmpty && acts.allSatisfy {
+            asked(act: $0, in: request, apps: known)
+              || $0 == "confirm" && around.map { asked(act: $0, in: request, apps: known) } ?? false
+          }
         case .delete: ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
         case .send:
           // "message Bob saying hi": the Send in Bob's conversation, or
           // Return in it; never a Post, a Forward or someone else's.
-          let who = messaged(request, apps: known)
+          let who = messaged(request, apps: known) ?? shared(request, apps: known)
           let sends = chord != nil || names.contains { words(visible($0)).contains("send") }
           ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
             || who.map { sends && !writesToOther(names + returnNames, than: $0) } ?? false
@@ -1380,7 +1434,11 @@ enum LiveIntent {
                      only: discardVerbs(names, dialog: dialog))
         case .payment, .credentials, .other, .risk, .unclear: ok = false
         }
-        if !ok { return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone) }
+        // "confirm it" names Confirm, whatever its dialog does short of a
+        // payment, a password or a destructive scope.
+        let confirms = [.quit, .close, .delete, .discard, .send].contains(effect)
+          && names.contains { act($0) == "confirm" } && asked(act: "confirm", in: request, apps: known)
+        if !ok, !confirms { return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone) }
       }
     }
     return .run

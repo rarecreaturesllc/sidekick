@@ -15,7 +15,7 @@ from freefall.commands import parse_line
 from freefall.decide.local import LocalDecider
 from freefall.decide.verify import VerifyingDecider
 from freefall.safety.gate import TypedLine, presses_return
-from freefall.safety.request import pays, signs_in
+from freefall.safety.request import acquires, pays, signs_in
 from freefall.server.dispatch import WireGate
 
 FIXTURE = Path(__file__).resolve().parents[1] / "protocol" / "approval-reasons.json"
@@ -124,6 +124,12 @@ SIGNING_IN = [
 NOT_SIGNING_IN = [
     "search Google for password manager", "open the sign in page", "type hello", "play Password",
     "go to the login page", "what is a passkey"]
+# Getting what is bought: only what commits is a payment.
+ACQUIRING = ["get me a pizza", "grab two tickets to Dune", "get tickets for Hamilton",
+             "go to Dominos and get me a pizza", "pick up some groceries"]
+NOT_ACQUIRING = ["get me the weather", "get the file from Downloads", "get my flight status",
+                 "get directions to the hotel", "get me to the hotel", "get my tickets from Mail",
+                 "get the pizza recipe"]
 # These also ask for a send.
 SENDING = ["send the photos to Sam", "send the 3 photos to Bob", "send the order confirmation to Bob",
            "text Mom I'll pay you back", "message Bob saying buy milk", "email Bob about the order", "reply to Anna: I'll pay you"]
@@ -475,7 +481,7 @@ SCENARIOS = [
      {"front_app": "Safari", "apps": ["Safari", "Notes"], "said_in": "Notes"}),
     # Return in a search or address field when he asked to find or open something.
     ("press return", 0.95, [{"role": "AXSearchField", "title": "Search"}], "com.spotify.client",
-     [(r, "run") for r in FINDS + SEARCHING] + [(r, "payment") for r in PAYING]
+     [(r, "run") for r in FINDS + SEARCHING + ACQUIRING + NOT_ACQUIRING] + [(r, "payment") for r in PAYING]
      + [("draft the reply and send it later", "send"), ("sign in to my bank", "credentials")],
      {"return_target": "send", "return_names": ["Search"]}),
     ("press return", 0.2, [{"role": "AXComboBox", "title": "Search"}], "com.google.Chrome",
@@ -490,7 +496,7 @@ SCENARIOS = [
        {"return_target": "send", "return_names": [name]}) for name in ["Message", "", "Address", "Search or send a message"]],
     # His command alone pays or signs in, read by Sidekick itself.
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Send"}], "com.apple.mail",
-     expect("payment", PAYING, []) + expect("credentials", SIGNING_IN, [])
+     expect("payment", PAYING + ACQUIRING, []) + [(r, "send") for r in NOT_ACQUIRING] + expect("credentials", SIGNING_IN, [])
      + [(r, "run" if r in SENDING else "send") for r in NOT_PAYING + NOT_SIGNING_IN]),
     # "message Bob saying hi" asks for the Send, and Return, in Bob's conversation.
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Send"}], "com.apple.MobileSMS", expect("send", UNMESSAGED, MESSAGED)),
@@ -522,7 +528,28 @@ SCENARIOS = [
     *[("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari",
        [("draft a reply to Anna", "act"), ("open the page", "act"), (ok, "run"), (f"don't {ok}", "act"), (f"{ok} later", "act")])
       for name, ok in [("Comment", "comment on this post"), ("Share", "share this with Bob"), ("Accept", "accept the invite"),
+                       ("Confirm", "confirm it"), ("Confirm", "click confirm"), ("Allow", "allow notifications"),
+                       ("Allow Once", "allow it"), ("Authorize", "authorize the app"), ("Grant Access", "grant access"),
+                       ("I Agree", "agree to the terms"), ("Get it", "get it"), ("Claim", "claim it"),
                        ("Decline", "decline it"), ("Call", "call Mom"), ("Video Call", "call Mom"), ("Accept", "click accept")]],
+    # Confirm does what its dialog says; Allow never borrows a word from it.
+    dialog("Confirm", "Delete the photo?", [("delete that photo", "run"), ("open the photo", "delete"), ("confirm it", "run")]),
+    dialog("Confirm", "Overwrite the existing file?", [("overwrite it", "run"), ("confirm it", "run"), ("open it", "discard")]),
+    dialog("Confirm", "Share this page?", [("share this with Bob", "run"), ("open the page", "act"), ("confirm it", "run")]),
+    dialog("Confirm", "Quit Safari?", [("quit Safari", "run"), ("open the page", "quit")]),
+    dialog("Allow", "“Zoom” would like to send you notifications.", [("send it", "act"), ("allow notifications", "run")]),
+    dialog("Confirm", "Erase all content and settings?", [("confirm it", "other")]),
+    *[dialog(name, text, [("confirm it", want), ("allow it", want), ("authorize it", want)])
+      for name in ["Confirm", "Allow", "Authorize"]
+      for text, want in [("Pay $5 to Bob?", "payment"), ("Enter your password", "credentials")]],
+    # Sharing with someone he names sends it to them.
+    *[("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari",
+       [("share this with Bob", "run"), ("share this page with my boss", "run"), ("share this with Bob tomorrow", want),
+        ("don't share this with Bob", want), ("open the page", want), ("share my password with Bob", "credentials"),
+        ("share this", bare)])
+      for name, want, bare in [("Send", "send", "send"), ("Share", "act", "run")]],
+    ("press return", 0.2, [], "com.apple.MobileSMS", [("share this with Bob", "send")],
+     {"return_target": "send", "return_names": ["Message Anna"]}),
     # Close and quit by a button's or a menu item's name, like cmd+w and cmd+q.
     *[("click 500 250", 0.2, [{"role": role, "title": name}], "com.apple.Safari",
        [("open a new tab", want), ("search for shoes", want), (ok, "run")], {"front_app": "Safari", "apps": ["Safari", "Notes"]})
@@ -579,6 +606,17 @@ STEPS = [
     ("sign in to my bank", 'type "hunter2"', [], "credentials"), ("sign in to my bank", "click 5 5", on("Continue"), "credentials"),
     ("sign in to my bank", "click 5 5", [], "credentials"), ("type my password", 'type "hunter2"', [], "credentials"),
     ("sign in to my bank", 'open "Safari"', [], "allow"),
+    # Getting what is bought: what commits is refused, looking around runs.
+    *[(request, "click 5 5", target, "payment") for request in ACQUIRING
+      for target in [on("Confirm"), on("Continue"), on("Get tickets"), on("Next"), on("Place Order"), [], on("Continue", LINK)]],
+    *[(request, line, target, "allow") for request in ACQUIRING + NOT_ACQUIRING
+      for line, target in [('open "Safari"', []), ("press cmd+t", []), ('type "2 large pizzas near 90210"', []),
+                           ("click 5 5", on("Joe's Pizza", LINK)), ("click 5 5", on("Medium")), ("click 5 5", on("Menu")),
+                           ("click 5 5", on("Search", "AXSearchField"))]],
+    *[(request, "click 5 5", on("Continue"), "allow") for request in NOT_ACQUIRING],
+    *[(request, "click 5 5", on(name), "act") for request in ["open the page", "get me the weather"]
+      for name in ["Confirm", "Allow", "Authorize", "Grant", "Agree", "Get tickets", "Get it", "Claim"]],
+    ("open the page", "click 5 5", on("Don't Allow"), "allow"),
     # Content is not a command.
     *[(request, line, target, "allow")
       for request, words in [("search for how to buy a house", "how to buy a house"),
@@ -689,7 +727,8 @@ class ApprovalReasons(unittest.TestCase):
         self.assertEqual(json.loads(FIXTURE.read_text(encoding="utf-8")), built)
 
     def test_what_his_command_pays_or_signs_in(self):
-        for judge, requests, want in [(pays, PAYING, True), (pays, NOT_PAYING, False), (signs_in, SIGNING_IN, True),
+        for judge, requests, want in [(acquires, ACQUIRING, True), (acquires, NOT_ACQUIRING, False), (pays, NOT_ACQUIRING, False),
+                                      (pays, PAYING, True), (pays, NOT_PAYING, False), (signs_in, SIGNING_IN, True),
                                       (signs_in, NOT_SIGNING_IN, False)]:
             for request in requests:
                 self.assertEqual(judge(request), want, request)

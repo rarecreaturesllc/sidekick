@@ -139,13 +139,17 @@ BACKS_OUT = re.compile(
     r"取消|关闭|關閉|否|キャンセル|閉じる|いいえ|취소|닫기|아니요|아니오)$",
     re.I,
 )
-# What a button does to other people or to the call, by its first word: runs
+# What a button does to other people or to the call, or what it confirms,
+# allows or claims, by its first word: runs
 # only when the request says that word (LiveIntent.acts has the same list).
 ACTS = re.compile(
-    r"^\W*(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp)\b(?!\s+(?:history|log|logs|settings)\b)|"
+    r"^\W*(?:i\s+)?(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp|confirm|allow|authori[sz]e|grant|agree|claim)\b(?!\s+(?:history|log|logs|settings)\b)|"
+    r"^\W*get\s+(?:it|(?:my\s+|your\s+)?tickets?)\b|"
     r"^\W*(?:start|place|make|join|answer|audio|video|voice|facetime|phone)\b.{0,20}\bcall\W*$", re.I)
 # The same without its later words: a link, or anything that is no button.
-ACTS_ALONE = re.compile(r"^\W*(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp)(?:\s+now)?\W*$", re.I)
+ACTS_ALONE = re.compile(
+    r"^\W*(?:(?:i\s+)?(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp|confirm|allow|authori[sz]e|grant|agree|claim)|"
+    r"get\s+(?:it|(?:my\s+|your\s+)?tickets?))(?:\s+now)?\W*$", re.I)
 # Close Tab, Close Other Windows, Quit Safari: by name, like cmd+w and cmd+q.
 # A bare Close only dismisses.
 CLOSES = re.compile(

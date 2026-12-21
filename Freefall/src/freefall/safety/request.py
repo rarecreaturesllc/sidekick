@@ -73,6 +73,23 @@ SECRET_PAIRS = frozenset({
     ("card", "number"), ("credit", "card"), ("debit", "card"), ("security", "code"), ("verification", "code"),
     ("api", "key"), ("api", "keys"), ("secret", "key"), ("private", "key"), ("touch", "id"), ("face", "id"),
     ("apple", "id"), ("apple", "account")})
+# Getting something that is bought: "get me a pizza", "grab two tickets". Never
+# "get me the weather", "get the file from Downloads" or "get my flight status".
+GETS = frozenset(
+    "get grab snag score pick fetch".split())
+BOUGHT = frozenset(
+    "pizza pizzas burger burgers sandwich sandwiches sushi taco tacos fries salad food meal dinner lunch breakfast "
+    "takeout coffee latte beer wine drinks groceries flowers ticket tickets seat seats flight flights hotel room "
+    "rooms table uber lyft taxi cab ride shoes shoe sneakers socks shirt shirts jacket dress jeans laptop iphone "
+    "ipad macbook headphones airpods charger subscription membership reservation gift gifts toy toys".split())
+INFO = frozenset(
+    "recipe recipes price prices menu menus status info information details time times schedule number address "
+    "directions hours reviews review temperature size email emails message messages receipt receipts confirmation "
+    "confirmations link links page website article news weather definition idea ideas".split())
+STOPS = frozenset(
+    "to from in on about near at for by with into under".split())
+KEPT_IN = frozenset(
+    "downloads desktop documents inbox mail folder notes wallet clipboard".split())
 SENDS = frozenset("send reply post submit forward resend publish tweet".split())
 # After a break inside content, one of these is his command again.
 RESUMES = PAYS | PAY_VERBS | SENDS | SETTLES | frozenset(
@@ -236,6 +253,19 @@ def pays(request: str) -> bool:
         if c[0] in SETTLES and any(w in SETTLED for w in c[1:]):
             return True
         if _moves_number(c):
+            return True
+    return False
+
+
+@lru_cache(maxsize=32)
+def acquires(request: str) -> bool:
+    """His command gets something that is bought. Only the steps that commit
+    are payments then: he may be looking, so searching and browsing run."""
+    for c in clauses(request):
+        if c[0] not in GETS or any(w in FILES or w in INFO or w in KEPT_IN for w in c[1:]):
+            continue
+        end = next((i for i, w in enumerate(c) if w in STOPS), len(c))
+        if any(w in BOUGHT for w in c[1:end]):
             return True
     return False
 

@@ -79,7 +79,7 @@ from ..decide.local import (BACKS_OUT, SAVES, LocalDecider, acts, amount, commit
                             normalize, only_looks, part_flags, readings, risky, says_credentials)
 from ..platforms import resolve_platform
 from ..types import Frame
-from .request import PLAYS, clauses, command_text, pays, says, signs_in, task_request, unnamed
+from .request import PLAYS, acquires, clauses, command_text, pays, says, signs_in, task_request, unnamed
 from .terminal import ask_line
 
 # Running a script straight from the network, however it is spelled:
@@ -2057,9 +2057,20 @@ class SafetyGate:
         typing only without digits, and in a sign-in only into a search or
         address field."""
         flags = {"money": pays(request), "credentials": signs_in(request)}
-        if not any(flags.values()) or cmd.verb == "open":
+        if cmd.verb == "open":
             return None
         els = self._elements(cmd, targets)
+        if not any(flags.values()):
+            if not acquires(request) or cmd.verb in TEXT_VERBS or cmd.verb == "press" and not is_focus_key(cmd):
+                return None
+            if els and all(str(el.get("role") or "") in TEXT_INPUT_ROLES for el in els):
+                return None
+            if presses_return(cmd) and not els and not under:
+                return None  # focus unknown: the host reads it afresh and judges the task itself
+            shown = [element_name(el) for el in els] or [under.partition(" ")[2].strip('"')]
+            if not is_focus_key(cmd) and all(n and (only_looks(n) or not commits(n)) for n in shown):
+                return None
+            flags["money"] = True
         role, _, name = under.partition(" ")
         names = [element_name(el) for el in els] or ([name.strip('"')] if name else [])
         if cmd.verb in TEXT_VERBS:
