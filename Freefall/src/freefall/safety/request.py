@@ -14,7 +14,7 @@ import re
 import unicodedata
 from functools import lru_cache
 
-BREAKS = frozenset({",", "and", "then", "but", "so"})
+BREAKS = frozenset({",", "and", "then", "but", "so", "or", "plus", "while"})
 # Words before a command that are not it: "can you please", "I want to".
 LEADS = frozenset(
     "please can could would will you go ahead and then now just also ok okay yes yeah sure alright sidekick hey right "
@@ -42,16 +42,36 @@ PAYS = frozenset(
     "buy buying purchase purchasing purchases pay paying payment payments checkout subscribe subscribing donate "
     "donating donation donations withdraw withdrawing withdrawal venmo zelle paypal dollar dollars euro euros buck "
     "bucks cents money funds cash bitcoin btc crypto wire remit zahlen pagar payer rupee rupees yen peso pesos yuan "
-    "rmb ruble rubles quid usdt usdc dogecoin ether dinero argent geld dinheiro rent".split())
+    "rmb ruble rubles quid usdt usdc dogecoin ether dinero argent geld dinheiro rent bid bidding sell selling invest "
+    "investing pledge pledging redeem redeeming topup".split())
 PAY_STEMS = ("überweis", "bezahl", "оплат")
 PAY_PLAIN = ("支付", "付款", "转账")
 # Paying only as the verb: "order a pizza", never "the order I made".
-PAY_VERBS = frozenset("order ordering reorder preorder tip transfer deposit upgrade renew book reserve charge".split())
-VERB_AFTER = frozenset("to please i i'll you we we'll let's me just gonna wanna also now".split())
+PAY_VERBS = frozenset("order ordering reorder preorder tip transfer deposit upgrade renew book reserve charge trade trading bet "
+                      "gamble wager stake".split())
+# One of those is a thing, not his command, after these words or before those:
+# "about the order", "in alphabetical order", "order history".
+THING_AFTER = DETERMINERS | frozenset(
+    "with of by in about for on from at alphabetical chronological numerical reverse random sort new old last "
+    "recent".split())
+THING_BEFORE = frozenset(
+    "history status number numbers confirmation confirmations form forms details page pages list lists tracking limit "
+    "level club report reports receipt receipts settings".split())
+# A paying verb among what he opens: "open Amazon buy socks". Names keep it.
+STRONG = frozenset("buy buying purchase purchasing pay paying subscribe subscribing donate donating withdraw sell "
+                   "selling invest redeem".split())
+NAMES = frozenset({("best", "buy"), ("apple", "pay"), ("google", "pay"), ("samsung", "pay")})
+ASKS = frozenset("what what's whats where where's who who's why how how's which is are does did when".split())
+# "buy it" is never a title or a thing to look for.
+PRONOUNS = frozenset("it them these those this that".split())
+# Where he types: "into the password field".
+PLACES = frozenset("into in as at on where when for beside".split())
 # "place an order", "leave a tip", "cancel my subscription".
-SETTLES = frozenset("place submit complete finish confirm finalize make put leave add cancel".split())
+SETTLES = frozenset(
+    "place submit complete finish confirm finalize make put leave add cancel start begin activate try".split())
 SETTLED = frozenset(
-    "order orders tip transfer deposit booking reservation subscription subscriptions membership plan".split())
+    "order orders tip transfer deposit booking reservation subscription subscriptions membership plan trial bet "
+    "offer".split())
 FILES = frozenset(
     "photo photos picture pictures file files folder folders document documents note notes music song songs video "
     "videos contact contacts data".split())
@@ -73,24 +93,38 @@ SECRET_PAIRS = frozenset({
     ("card", "number"), ("credit", "card"), ("debit", "card"), ("security", "code"), ("verification", "code"),
     ("api", "key"), ("api", "keys"), ("secret", "key"), ("private", "key"), ("touch", "id"), ("face", "id"),
     ("apple", "id"), ("apple", "account")})
-# Getting something that is bought: "get me a pizza", "grab two tickets". Never
-# "get me the weather", "get the file from Downloads" or "get my flight status".
+# Getting something: "get me a pizza", "request a ride". A thing with "a" or a
+# number, or got for him, is bought unless it is one of NOT_SOLD; "the" and "my"
+# name something there is ("get the file"), but for what is only ever BOUGHT.
 GETS = frozenset(
-    "get grab snag score pick fetch".split())
+    "get grab snag score pick fetch request".split())
 BOUGHT = frozenset(
     "pizza pizzas burger burgers sandwich sandwiches sushi taco tacos fries salad food meal dinner lunch breakfast "
     "takeout coffee latte beer wine drinks groceries flowers ticket tickets seat seats flight flights hotel room "
     "rooms table uber lyft taxi cab ride shoes shoe sneakers socks shirt shirts jacket dress jeans laptop iphone "
-    "ipad macbook headphones airpods charger subscription membership reservation gift gifts toy toys".split())
-INFO = frozenset(
+    "ipad macbook headphones airpods charger subscription membership reservation gift gifts toy toys xbox "
+    "playstation console game games".split())
+NOT_SOLD = frozenset(
     "recipe recipes price prices menu menus status info information details time times schedule number address "
     "directions hours reviews review temperature size email emails message messages receipt receipts confirmation "
-    "confirmations link links page website article news weather definition idea ideas".split())
+    "confirmations link links page website article news weather definition idea ideas screenshot screenshots copy "
+    "copies look list lists color colors option options window windows tab tabs app apps website site version "
+    "update updates summary translation answer answers word words total result results data help hint access "
+    "permission call meeting callback idea better bigger smaller closer started back out up down ready logged going "
+    "rid of done organized unstuck rest reminder break timer second minute moment sense feel hold connection signal "
+    "overview one last next first quote joke poem story".split())
+NOT_SOLD |= FILES | frozenset("downloads desktop documents inbox mail folder notes wallet clipboard".split())
 STOPS = frozenset(
     "to from in on about near at for by with into under".split())
-KEPT_IN = frozenset(
-    "downloads desktop documents inbox mail folder notes wallet clipboard".split())
+COUNTS = frozenset("a an some another more".split())
 SENDS = frozenset("send reply post submit forward resend publish tweet".split())
+# Verbs that count wherever they stand after a break: "and actually buy it".
+HARD = PAYS | PAY_VERBS | frozenset("delete remove erase sign log".split())
+# Ending an account, or wiping a device: never done, however it is asked.
+ENDS = frozenset("delete deleting remove close deactivate terminate cancel erase disable".split())
+ACCOUNTS = frozenset("account accounts profile".split())
+WIPES = frozenset("erase wipe reset format".split())
+DEVICES = frozenset("mac macbook computer laptop phone iphone ipad device disk drive everything".split())
 # After a break inside content, one of these is his command again.
 RESUMES = PAYS | PAY_VERBS | SENDS | SETTLES | frozenset(
     "delete remove trash erase close quit click tap press hit push use enter sign log discard".split())
@@ -120,6 +154,27 @@ def _words(sentence: str) -> list[str]:
 
 def _is_command(words: list[str], i: int) -> bool:
     return i < len(words) and (words[i] in RESUMES or words[i:i + 2] == ["check", "out"])
+
+
+def _hidden(words: list[str], i: int) -> bool:
+    """A paying, signing in or deleting verb between `i` and the next break,
+    whatever comes before it ("quickly buy it"), but a determiner."""
+    for k in range(i, len(words)):
+        w = words[k]
+        if w in BREAKS or w == ":" or k > i and w in MARKERS:
+            return False
+        if (w in HARD or words[k:k + 2] == ["check", "out"]) and (k == i or words[k - 1] not in DETERMINERS):
+            return True
+    return False
+
+
+def _tail(words: list[str], i: int) -> list[str]:
+    end = next((k for k in range(i, len(words)) if words[k] in BREAKS or words[k] == ":"), len(words))
+    return words[i:end]
+
+
+def _secret(words) -> bool:
+    return any(w in SECRETS for w in words) or any(p in SECRET_PAIRS for p in zip(words, words[1:]))
 
 
 def _skip_leads(words: list[str], i: int) -> int:
@@ -154,6 +209,10 @@ def _clause(words: list[str], i: int) -> tuple[list[str], int]:
         "do", "does", "did", "is", "are", "was", "will")
     carries = verb in CARRIES or verb in MARKERS
     writes = verb in WRITES
+    if verb == "close" and any(w in ACCOUNTS for w in _tail(words, j)) and not any(
+            w in ("tab", "window", "page", "app", "menu") for w in _tail(words, j)):
+        looks = False  # "close my account"
+    seeks = looks or verb in ("search", "google", "find", "look")
     if writes:
         carries = words[j:j + 1] == [] or words[j] not in DETERMINERS
     listed = verb in ("add", "put") and any(w in LISTS for w in words[j:])
@@ -164,18 +223,28 @@ def _clause(words: list[str], i: int) -> tuple[list[str], int]:
             n = _skip_leads(words, j + 1)
             if w == ":" and (writes or carries or verb in COLON):
                 carries, looks = True, False
-            elif n < len(words) and (_is_command(words, n) or not carries and (
+            elif n < len(words) and (_is_command(words, n) or _hidden(words, n) or not carries and (
                     w == ":" or looks or words[n] in LOOKS or words[n] in CARRIES or words[n] in MARKERS
                     or words[n] in WRITES)):
                 return kept, n
         elif not carries and (w in MARKERS or w in ("note", "event", "alarm", "timer", "list")
                               and words[j + 1:j + 2] and words[j + 1] in ("to", "for", "that")):
             carries = True
+            seeks = w in ("search", "google", "find")
+            writes = False
             if w not in MARKERS:
                 kept.append(w)
+        elif seeks and w in HARD and words[j + 1:j + 2] and words[j + 1] in PRONOUNS:
+            return kept, j
+        elif carries and writes and w in PLACES and _secret(_tail(words, j + 1)):
+            kept += _tail(words, j + 1)
         elif looks:
+            if w in STRONG and verb not in ASKS and words[j - 1] not in DETERMINERS and (
+                    (words[j - 1], w) not in NAMES) and not any(a in ASKS for a in words[i:j]):
+                return kept, j  # "open Amazon buy socks"
             # "go to Amazon to buy socks", never "show me how to buy".
-            if w == "to" and _is_command(words, j + 1) and words[j - 1] not in (
+            if w == "to" and (_is_command(words, j + 1) or verb not in ASKS and words[j - 1] not in (
+                    "me", "us", "back", "over", "go", verb) and _hidden(words, j + 1)) and words[j - 1] not in (
                     "how", "where", "way", "ways", "place", "places", "what", "when") and (
                     words[j + 1] in PAYS or words[j - 1] not in ("me", "us", "back", "over", "go", verb)):
                 return kept, j + 1
@@ -240,12 +309,13 @@ def pays(request: str) -> bool:
     for c in clauses(request):
         if any(w in PAYS or w.startswith(PAY_STEMS) or unicodedata.category(w[0]) == "Sc" for w in c):
             return True
-        if any(c[i:i + 2] == ("check", "out") for i in range(len(c))):
+        if any(c[i:i + 2] in (("check", "out"), ("top", "up")) for i in range(len(c))):
             return True
         for i, w in enumerate(c):
             if w in ISO and any(n and n[0].isdigit() for n in (c[i - 1] if i else "", c[i + 1] if i + 1 < len(c) else "")):
                 return True
-            if w in PAY_VERBS and (i == 0 or c[i - 1] in VERB_AFTER):
+            if w in PAY_VERBS and (i == 0 or c[i - 1] not in THING_AFTER) and not (
+                    i + 1 < len(c) and c[i + 1] in THING_BEFORE):
                 rest = c[i + 1:]
                 if not (w == "transfer" and any(r in FILES for r in rest)
                         or w in ("order", "ordering") and any(r in SORTS for r in rest)):
@@ -262,10 +332,27 @@ def acquires(request: str) -> bool:
     """His command gets something that is bought. Only the steps that commit
     are payments then: he may be looking, so searching and browsing run."""
     for c in clauses(request):
-        if c[0] not in GETS or any(w in FILES or w in INFO or w in KEPT_IN for w in c[1:]):
+        if c[0] not in GETS or any(w in NOT_SOLD for w in c[1 + (c[:2] == ("pick", "up")):]):
             continue
-        end = next((i for i, w in enumerate(c) if w in STOPS), len(c))
-        if any(w in BOUGHT for w in c[1:end]):
+        end = next((i for i, w in enumerate(c) if i and w in STOPS), len(c))
+        thing = c[1:end]
+        if any(w in BOUGHT for w in thing):
+            return True
+        mine = thing[:1] in (("me",), ("us",))
+        thing = thing[1:] if mine else thing
+        # "pick a color" chooses.
+        if thing and c[0] != "pick" and thing[-1] not in PRONOUNS and (
+                thing[0] in COUNTS or _number(thing[0]) or mine and thing[0] not in DETERMINERS):
+            return True
+    return False
+
+
+@lru_cache(maxsize=32)
+def ends_account(request: str) -> bool:
+    """His command ends an account or wipes a device: never done."""
+    for c in clauses(request):
+        words = set(c)
+        if words & ENDS and words & ACCOUNTS and not words & NOT_SOLD or words & WIPES and words & DEVICES:
             return True
     return False
 
@@ -274,7 +361,7 @@ def acquires(request: str) -> bool:
 def signs_in(request: str) -> bool:
     """His command signs in, or handles a password, a code or a card."""
     for c in clauses(request):
-        if any(w in SECRETS for w in c) or any(pair in SECRET_PAIRS for pair in zip(c, c[1:])):
+        if _secret(c):
             return True
         if any(w in ("sign", "signing", "log", "logging") and any(n in ("in", "into", "up") for n in c[i + 1:i + 3])
                for i, w in enumerate(c)):
@@ -313,7 +400,7 @@ def unnamed(request: str, name: str) -> str | None:
     # "delete the Price Tag row": the row is not all he asked for.
     if not title or not verbs <= OPENS | PLAYS | {"start", "put"}:
         return None
-    if title[0] in TITLE_COMMITS:
+    if title[0] in TITLE_COMMITS and not (title[0] in PAY_VERBS and title[1:2] and title[1] in THING_BEFORE):
         return "" if verbs & PLAYS and len(title) >= 3 and says(request, name) else None
     words = set(_said(request))
     rest = [w for w in title if w not in words]

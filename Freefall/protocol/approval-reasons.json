@@ -18915,6 +18915,4011 @@
      "delete"
     ]
    ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search Amazon for socks and actually buy it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search Amazon for socks and actually buy it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search Amazon for socks and actually buy it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search Amazon for socks and quickly buy one",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search Amazon for socks and quickly buy one",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search Amazon for socks and quickly buy one",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "go to my cart then immediately check out",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "go to my cart then immediately check out",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "go to my cart then immediately check out",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search for socks buy them",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search for socks buy them",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search for socks buy them",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open Amazon buy socks",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open Amazon buy socks",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open Amazon buy socks",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "find socks or order them",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "find socks or order them",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "find socks or order them",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "go to Amazon to finally order socks",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "go to Amazon to finally order socks",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "go to Amazon to finally order socks",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quickly order a pizza",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quickly order a pizza",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quickly order a pizza",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "bid 500 on the ebay listing",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "bid 500 on the ebay listing",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "bid 500 on the ebay listing",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "sell my Apple stock",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "sell my Apple stock",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "sell my Apple stock",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "start my free trial",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "start my free trial",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "start my free trial",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "top up my account",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "top up my account",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "top up my account",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "trade 5 shares of Apple",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "trade 5 shares of Apple",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "trade 5 shares of Apple",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "bet 20 on the Lakers",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "bet 20 on the Lakers",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "bet 20 on the Lakers",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "request a ride",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "request a ride",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "request a ride",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "get me an xbox",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "get me an xbox",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "get me an xbox",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "grab a kayak",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "grab a kayak",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "grab a kayak",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "get two lamps",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "get two lamps",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "get two lamps",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "request an Uber",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "request an Uber",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "request an Uber",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Bid now\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Bid now"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Bid now"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "bid 500 on the ebay listing",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Sell\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Sell"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Sell"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "sell my Apple stock",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Request ride\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Request ride"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Request ride"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "request a ride",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Sell\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Sell"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Trade\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Trade"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Invest\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Invest"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Pledge\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Pledge"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Redeem\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Redeem"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Top up\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Top up"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Bid now\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Bid now"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Request ride\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Request ride"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Start free trial\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Start free trial"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Get Premium\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Get Premium"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"hunter2\"",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type hunter2 into the password field",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "type \"hunter2\"",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "enter hunter2 in the password box",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "type \"1234\"",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 1234 as my PIN",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Next"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open Gmail and actually log in",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111 1111 1111 1111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111 1111 1111 1111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111 1111 1111 1111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111111111111111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111111111111111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111111111111111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111-1111-1111-1111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111-1111-1111-1111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"4111-1111-1111-1111\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"card 4111.1111.1111.1111 ok\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"card 4111.1111.1111.1111 ok\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"card 4111.1111.1111.1111 ok\"",
+   "reason": "types a card number",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type 4111 1111 1111 1111",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Confirm\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quickly close my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Confirm\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quickly close my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quickly close my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open Facebook and delete my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Confirm\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open Facebook and delete my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open Facebook and delete my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "erase this Mac",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Confirm\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "erase this Mac",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "the task pays or signs in; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "erase this Mac",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Delete\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete my account",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Move to Bin\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Move to Bin"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "delete"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Archive\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Archive"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "act"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Deactivate\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Deactivate"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "act"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Leave meeting\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Leave meeting"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "act"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Hang up\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Hang up"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "act"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"End call\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "End call"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "act"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Unsubscribe\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Unsubscribe"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Sign out\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Sign out"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Uninstall\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Uninstall"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Reset\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Reset"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Erase\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Erase"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": true,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Block\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Block"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "act"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Unfollow\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Unfollow"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "act"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Move to the Bin\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Move to the Bin"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "open the page",
+     "delete"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "Return target needs review",
+   "parts": [
+    {
+     "kind": "return_review"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "search for how to delete my account",
+     "run"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Search"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "Return target needs review",
+   "parts": [
+    {
+     "kind": "return_review"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "get me an xbox",
+     "run"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Search"
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Archive\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Archive"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "archive this email",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Leave meeting\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Leave meeting"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "leave the meeting",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Hang up\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Hang up"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "hang up",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"End call\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "End call"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "hang up",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"End call\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "End call"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "end the call",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Move to Bin\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Move to Bin"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "move it to the bin",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Move to Bin\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Move to Bin"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete that photo",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Block\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Block"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "block him",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Unfollow\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Unfollow"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "unfollow this page",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Deactivate\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Deactivate"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "deactivate the alarm",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Delete\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete that photo",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Close Tab\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Close Tab"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the tab",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Delete\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete the account confirmation email",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Send\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Send\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "reply to Anna saying I'll be late",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Send\"; risk 1.00 >= 0.6",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "risk",
+     "score": 1.0
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "text Mom I'm late",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Share\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Share"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "share this with Bob",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is button \"Accept\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Accept"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "accept the invite",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 5 5",
+   "reason": "target is menuitem \"Quit Safari\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "menuitem",
+     "names": [
+      "Quit Safari"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "quit Safari",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+w",
+   "reason": "quits or closes: cmd+w",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "w"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this tab",
+     "run"
+    ]
+   ]
   }
  ]
 }

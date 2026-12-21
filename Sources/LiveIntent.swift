@@ -295,7 +295,7 @@ enum LiveIntent {
         if ["move", "put", "drag", "throw"].contains(word.text) {
           var end = rest.count
           while end > 0, trailing.contains(rest[end - 1].text) { end -= 1 }
-          if end > 2, rest[end - 1].text == "trash",
+          if end > 2, ["trash", "bin"].contains(rest[end - 1].text),
             let to = rest[..<(end - 1)].lastIndex(where: { ["to", "in", "into"].contains($0.text) }), to > 0,
             rest[(to + 1)..<(end - 1)].allSatisfy({ $0.text == "the" || $0.text == "my" }) {
             found.append(Command(verb: "trash", rest: Array(rest[..<to]), leads: leading, timed: waiting,
@@ -500,13 +500,15 @@ enum LiveIntent {
 
   static let actWords: Set<String> = ["comment", "share", "accept", "decline", "call", "invite", "approve", "block",
                                       "merge", "rsvp", "confirm", "allow", "authorize", "authorise", "grant", "agree",
-                                      "claim"]
+                                      "claim", "archive", "deactivate", "leave", "unfollow", "unfriend"]
   /// What a Comment, Share, Accept, Call, Confirm or Allow button does, by its
   /// first word (the gate's ACTS), or nil.
   static func act(_ name: String) -> String? {
     var w = words(visible(name))
     if w.first == "i" { w.removeFirst() }  // "I Agree"
     guard let first = w.first else { return nil }
+    if first == "hang", w.dropFirst().first == "up" { return "hang" }
+    if first == "end", !Set(w.dropFirst().prefix(3)).isDisjoint(with: ["call", "meeting", "session"]) { return "end" }
     if first == "get", let what = w.dropFirst().first(where: { !["my", "your"].contains($0) }),
       ["it", "ticket", "tickets"].contains(what) { return "get" }
     if actWords.contains(first) {
@@ -516,10 +518,23 @@ enum LiveIntent {
       && w.count > 1 && w.last == "call" ? "call" : nil
   }
 
+  /// Sell, Trade, Bid, Top up, Request ride, Start free trial (the gate's
+  /// SPENDS): money, by the button's first word.
+  static func spends(_ name: String) -> Bool {
+    let w = words(visible(name))
+    guard let first = w.first else { return false }
+    if ["sell", "trade", "invest", "pledge", "redeem", "bid", "stake", "topup"].contains(first) { return true }
+    let next = w.dropFirst().first { !["a", "an"].contains($0) } ?? ""
+    if first == "top" && next == "up" || first == "place" && next == "bet" { return true }
+    if first == "request" { return next.hasPrefix("uber") || ["ride", "lyft", "trip", "car", "money", "payment"].contains(next) }
+    return ["start", "try", "begin", "activate", "get"].contains(first)
+      && !Set(w.dropFirst().prefix(5)).isDisjoint(with: ["trial", "premium", "pro", "plus"])
+  }
+
   /// His request says it: "share this with Bob", "call Mom", "click accept".
   static func asked(act: String, in request: String, apps: [String]) -> Bool {
     let also: [String: Set<String>] = ["call": ["phone", "ring", "dial", "facetime"], "accept": ["answer"],
-                                       "decline": ["reject"], "authorize": ["authorise"], "authorise": ["authorize"]]
+                                       "decline": ["reject"], "hang": ["end"], "end": ["hang"], "authorize": ["authorise"], "authorise": ["authorize"]]
     return commands(request, apps: apps).contains { command in
       let next = command.rest.map(\.text)
       if command.timed { return false }
@@ -842,7 +857,7 @@ enum LiveIntent {
   /// them" buys. The same reading, with the same lists, as the gate's
   /// Freefall/src/freefall/safety/request.py: change both.
   enum Spoken {
-    static let breaks: Set<String> = [",", "and", "but", "so", "then"]
+    static let breaks: Set<String> = [",", "and", "but", "or", "plus", "so", "then", "while"]
     static let leads: Set<String> = ["ahead", "alright", "also", "and", "can", "could", "go", "going", "gonna",
       "help", "hey", "i", "i'd", "i'll", "just", "let", "let's", "like", "maybe", "me", "need", "now", "ok",
       "okay", "please", "right", "should", "sidekick", "so", "sure", "then", "to", "try", "us", "wanna", "want",
@@ -862,20 +877,41 @@ enum LiveIntent {
     static let lists: Set<String> = ["agenda", "calendar", "list", "lists", "note", "notes", "reminders", "todo",
       "todos"]
     static let colon: Set<String> = ["answer", "forward", "note", "post", "reply", "respond", "send", "tweet"]
-    static let pays: Set<String> = ["argent", "bitcoin", "btc", "buck", "bucks", "buy", "buying", "cash", "cents",
-      "checkout", "crypto", "dinero", "dinheiro", "dogecoin", "dollar", "dollars", "donate", "donating",
-      "donation", "donations", "ether", "euro", "euros", "funds", "geld", "money", "pagar", "pay", "payer",
-      "paying", "payment", "payments", "paypal", "peso", "pesos", "purchase", "purchases", "purchasing", "quid",
-      "remit", "rent", "rmb", "ruble", "rubles", "rupee", "rupees", "subscribe", "subscribing", "usdc", "usdt",
+    static let pays: Set<String> = ["argent", "bid", "bidding", "bitcoin", "btc", "buck", "bucks", "buy", "buying",
+      "cash", "cents", "checkout", "crypto", "dinero", "dinheiro", "dogecoin", "dollar", "dollars", "donate",
+      "donating", "donation", "donations", "ether", "euro", "euros", "funds", "geld", "invest", "investing",
+      "money", "pagar", "pay", "payer", "paying", "payment", "payments", "paypal", "peso", "pesos", "pledge",
+      "pledging", "purchase", "purchases", "purchasing", "quid", "redeem", "redeeming", "remit", "rent", "rmb",
+      "ruble", "rubles", "rupee", "rupees", "sell", "selling", "subscribe", "subscribing", "topup", "usdc", "usdt",
       "venmo", "wire", "withdraw", "withdrawal", "withdrawing", "yen", "yuan", "zahlen", "zelle"]
-    static let payVerbs: Set<String> = ["book", "charge", "deposit", "order", "ordering", "preorder", "renew",
-      "reorder", "reserve", "tip", "transfer", "upgrade"]
-    static let verbAfter: Set<String> = ["also", "gonna", "i", "i'll", "just", "let's", "me", "now", "please",
-      "to", "wanna", "we", "we'll", "you"]
-    static let settles: Set<String> = ["add", "cancel", "complete", "confirm", "finalize", "finish", "leave",
-      "make", "place", "put", "submit"]
-    static let settled: Set<String> = ["booking", "deposit", "membership", "order", "orders", "plan",
-      "reservation", "subscription", "subscriptions", "tip", "transfer"]
+    static let payVerbs: Set<String> = ["bet", "book", "charge", "deposit", "gamble", "order", "ordering",
+      "preorder", "renew", "reorder", "reserve", "stake", "tip", "trade", "trading", "transfer", "upgrade",
+      "wager"]
+    static let thingAfter: Set<String> = ["a", "about", "alphabetical", "an", "at", "by", "chronological", "for",
+      "from", "her", "his", "in", "last", "my", "new", "numerical", "of", "old", "on", "our", "random", "recent",
+      "reverse", "sort", "that", "the", "their", "this", "with", "your"]
+    static let thingBefore: Set<String> = ["club", "confirmation", "confirmations", "details", "form", "forms",
+      "history", "level", "limit", "list", "lists", "number", "numbers", "page", "pages", "receipt", "receipts",
+      "report", "reports", "settings", "status", "tracking"]
+    static let strong: Set<String> = ["buy", "buying", "donate", "donating", "invest", "pay", "paying", "purchase",
+      "purchasing", "redeem", "sell", "selling", "subscribe", "subscribing", "withdraw"]
+    static let asks: Set<String> = ["are", "did", "does", "how", "how's", "is", "what", "what's", "whats", "when",
+      "where", "where's", "which", "who", "who's", "why"]
+    static let pronouns: Set<String> = ["it", "that", "them", "these", "this", "those"]
+    static let places: Set<String> = ["as", "at", "beside", "for", "in", "into", "on", "when", "where"]
+    static let ends: Set<String> = ["cancel", "close", "deactivate", "delete", "deleting", "disable", "erase",
+      "remove", "terminate"]
+    static let accounts: Set<String> = ["account", "accounts", "profile"]
+    static let wipes: Set<String> = ["erase", "format", "reset", "wipe"]
+    static let devices: Set<String> = ["computer", "device", "disk", "drive", "everything", "ipad", "iphone",
+      "laptop", "mac", "macbook", "phone"]
+    static let counts: Set<String> = ["a", "an", "another", "more", "some"]
+    static let names: Set<String> = ["best buy", "apple pay", "google pay", "samsung pay"]
+    static let hard = pays.union(payVerbs).union(["delete", "remove", "erase", "sign", "log"])
+    static let settles: Set<String> = ["activate", "add", "begin", "cancel", "complete", "confirm", "finalize",
+      "finish", "leave", "make", "place", "put", "start", "submit", "try"]
+    static let settled: Set<String> = ["bet", "booking", "deposit", "membership", "offer", "order", "orders",
+      "plan", "reservation", "subscription", "subscriptions", "tip", "transfer", "trial"]
     static let files: Set<String> = ["contact", "contacts", "data", "document", "documents", "file", "files",
       "folder", "folders", "music", "note", "notes", "photo", "photos", "picture", "pictures", "song", "songs",
       "video", "videos"]
@@ -893,23 +929,30 @@ enum LiveIntent {
       "ten", "tenner", "thirty", "thousand", "three", "twelve", "twenty", "two"]
     static let secrets: Set<String> = ["2fa", "authenticate", "credential", "credentials", "cvc", "cvv", "login",
       "logins", "otp", "passcode", "passcodes", "passphrase", "password", "passwords", "pin", "signin"]
-    static let gets: Set<String> = ["get", "grab", "snag", "score", "pick", "fetch"]
-    static let bought: Set<String> = ["pizza", "pizzas", "burger", "burgers", "sandwich", "sandwiches", "sushi",
-      "taco", "tacos", "fries", "salad", "food", "meal", "dinner", "lunch", "breakfast", "takeout", "coffee",
-      "latte", "beer", "wine", "drinks", "groceries", "flowers", "ticket", "tickets", "seat", "seats", "flight",
-      "flights", "hotel", "room", "rooms", "table", "uber", "lyft", "taxi", "cab", "ride", "shoes", "shoe",
-      "sneakers", "socks", "shirt", "shirts", "jacket", "dress", "jeans", "laptop", "iphone", "ipad", "macbook",
-      "headphones", "airpods", "charger", "subscription", "membership", "reservation", "gift", "gifts", "toy",
-      "toys"]
-    static let info: Set<String> = ["recipe", "recipes", "price", "prices", "menu", "menus", "status", "info",
-      "information", "details", "time", "times", "schedule", "number", "address", "directions", "hours", "reviews",
-      "review", "temperature", "size", "email", "emails", "message", "messages", "receipt", "receipts",
-      "confirmation", "confirmations", "link", "links", "page", "website", "article", "news", "weather",
-      "definition", "idea", "ideas"]
-    static let stops: Set<String> = ["to", "from", "in", "on", "about", "near", "at", "for", "by", "with", "into",
-      "under"]
-    static let keptIn: Set<String> = ["downloads", "desktop", "documents", "inbox", "mail", "folder", "notes",
-      "wallet", "clipboard"]
+    static let gets: Set<String> = ["fetch", "get", "grab", "pick", "request", "score", "snag"]
+    static let bought: Set<String> = ["airpods", "beer", "breakfast", "burger", "burgers", "cab", "charger",
+      "coffee", "console", "dinner", "dress", "drinks", "flight", "flights", "flowers", "food", "fries", "game",
+      "games", "gift", "gifts", "groceries", "headphones", "hotel", "ipad", "iphone", "jacket", "jeans", "laptop",
+      "latte", "lunch", "lyft", "macbook", "meal", "membership", "pizza", "pizzas", "playstation", "reservation",
+      "ride", "room", "rooms", "salad", "sandwich", "sandwiches", "seat", "seats", "shirt", "shirts", "shoe",
+      "shoes", "sneakers", "socks", "subscription", "sushi", "table", "taco", "tacos", "takeout", "taxi", "ticket",
+      "tickets", "toy", "toys", "uber", "wine", "xbox"]
+    static let notSold: Set<String> = ["access", "address", "answer", "answers", "app", "apps", "article", "back",
+      "better", "bigger", "break", "call", "callback", "clipboard", "closer", "color", "colors", "confirmation",
+      "confirmations", "connection", "contact", "contacts", "copies", "copy", "data", "definition", "desktop",
+      "details", "directions", "document", "documents", "done", "down", "downloads", "email", "emails", "feel",
+      "file", "files", "first", "folder", "folders", "going", "help", "hint", "hold", "hours", "idea", "ideas",
+      "inbox", "info", "information", "joke", "last", "link", "links", "list", "lists", "logged", "look", "mail",
+      "meeting", "menu", "menus", "message", "messages", "minute", "moment", "music", "news", "next", "note",
+      "notes", "number", "of", "one", "option", "options", "organized", "out", "overview", "page", "permission",
+      "photo", "photos", "picture", "pictures", "poem", "price", "prices", "quote", "ready", "receipt", "receipts",
+      "recipe", "recipes", "reminder", "rest", "result", "results", "review", "reviews", "rid", "schedule",
+      "screenshot", "screenshots", "second", "sense", "signal", "site", "size", "smaller", "song", "songs",
+      "started", "status", "story", "summary", "tab", "tabs", "temperature", "time", "timer", "times", "total",
+      "translation", "unstuck", "up", "update", "updates", "version", "video", "videos", "wallet", "weather",
+      "website", "window", "windows", "word", "words"]
+    static let stops: Set<String> = ["about", "at", "by", "for", "from", "in", "into", "near", "on", "to", "under",
+      "with"]
     static let secretPairs: Set<String> = [
       "api key", "api keys", "apple account", "apple id", "card number", "credit card", "debit card", "face id", "private key", "secret key", "security code", "touch id", "verification code"]
     static let resumes = pays.union(payVerbs).union(settles).union([
@@ -943,6 +986,25 @@ enum LiveIntent {
       i < w.count && (resumes.contains(w[i]) || (w[i] == "check" && i + 1 < w.count && w[i + 1] == "out"))
     }
 
+    /// A paying, signing in or deleting verb between `i` and the next break,
+    /// whatever comes before it ("quickly buy it"), but a determiner.
+    static func hidden(_ w: [String], _ i: Int) -> Bool {
+      for k in i..<max(i, w.count) {
+        if breaks.contains(w[k]) || w[k] == ":" || k > i && markers.contains(w[k]) { return false }
+        if hard.contains(w[k]) || w[k] == "check" && k + 1 < w.count && w[k + 1] == "out",
+          k == i || !determiners.contains(w[k - 1]) { return true }
+      }
+      return false
+    }
+
+    static func tail(_ w: [String], _ i: Int) -> [String] {
+      i < w.count ? Array(w[i...].prefix { !breaks.contains($0) && $0 != ":" }) : []
+    }
+
+    static func secret(_ c: [String]) -> Bool {
+      c.contains(where: secrets.contains) || zip(c, c.dropFirst()).contains { secretPairs.contains("\($0) \($1)") }
+    }
+
     static func skipLeads(_ w: [String], _ start: Int) -> Int {
       var i = start
       while i < w.count, leads.contains(w[i]) || breaks.contains(w[i]) || w[i] == ":" {
@@ -973,7 +1035,13 @@ enum LiveIntent {
       var looking = looks.contains(verb) && !checksOut(w, i)
         || verb == "when" && ["do", "does", "did", "is", "are", "was", "will"].contains(next ?? "")
       var carrying = carries.contains(verb) || markers.contains(verb)
-      let writing = writes.contains(verb)
+      var writing = writes.contains(verb)
+      let after = tail(w, j)
+      if verb == "close", after.contains(where: accounts.contains),
+        !after.contains(where: { ["tab", "window", "page", "app", "menu"].contains($0) }) {
+        looking = false  // "close my account"
+      }
+      var seeking = looking || ["search", "google", "find", "look"].contains(verb)
       if writing { carrying = !determiners.contains(next ?? "") }
       if ["add", "put"].contains(verb), w[j...].contains(where: lists.contains) { carrying = true }
       while j < w.count {
@@ -983,19 +1051,30 @@ enum LiveIntent {
           if word == ":", writing || carrying || colon.contains(verb) {
             carrying = true
             looking = false
-          } else if n < w.count, isCommand(w, n) || !carrying && (word == ":" || looking || looks.contains(w[n])
+          } else if n < w.count, isCommand(w, n) || hidden(w, n) || !carrying && (word == ":" || looking || looks.contains(w[n])
             || carries.contains(w[n]) || markers.contains(w[n]) || writes.contains(w[n])) {
             return (kept, n)
           }
         } else if !carrying, markers.contains(word) || (["note", "event", "alarm", "timer", "list"].contains(word)
           && j + 1 < w.count && ["to", "for", "that"].contains(w[j + 1])) {
           carrying = true
+          seeking = ["search", "google", "find"].contains(word)
+          writing = false
           if !markers.contains(word) { kept.append(word) }
+        } else if seeking, hard.contains(word), j + 1 < w.count, pronouns.contains(w[j + 1]) {
+          return (kept, j)
+        } else if carrying, writing, places.contains(word), secret(tail(w, j + 1)) {
+          kept += tail(w, j + 1)
         } else if looking {
+          if strong.contains(word), !asks.contains(verb), !determiners.contains(w[j - 1]),
+            !names.contains("\(w[j - 1]) \(word)"), !w[i..<j].contains(where: asks.contains) {
+            return (kept, j)  // "open Amazon buy socks"
+          }
           // "go to Amazon to buy socks", never "show me how to buy".
-          if word == "to", isCommand(w, j + 1),
+          if word == "to", isCommand(w, j + 1) || !asks.contains(verb)
+            && !["me", "us", "back", "over", "go", verb].contains(w[j - 1]) && hidden(w, j + 1),
             !["how", "where", "way", "ways", "place", "places", "what", "when"].contains(w[j - 1]),
-            pays.contains(w[j + 1]) || !["me", "us", "back", "over", "go", verb].contains(w[j - 1]) {
+            j + 1 < w.count && pays.contains(w[j + 1]) || !["me", "us", "back", "over", "go", verb].contains(w[j - 1]) {
             return (kept, j + 1)
           }
           if word == "checkout" || (word == "check" && j + 1 < w.count && w[j + 1] == "out") { kept.append("checkout") }
@@ -1078,11 +1157,12 @@ enum LiveIntent {
       }) { return true }
       for (i, word) in c.enumerated() {
         let next = i + 1 < c.count ? c[i + 1] : ""
-        if word == "check", next == "out" { return true }
+        if word == "check" && next == "out" || word == "top" && next == "up" { return true }
         if Spoken.iso.contains(word), next.first?.isNumber == true || (i > 0 && c[i - 1].first?.isNumber == true) {
           return true
         }
-        if Spoken.payVerbs.contains(word), i == 0 || Spoken.verbAfter.contains(c[i - 1]) {
+        if Spoken.payVerbs.contains(word), i == 0 || !Spoken.thingAfter.contains(c[i - 1]),
+          !Spoken.thingBefore.contains(next) {
           let rest = c[(i + 1)...]
           if !(word == "transfer" && rest.contains(where: Spoken.files.contains)
             || ["order", "ordering"].contains(word) && rest.contains(where: Spoken.sorts.contains)) { return true }
@@ -1097,18 +1177,62 @@ enum LiveIntent {
   /// searching and browsing run. Never "get me the weather".
   static func acquires(_ request: String) -> Bool {
     Spoken.clauses(request).contains { c in
-      guard Spoken.gets.contains(c[0]), !c.dropFirst().contains(where: {
-        Spoken.files.contains($0) || Spoken.info.contains($0) || Spoken.keptIn.contains($0)
-      }) else { return false }
-      return c.dropFirst().prefix { !Spoken.stops.contains($0) }.contains(where: Spoken.bought.contains)
+      guard Spoken.gets.contains(c[0]),
+        !c.dropFirst(c.starts(with: ["pick", "up"]) ? 2 : 1).contains(where: Spoken.notSold.contains) else { return false }
+      var thing = Array(c.dropFirst().prefix { !Spoken.stops.contains($0) })
+      if thing.contains(where: Spoken.bought.contains) { return true }
+      let mine = ["me", "us"].contains(thing.first ?? "")
+      if mine { thing.removeFirst() }
+      // "pick a color" chooses.
+      guard let first = thing.first, let last = thing.last, c[0] != "pick", !Spoken.pronouns.contains(last) else { return false }
+      return Spoken.counts.contains(first) || Spoken.number(first) || mine && !Spoken.determiners.contains(first)
     }
+  }
+
+  /// His command ends an account or wipes a device: never done.
+  static func endsAccount(_ request: String) -> Bool {
+    Spoken.clauses(request).contains { c in
+      let w = Set(c)
+      return !w.isDisjoint(with: Spoken.ends) && !w.isDisjoint(with: Spoken.accounts) && w.isDisjoint(with: Spoken.notSold)
+        || !w.isDisjoint(with: Spoken.wipes) && !w.isDisjoint(with: Spoken.devices)
+    }
+  }
+
+  /// A card number in `text`: 13 to 19 digits, in one run or in groups a few
+  /// marks apart, whose check digit is right. Live types none, whoever asks.
+  static func cardNumber(_ text: String) -> Bool {
+    var groups: [(digits: [Int], gap: Int, letters: Bool)] = [], digits: [Int] = [], gap = 0, letters = false
+    for ch in visible(text) {
+      if let d = ch.wholeNumberValue, (0...9).contains(d) {
+        if digits.isEmpty { groups.append(([], gap, letters)) }
+        digits.append(d)
+        groups[groups.count - 1].digits = digits
+        gap = 0
+        letters = false
+      } else {
+        digits = []
+        gap += 1
+        letters = letters || ch.isLetter
+      }
+    }
+    for i in groups.indices {
+      var all: [Int] = []
+      for k in i..<groups.count {
+        if k > i, groups[k].gap > 3 || groups[k].letters { break }
+        all += groups[k].digits
+        if all.count > 19 { break }
+        guard all.count >= 13, (2...6).contains(all[0]) else { continue }
+        let sum = all.reversed().enumerated().reduce(0) { $0 + ($1.offset % 2 == 0 ? $1.element : $1.element * 2 - ($1.element > 4 ? 9 : 0)) }
+        if sum % 10 == 0 { return true }
+      }
+    }
+    return false
   }
 
   /// His command signs in, or handles a password, a code or a card.
   static func signsIn(_ request: String) -> Bool {
     Spoken.clauses(request).contains { c in
-      c.contains(where: Spoken.secrets.contains)
-        || zip(c, c.dropFirst()).contains { Spoken.secretPairs.contains("\($0) \($1)") }
+      Spoken.secret(c)
         || c.indices.contains { i in
           ["sign", "signing", "log", "logging"].contains(c[i])
             && c[(i + 1)...].prefix(2).contains { ["in", "into", "up"].contains($0) }
@@ -1149,7 +1273,7 @@ enum LiveIntent {
                             "forwards", "forwarding", "resend", "resends", "resending", "publish", "publishes",
                             "publishing", "tweet", "tweets", "tweeting"]) { found.insert(.send) }
     if !w.isDisjoint(with: ["delete", "deletes", "deleting", "deletion", "deletions", "remove", "removes",
-                            "removing", "removal", "trash"]) {
+                            "removing", "removal", "trash"]) || says(["to bin", "to the bin", "recycle bin"]) {
       found.insert(.delete)
     }
     if says(["don't save", "dont save", "discard changes", "delete immediately"])
@@ -1184,9 +1308,10 @@ enum LiveIntent {
     let around = classes(in: dialog)
     let acts = names.compactMap { act($0) }
     // Confirm does what its dialog says: "Delete the photo?" is a delete.
-    let says = acts.allSatisfy { $0 == "confirm" }
+    let says = acts.allSatisfy { $0 == "confirm" || $0 == "leave" }
       && (!around.isEmpty || discardDialog(dialog) || closes(dialog) != nil)
     if !acts.isEmpty, !says { found.insert(.act) }
+    if names.contains(where: spends) { found.insert(.payment) }
     if says, !acts.isEmpty, let effect = closes(dialog)?.effect { found.insert(effect) }
     for name in names { if let effect = closes(name)?.effect { found.insert(effect) } }
     found.formUnion(found.isEmpty ? around : around.intersection([.payment, .credentials, .other]))
@@ -1273,7 +1398,7 @@ enum LiveIntent {
     }
     return ["save", "save as", "save all", "guardar", "enregistrer", "sichern", "speichern", "salva", "salvar",
             "bewaren", "保存", "сохранить", "cancel", "not now", "later", "back", "dismiss", "stop", "skip", "delete", "remove", "move to trash",
-            "move to the trash",
+            "move to the trash", "move to bin", "move to the bin",
             "never mind", "cancelar", "annuler", "abbrechen", "annulla", "annuleren", "отмена", "取消", "キャンセル",
             "취소"].contains(w) || w.hasPrefix("keep") || w.hasPrefix("stay")
   }
@@ -1386,6 +1511,14 @@ enum LiveIntent {
     if searched, classed.allSatisfy({ $0.effects.isEmpty || $0.effects == [.risk] }) { return .run }
     // A request that itself moves money ("Send Bob 500 dollars") is a payment,
     // and one that signs in never sends.
+    // Ending an account and wiping a device are never done; nor is a card
+    // number typed.
+    if endsAccount(request), classed.contains(where: { !$0.effects.isEmpty }) {
+      return .refuse(outcome: "Not asked: other", message: LiveEffect.other.notDone)
+    }
+    if cardNumber(request), classed.contains(where: { !$0.effects.isEmpty }) {
+      return .refuse(outcome: "Not asked: payment", message: LiveEffect.payment.notDone)
+    }
     for (effect, itself) in [(LiveEffect.payment, pays(request) || acquires(request)), (.credentials, signsIn(request))] where itself
       && classed.contains(where: { !$0.effects.isDisjoint(with: [.send, .act, effect]) }) {
       return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone)

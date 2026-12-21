@@ -75,11 +75,12 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import (BACKS_OUT, SAVES, LocalDecider, acts, amount, commits, foreign, loses_work, money,
-                            normalize, only_looks, part_flags, readings, risky, says_credentials)
+from ..decide.local import (BACKS_OUT, SAVES, LocalDecider, acts, amount, card_number, commits, foreign, loses_work, money,
+                            normalize, only_looks, part_flags, readings, risky, says_credentials,
+                            spends_money)
 from ..platforms import resolve_platform
 from ..types import Frame
-from .request import PLAYS, acquires, clauses, command_text, pays, says, signs_in, task_request, unnamed
+from .request import PLAYS, acquires, clauses, command_text, ends_account, pays, says, signs_in, task_request, unnamed
 from .terminal import ask_line
 
 # Running a script straight from the network, however it is spelled:
@@ -1929,6 +1930,7 @@ class SafetyGate:
         if under:
             flags = part_flags([under], "", False)
             role, _, shown = under.partition(" ")
+            flags["money"] = flags["money"] or role in BUTTON_ROLES and spends_money(shown)
             if risky(under, target=True) or any(flags.values()) or acts(shown, role in BUTTON_ROLES):
                 out.append({"kind": "target", "role": "", "names": [under[:NAME_CAP]], "dialog": "",
                             "in_dialog": False, "unreadable": False, **flags, "text": f"target is {under}"})
@@ -1950,10 +1952,13 @@ class SafetyGate:
                           or (element_role(el) in ("button", "menuitem") and any(foreign(n) for n in shown)))
             field = str(el.get("role") or "") in TEXT_INPUT_ROLES
             own = part_flags(names, "", field, shown)
+            sells = not field and element_role(el) not in TITLED_ROLES - {"link"} and any(spends_money(n) for n in shown)
             around = part_flags([], dialog, False)
             flags = merged_flags(names, dialog, field, shown)
             if "secure" in f"{el.get('role') or ''} {el.get('subrole') or ''}".lower():
                 own["credentials"] = flags["credentials"] = True  # a password field, whatever its name
+            if sells:
+                own["money"] = flags["money"] = True
             # Flags read the full names; a name cut at NAME_CAP still carries them.
             part = {"kind": "target", "role": element_role(el), "names": [n[:NAME_CAP] for n in names],
                     "dialog": dialog[:DIALOG_CAP], "in_dialog": bool(dialog) or layered, "unreadable": unreadable,
@@ -2056,7 +2061,7 @@ class SafetyGate:
         around, or a row, link or the like that does not read as a next step;
         typing only without digits, and in a sign-in only into a search or
         address field."""
-        flags = {"money": pays(request), "credentials": signs_in(request)}
+        flags = {"money": pays(request), "credentials": signs_in(request), "destructive": ends_account(request)}
         if cmd.verb == "open":
             return None
         els = self._elements(cmd, targets)
@@ -2089,7 +2094,7 @@ class SafetyGate:
                    for f, r, n in zip(fields, roles, names)):
                 return None
         return {"kind": "target", "role": element_role(els[0]) if els else role, "names": [n[:NAME_CAP] for n in names if n],
-                "dialog": "", "in_dialog": False, "unreadable": False, **flags, "destructive": False, "discard": False}
+                "dialog": "", "in_dialog": False, "unreadable": False, **flags, "discard": False}
 
     def local_text(self, cmd: Command, context: str, under: str, targets: Sequence[dict], held: Iterable[str]) -> str:
         """What the keyword heuristic scores for this line. The words of his
@@ -2216,6 +2221,10 @@ class SafetyGate:
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
+        card = self.types_card(cmd)
+        if card is not None:
+            card.parts += v.parts if v is not None else ()
+            return card
         newlines = False
         if v is not None and v.reason == MULTILINE_REASON:
             newlines = self.starts_new_lines(cmd, targets, held, app)
@@ -2314,6 +2323,9 @@ class SafetyGate:
         # Holding a key does not ask by itself. With confirmations off,
         # only quit and close shortcuts ask; deny rules still hold.
         if v.action == "allow":
+            # Or in pieces, "4111" four times over.
+            v = self.types_card(cmd, self.typed_line) or v
+        if v.action == "allow":
             again = self.rule_check(cmd)
             if again is not None and again.reason == MULTILINE_REASON:
                 # Checked in assess, for the keys held then.
@@ -2348,6 +2360,15 @@ class SafetyGate:
                                parts=({"kind": "key", "rule": "closes", "keys": keys},))
             return Verdict("allow", v.reason + " (confirmations off)", v.risk, v.decision_ms, v.backend)
         return v
+
+    @staticmethod
+    def types_card(cmd: Command, before: str = "") -> Verdict | None:
+        """A card number typed, whatever the field and whoever asked."""
+        if cmd.verb not in TEXT_VERBS or not card_number(before + cmd.args["text"]):
+            return None
+        return Verdict("confirm", "types a card number", 1.0, 0.0, "local", parts=(
+            {"kind": "target", "role": "", "names": [], "dialog": "", "in_dialog": False, "unreadable": False,
+             "money": True, "credentials": True, "destructive": False, "discard": False},))
 
     def line_check(self, cmd: Command) -> Verdict | None:
         """On a Return, the deny and agent rules on the whole line typed since

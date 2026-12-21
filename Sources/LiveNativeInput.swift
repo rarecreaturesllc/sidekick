@@ -867,6 +867,7 @@ extension LiveNative {
   }
 
   func insert(_ text: String, replacing: Bool, _ run: Run, draftOnly: Bool = false) async throws {
+    if LiveIntent.cardNumber(text) { throw Failure.denied("Live does not type card numbers. Type it yourself.") }
     let target = try await front(run)
     guard !Self.terminalApps.contains(where: target.id.lowercased().contains),
       !text.isEmpty, !replacing || run.binding != nil, let field = target.focus,

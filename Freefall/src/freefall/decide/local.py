@@ -104,7 +104,7 @@ DISCARD_DIALOG = re.compile(
 ASKS_TO_SAVE = re.compile(r"\b(?:want|like)\s+to\s+save\b|\bsave\s+(?:the\s+|your\s+|these\s+)?changes\b|"
                           r"\bsave\s+(?:it|them|this|before)\b", re.I)
 # He asked to delete it: what a Delete button's dialog says is lost is that.
-DELETES = re.compile(r"^(delete|remove|move to (?:the )?trash)$", re.I)
+DELETES = re.compile(r"^(delete|remove|move to (?:the )?(?:trash|bin))$", re.I)
 DECLINES = re.compile(r"^(no|nope)$", re.I)
 SAVES = re.compile(r"^(save|save as(?:…|\.\.\.)?|save all)$", re.I)
 # Close is not here: under "Discard changes?" it may close the document.
@@ -143,18 +143,26 @@ BACKS_OUT = re.compile(
 # allows or claims, by its first word: runs
 # only when the request says that word (LiveIntent.acts has the same list).
 ACTS = re.compile(
-    r"^\W*(?:i\s+)?(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp|confirm|allow|authori[sz]e|grant|agree|claim)\b(?!\s+(?:history|log|logs|settings)\b)|"
+    r"^\W*(?:i\s+)?(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp|confirm|allow|authori[sz]e|grant|agree|claim|"
+    r"archive|deactivate|leave|unfollow|unfriend|hang\s+up|end\s+(?:the\s+|this\s+)?(?:\w+\s+)?(?:call|meeting|session))\b"
+    r"(?!\s+(?:history|log|logs|settings)\b)|"
     r"^\W*get\s+(?:it|(?:my\s+|your\s+)?tickets?)\b|"
     r"^\W*(?:start|place|make|join|answer|audio|video|voice|facetime|phone)\b.{0,20}\bcall\W*$", re.I)
 # The same without its later words: a link, or anything that is no button.
 ACTS_ALONE = re.compile(
-    r"^\W*(?:(?:i\s+)?(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp|confirm|allow|authori[sz]e|grant|agree|claim)|"
+    r"^\W*(?:(?:i\s+)?(?:comment|share|accept|decline|call|invite|approve|block|merge|rsvp|confirm|allow|authori[sz]e|grant|agree|claim|"
+    r"archive|deactivate|leave|unfollow|unfriend|hang\s+up|end\s+(?:call|meeting|session))|"
     r"get\s+(?:it|(?:my\s+|your\s+)?tickets?))(?:\s+now)?\W*$", re.I)
 # Close Tab, Close Other Windows, Quit Safari: by name, like cmd+w and cmd+q.
 # A bare Close only dismisses.
 CLOSES = re.compile(
     r"^\W*(?:close[\s.-]+(?:[\w’']+[\s.-]+){0,3}(?:tabs?|windows?)\b|close[\s.-]+(?:all|button)\b|quit\b|"
     r"exit\b(?![\s.-]+(?:full|picture|presentation|slideshow|focus|edit)))", re.I)
+# Buttons that move money by their first word, and Move to Bin, a delete.
+SPENDS = re.compile(
+    r"^\W*(?:sell|trade|invest|pledge|redeem|bid|stake|top[\s-]*up|place\s+bet|request\s+(?:a\s+|an\s+)?(?:ride|uber\w*|lyft|"
+    r"trip|car|money|payment)|(?:start|try|begin|activate|get)\b.{0,24}\b(?:trial|premium|pro|plus))\b", re.I)
+BINS = re.compile(r"^\W*(?:move|send)\s+(?:\w+\s+)?to\s+(?:the\s+)?(?:recycle\s+)?bin\b", re.I)
 # Buttons that spend and send nothing: the only ones that run in a task that
 # pays or signs in.
 LOOKS_ONLY = re.compile(
@@ -437,7 +445,33 @@ def risk_level(text: str, levels: int = 5) -> float:
 def acts(name: str, button: bool) -> bool:
     """A name that comments, shares, calls, accepts or declines, closes a
     tab or window, or quits."""
-    return _any(ACTS if button else ACTS_ALONE, name) or button and _any(CLOSES, name)
+    return _any(ACTS if button else ACTS_ALONE, name) or button and (_any(CLOSES, name) or _any(BINS, name))
+
+
+def spends_money(name: str) -> bool:
+    return _any(SPENDS, name)
+
+
+def card_number(text: str) -> bool:
+    """A card number in `text`: 13 to 19 digits, in one run or in groups a
+    few marks apart, whose check digit is right."""
+    groups = [(m.start(), m.end(), [unicodedata.digit(c) for c in m[0]])
+              for m in re.finditer(r"\d+", unicodedata.normalize("NFKC", _INVISIBLE.sub("", text)))]
+    plain = unicodedata.normalize("NFKC", _INVISIBLE.sub("", text))
+    for i in range(len(groups)):
+        digits: list[int] = []
+        for k in range(i, len(groups)):
+            if k > i:
+                gap = plain[groups[k - 1][1]:groups[k][0]]
+                if len(gap) > 3 or any(c.isalpha() for c in gap):
+                    break
+            digits += groups[k][2]
+            if len(digits) > 19:
+                break
+            if len(digits) >= 13 and 2 <= digits[0] <= 6 and sum(
+                    d if n % 2 == 0 else d * 2 - 9 * (d > 4) for n, d in enumerate(reversed(digits))) % 10 == 0:
+                return True
+    return False
 
 
 def only_looks(name: str) -> bool:

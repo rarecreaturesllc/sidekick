@@ -85,4 +85,8 @@ check("com.apple.systempreferences" not in protected, "System Settings is not pr
 for app in ["com.apple.Passwords", "com.apple.keychainaccess", "com.apple.SecurityAgent", "com.apple.loginwindow"]:
     check(app in protected, "protected: " + app)
 check("static let plannerRefused = protectedApps" in catalog, "planner and native protection scopes match")
+# A card number is never typed natively either, checked before anything else.
+insert = section(every["LiveNativeInput.swift"], "  func insert(_ text: String, replacing: Bool", "let target = try await front(run)")
+check("if LiveIntent.cardNumber(text) { throw" in insert, "native typing refuses a card number")
+
 print("PASS Live approval properties")
