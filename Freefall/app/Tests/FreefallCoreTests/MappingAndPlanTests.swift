@@ -123,6 +123,35 @@ import Testing
         #expect(e.map { $0.text?.utf16.count ?? 0 } == [20, 2])
     }
 
+    /// A space posted by itself can press a focused button: every piece of
+    /// typed text has a visible character in it.
+    @Test func typedPiecesAreNeverOnlySpaces() throws {
+        func pieces(_ text: String) throws -> [String] {
+            var held = HeldState()
+            return try EventPlanner.plan(.type(text: text), mapping: nil, held: &held).map { $0.text ?? "" }
+        }
+        func a(_ n: Int) -> String { String(repeating: "a", count: n) }
+        func s(_ n: Int) -> String { String(repeating: " ", count: n) }
+        #expect(try pieces("a b") == ["a b"])
+        #expect(try pieces(a(20) + " ") == [a(19), "a "])
+        #expect(try pieces(a(20) + " b") == [a(20), " b"])
+        #expect(try pieces(a(20) + s(25) + "b") == [a(19), "a" + s(19), s(6) + "b"])
+        #expect(try pieces(a(18) + s(10)) == [a(17), "a" + s(10)])
+        #expect(try pieces(s(3)) == [s(3)] && pieces("") == [])
+        for lead in 0...22 {
+            for gap in 0...14 {
+                for tail in [1, 19, 20, 21] {
+                    for ch in ["x", "\u{1F600}"] {
+                        let text = s(lead % 9) + String(repeating: ch, count: lead + 1) + s(gap) + a(tail) + s(gap)
+                        let got = try pieces(text)
+                        #expect(got.joined() == text)
+                        #expect(got.allSatisfy { $0.utf16.count <= EventPlanner.typeChunk && !$0.allSatisfy(\.isWhitespace) }, "\(got)")
+                    }
+                }
+            }
+        }
+    }
+
     @Test func scrollDirection() throws {
         var held = HeldState()
         let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
