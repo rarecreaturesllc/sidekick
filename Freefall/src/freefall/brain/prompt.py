@@ -130,7 +130,9 @@ SYSTEM_PROMPT = _platform_prompt()
 # every mode. The terminal runner has no such command and keeps Spotlight.
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
-- Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
+- Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document.
+- To search inside an app: click its search box (or press its search shortcut once), then type the words and press return. If the box does not have the cursor, click it; never press the same shortcut again.
+- To play a song, use its row in a track list (double-click the row). Large tiles and cards are playlists, albums or artists, not songs: for the first song, open the list and use its top row."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'

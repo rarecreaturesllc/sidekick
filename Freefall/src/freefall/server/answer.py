@@ -49,6 +49,9 @@ MAX_ANSWER = 32 * 1024
 MAX_TOKENS = 1024
 HELLO_TIMEOUT_S = 5.0
 REQUEST_TIMEOUT_S = 10.0
+# How long a question waits for the one before it to let go: the app hangs up
+# on a question and asks the next at once, on another connection.
+HANDOVER_S = 1.0
 # Vendors whose model runs in this process. Never a hosted one.
 LOCAL_VENDORS = frozenset({"mlx"})
 
@@ -80,7 +83,9 @@ def validate(data) -> tuple[str, str, int, bool]:
 
 
 def image_frame(raw) -> Frame:
-    """The picture as the model takes it: JPEG or PNG, at most 1280x960."""
+    """The picture, checked and decoded once: JPEG or PNG. The model's own
+    processor scales it to its token budget (about 960x620), so scaling and
+    compressing it here first only cost time and detail."""
     if not isinstance(raw, (bytes, bytearray)) or not 0 < len(raw) <= MAX_IMAGE:
         raise AnswerError("invalid")
     try:
@@ -90,12 +95,9 @@ def image_frame(raw) -> Frame:
         with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"]) as im:
             if im.width * im.height > MAX_PIXELS or getattr(im, "is_animated", False):
                 raise AnswerError("invalid")
-            if im.width > 1280 or im.height > 960:
-                im.thumbnail((1280, 960), Image.Resampling.LANCZOS)
-                buf = io.BytesIO()
-                im.convert("RGB").save(buf, "JPEG", quality=90)
-                raw = buf.getvalue()
-            return Frame(raw, im.width, im.height, 0)
+            im.draft("RGB", (1280, 960))  # a much larger JPEG decodes at a half or less, never below this
+            pixels = im.convert("RGB")
+            return Frame(raw, pixels.width, pixels.height, 0, meta={"pixels": pixels})
     except AnswerError:
         raise
     except Exception:
@@ -203,7 +205,7 @@ def _log(line: str) -> None:
 
 async def serve(hub, ws) -> None:
     """One question on one connection. Never raises for a bad client."""
-    busy = False
+    busy = None
     try:
         async with asyncio.timeout(HELLO_TIMEOUT_S):
             hello = _event(await ws.recv(), "answer.hello")
@@ -218,8 +220,10 @@ async def serve(hub, ws) -> None:
             system, prompt, limit, pictured = validate(request)
             picture = await ws.recv() if pictured else None
         if hub.answering:
+            await asyncio.wait({hub.answering}, timeout=HANDOVER_S)
+        if hub.answering:
             raise AnswerError("busy")
-        hub.answering = busy = True
+        hub.answering = busy = asyncio.get_running_loop().create_future()
         provider = local_provider(hub.cfg, request.get("model"))
         frames = (await asyncio.to_thread(image_frame, picture),) if pictured else ()
         del picture, request
@@ -256,8 +260,9 @@ async def serve(hub, ws) -> None:
         _log(f"answer: failed ({type(exc).__name__})")
         await _refuse(ws, "inference")
     finally:
-        if busy:
-            hub.answering = False
+        if busy is not None:
+            hub.answering = None
+            busy.set_result(None)
 
 
 async def _refuse(ws, code: str) -> None:

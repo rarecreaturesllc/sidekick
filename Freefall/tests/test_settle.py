@@ -159,7 +159,8 @@ class SerialProviderTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_serial_provider_plans_after_the_verdict_on_the_newest_frame(self):
         f, result = await self.run_two_turns(serial=True)
         self.assertEqual(f.calls, 2)
-        self.assertEqual(f.brain.decider.judged, [1])
+        # Then the turn limit: the last screen is judged before the run is called unfinished.
+        self.assertEqual(f.brain.decider.judged, [1, 2, 3])
         # Turn 2 saw the frame that arrived while step_done ran, not the one it judged.
         self.assertEqual(f.planned, [1, 2])
 

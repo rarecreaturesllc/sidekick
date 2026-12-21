@@ -105,7 +105,8 @@ class Hub:
         self.task_ids = functools.partial(next, itertools.count(_task_id_start()))
         self._nonces = set()  # owner nonces already used: a proof is good once
         self._control_tasks: set[asyncio.Task] = set()  # control requests in flight
-        self.answering = False  # a question is being answered (server/answer.py): one at a time
+        # Pending while a question is being answered (server/answer.py): one at a time.
+        self.answering: asyncio.Future | None = None
 
     @property
     def owner_only(self) -> bool:

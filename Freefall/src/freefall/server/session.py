@@ -569,8 +569,11 @@ class Session:
             with image as im:
                 if im.width * im.height > 16000000:
                     raise ValueError("frame too large")
-                im.load()
                 w, h = im.size
+                # Reads every byte (a cut-off picture is refused) but builds
+                # only an eighth-size gray one: half the time, on every frame.
+                im.draft("L", (1, 1))
+                im.load()
         if self.frame_guard is not None and not self.frame_guard(payload):
             # Dropped before the ring, so no model ever sees it. A tripped
             # guard ends Live and any task at once; a frame of a new size
