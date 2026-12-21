@@ -69,6 +69,15 @@ check(returns.index("ReturnTarget.read(app: app") < returns.index("guard let tar
       < returns.index("let automatic = classify && target.routine") < returns.index("decide(request, routine: automatic")
       < returns.index("returnNames: target.names, returnDialog: target.dialog") < returns.index("target.stillFocused"),
       "a Return is classed from a fresh read and its focus checked again before the key")
+# One send per message he asks for: checked where every planner line is
+# answered, given back only when the client or the brain says it never ran.
+answer = section(controller, "  private func decide(_ request: ConfirmRequest", "  private func askedAbout")
+check("if decision == .run, !routine {" in answer and "sendApproved.take(" in answer, "sends are counted in decide()")
+check(controller.count("sendApproved = LiveSends()") == 2 and "quitApproved = false\n    sendApproved = LiveSends()" in controller,
+      "the send count starts again with each request only")
+check(controller.count("sendApproved.giveBack(") == 2 and re.search(
+    r"if LiveSends\.unrun\([^{]*\{\s*self\.sendApproved\.giveBack\(command\.cmd_id\)", controller) is not None,
+      "a send is given back only unrun")
 # System Settings is an app like any other; passwords stay out of reach.
 catalog = every["LiveNativeCatalog.swift"]
 protected = section(catalog, "  static let protectedApps: Set<String> = [", "]\n")
