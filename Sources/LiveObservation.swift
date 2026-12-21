@@ -12,8 +12,11 @@ import FreefallCore
   private var targetName = ""
   private var bound: ProcessIdentity?
   /// Epochs that ended only because capture followed the pointer to another
-  /// display. An answer already under way about one of them still stands.
+  /// display. An answer already under way about one of them still stands
+  /// while the display followed to keeps `movedTo`: a secure field or a
+  /// capture gap there ends that epoch, and these with it.
   private var moved = Set<UUID>()
+  private var movedTo: UUID?
   private var monitor: Task<Void, Never>?
   var onStop: (() -> Void)?
   var active: Bool { source != nil }
@@ -55,10 +58,19 @@ import FreefallCore
     targetName = target
     clock = SessionClock()
     let history = self.history, clock = self.clock
+    final class Began: @unchecked Sendable { var value = false } // capture queue only
+    let began = Began()
     let capture = ScreenCapturer(options: config, clock: clock) { frame in
+      began.value = true
       history.record(frame)
     }
-    capture.onGap = { history.invalidate(at: clock.now()) }
+    capture.onGap = {
+      // The stream's own start notice, before its first frame, loses
+      // nothing. A secure field or a protected app then still does.
+      if !began.value, !IsSecureEventInputEnabled(),
+         case .mask = SecureFieldMask.shared.verdict(.screen(front: Apps.frontmost?.processIdentifier)) { return }
+      history.invalidate(at: clock.now())
+    }
     capture.onError = { [weak self, weak capture] _ in
       Task { @MainActor in
         guard let self, let capture, self.source === capture else { return }
@@ -66,6 +78,7 @@ import FreefallCore
       }
     }
     source = capture
+    Task { await LiveVisualRead.warm() }
     capture.interact()
     monitor = Task { [weak self] in
       do {
@@ -91,17 +104,20 @@ import FreefallCore
   func interact() {
     if let source, targetName.isEmpty, let display = Displays.containing(Displays.pointer),
        display.id != source.options.displayID {
-      let earlier = moved.union([epoch])
+      let last = epoch
+      let earlier = (last == movedTo ? moved : []).union([last])
       stop()
       start(target: "")
-      if active { moved = earlier } else { onStop?() }
+      if active { moved = earlier; movedTo = epoch } else { onStop?() }
       return
     }
     source?.interact()
   }
 
   func valid(_ expected: UUID) -> Bool {
-    active && permitted && !IsSecureEventInputEnabled() && (expected == epoch || moved.contains(expected))
+    let now = epoch
+    return active && permitted && !IsSecureEventInputEnabled() &&
+      (expected == now || (now == movedTo && moved.contains(expected)))
   }
 
   func sample(target: String) async -> (current: CapturedFrame, previous: CapturedFrame?, epoch: UUID)? {
@@ -135,6 +151,7 @@ import FreefallCore
     source = nil
     history = ObservationHistory()
     moved = []
+    movedTo = nil
     bound = nil
     targetName = ""
   }

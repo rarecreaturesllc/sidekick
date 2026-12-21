@@ -151,19 +151,79 @@ enum LiveVisualRead {
       .intersection(CGRect(x: 0, y: 0, width: width, height: height))
   }
 
-  private static func lines(_ image: CGImage, _ level: VNRequestTextRecognitionLevel) -> [VNRecognizedText] {
+  struct Line: Sendable { let string: String; let confidence: Float }
+
+  /// The first accurate read of a process can wait many seconds for macOS to
+  /// load its model. One at a time: a stalled read never piles up more.
+  private static let accurateQueue = DispatchQueue(label: "Sidekick.LiveVisualRead", qos: .userInitiated)
+  /// How long a question waits for the accurate read. Checks raise it.
+  nonisolated(unsafe) static var patience = 1.2
+
+  private static let warming = Task.detached(priority: .utility) {
+    await withCheckedContinuation { done in
+      accurateQueue.async {
+        // Generated text, never a capture: recognition loads only for text.
+        if let canvas = CGContext(data: nil, width: 480, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+          canvas.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+          canvas.fill(CGRect(x: 0, y: 0, width: 480, height: 120))
+          canvas.textPosition = CGPoint(x: 40, y: 40)
+          CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "Ready 123",
+            attributes: [.font: NSFont.systemFont(ofSize: 48)])), canvas)
+          if let image = canvas.makeImage() { _ = lines(image, .accurate) }
+        }
+        done.resume()
+      }
+    }
+  }
+
+  /// Loads the accurate reader once per process, off the main thread.
+  static func warm() async { await warming.value }
+
+  /// The accurate reading, or the fast one when that is late or empty. The
+  /// fast read starts halfway through the wait. Neither: nothing.
+  static func recognize(within limit: Double, accurate: @escaping @Sendable () -> [Line],
+                        fast: @escaping @Sendable () -> [Line]) -> (lines: [Line], quick: Bool) {
+    final class Found: @unchecked Sendable {
+      let lock = NSCondition()
+      var accurate: [Line]?, fast: [Line]?, closed = false
+      func wait(until end: Date, _ ready: () -> Bool) { while !ready(), lock.wait(until: end) {} }
+    }
+    let found = Found(), start = Date()
+    accurateQueue.async {
+      guard found.lock.withLock({ !found.closed }) else { return }
+      let lines = accurate()
+      found.lock.withLock { found.accurate = lines; found.lock.broadcast() }
+    }
+    return found.lock.withLock {
+      found.wait(until: start + limit / 2) { found.accurate != nil }
+      if let lines = found.accurate, !lines.isEmpty { return (lines, false) }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let lines = fast()
+        found.lock.withLock { found.fast = lines; found.lock.broadcast() }
+      }
+      let usable = { found.accurate?.isEmpty == false }
+      found.wait(until: start + limit) { usable() || (found.accurate != nil && found.fast != nil) }
+      if !usable() { found.wait(until: start + limit * 2) { usable() || found.fast != nil } }
+      found.closed = true
+      if usable(), let lines = found.accurate { return (lines, false) }
+      return (found.fast ?? [], true)
+    }
+  }
+
+  private static func lines(_ image: CGImage, _ level: VNRequestTextRecognitionLevel) -> [Line] {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = level
     request.usesLanguageCorrection = false
     do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { return [] }
     return (request.results ?? []).compactMap { $0.topCandidates(1).first }
+      .map { Line(string: $0.string, confidence: $0.confidence) }
   }
 
   private static func read(_ image: CGImage) -> String? {
     // The fast level swaps look-alikes (0 and O) at full confidence. The
     // accurate level can find nothing on some dense pages.
-    var found = lines(image, .accurate)
-    if found.isEmpty { found = lines(image, .fast) }
+    let (found, quick) = recognize(within: patience, accurate: { lines(image, .accurate) }, fast: { lines(image, .fast) })
     // An icon misread as a letter must not discard a screen of clear text.
     let clear = found.filter { $0.confidence >= 0.5 }.map(\.string)
     let unclear = found.count - clear.count
@@ -178,6 +238,7 @@ enum LiveVisualRead {
     // Never pass a shortened reading off as everything on the screen.
     if used < clear.count { answer += "\n… and \(clear.count - used) more lines." }
     if found.contains(where: { $0.confidence < 0.5 && $0.string.count > 2 }) { answer += "\n(Some text was unclear.)" }
+    if quick { answer += "\n(Quick read. Some characters may be wrong.)" }
     return answer
   }
 
