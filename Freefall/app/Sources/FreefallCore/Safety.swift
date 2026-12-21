@@ -247,6 +247,11 @@ public struct ChangeMask: Equatable, Sendable {
         return bits[i / 64] & (1 << UInt64(i % 64)) != 0
     }
 
+    /// The part of the frame that changed, 0 to 1.
+    public var share: Double {
+        Double(bits.reduce(0) { $0 + $1.nonzeroBitCount }) / Double(cols * rows)
+    }
+
     /// Any changed cell overlapping the box (frame pixels, inclusive).
     public func any(x0: Double, y0: Double, x1: Double, y1: Double) -> Bool {
         let cw = Double(width) / Double(cols), rh = Double(height) / Double(rows)
