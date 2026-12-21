@@ -136,12 +136,17 @@ SENDING = ["send the photos to Sam", "send the 3 photos to Bob", "send the order
 # Naming the person and the message asks for one send. Writing it does not.
 MESSAGED = ["message Bob saying hi", "text Mom I'm late", "email Bob the report", "text bob i'm late",
             "email the report to Bob", "text Mom I can't come", "text Mom: I'm late", "open Messages and text Mom I'm late",
-            "text Mom I'll be home at 5pm", "text Mom I'll pay you back"]
+            "text Mom I'll be home at 5pm", "text Mom I'll pay you back",
+            "text Bob hi, then text Alice hello", "text Mom and Dad I'm late", "reply all", "reply all saying thanks"]
+TWO = ["text Bob hi, then text Alice hello", "text Bob and Alice I'm late", "text Bob hi. Text Alice hello",
+       "text Bob I'm late and text Alice I'm late", "email the report to Bob and Alice", "message Sam, Bob and Alice saying hi",
+       "share this with Bob and Alice"]
 UNMESSAGED = ["text Mom", "draft a message to Bob", "write an email to Bob", "compose an email to Bob saying hi",
               "message Bob saying hi, send the doc", "text Mom tomorrow that I'm late", "text Mom happy birthday tomorrow",
               "don't text Mom I'm late", "text Mom I'm late, no wait", "text Mom I'm late. never mind",
               "text Mom I'm late don't send it", "text Mom, then open Safari", "after lunch text Mom I'm late",
-              "text Mom I'm late when I say so, not yet"]
+              "text Mom I'm late when I say so, not yet", "text Mom and Dad", "text Bob hi, then text Alice hello, no wait",
+              "text Bob hi, then text Alice hello tomorrow", "don't reply all"]
 
 
 def dialog(title, text, requests, score=0.2, **extra):
@@ -505,6 +510,12 @@ SCENARIOS = [
     ("press return", 0.2, [{"role": "AXTextArea", "title": "Message Bob"}], "com.tinyspeck.slackmacgap",
      [("message Bob saying hi", "run"), ("message Anna saying hi", "send")],
      {"return_target": "send", "return_names": ["Message Bob"]}),
+    # Everyone he names, and nobody else.
+    *[("press return", 0.2, [{"role": "AXTextArea", "title": f"Message {name}"}], "com.tinyspeck.slackmacgap",
+       expect("send", [] if name in ("Bob", "Alice") else TWO, TWO if name in ("Bob", "Alice") else [])
+       + [("text Bob I'll call and email Alice the report", "run" if name == "Bob" else "send"),
+          ("text Bob, Alice is late", "send")],
+       {"return_target": "send", "return_names": [f"Message {name}"]}) for name in ["Bob", "Alice", "Carol"]],
     ("press return", 0.2, [], "com.tinyspeck.slackmacgap", [("message Bob saying hi", "send")],
      {"return_target": "send", "return_names": ["Message #general"]}),
     *[("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari", [("message Bob saying hi", "send")])

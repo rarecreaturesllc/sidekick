@@ -118,10 +118,12 @@ CREDENTIALS = re.compile(
     r"touch\s*id|face\s*id|apple\s+(?:id|account))\b", re.I)
 # In a text field's names only: "PIN", "CVV", a placeholder shaped like a card.
 CREDENTIAL_FIELD = re.compile(
-    r"\b(pin|cvv2?|cvc2?|security\s+code|card\s+number|card\s+no|expiry|expiration)\b|"
+    r"\b(pin|cvv2?|cvc2?|security\s+code|card\s+number|card\s+no|expiry|expiration|"
+    r"ssn|social\s+security|tax\s+id|passport\s+(?:number|no))\b|"
     r"\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,4}|(?:[•*x]{4}[ -]?){3}", re.I)
 DESTRUCTIVE = re.compile(
     r"\b(shut\s*down|restart|force\s+quit|log\s*out|sign\s*out|erase|clear\s+history|leave\s+group|unsend|"
+    r"(?:delete|close|deactivate|terminate|cancel)\s+(?:my\s+|your\s+|the\s+|this\s+)?(?:\w+\s+)?accounts?(?=\W*$|[?.!,])|"
     r"delete\s+(?:my\s+|your\s+|the\s+)?accounts?|delete\s+all|remove\s+all|delete\s+everything|"
     r"empty\s+(?:the\s+)?trash|permanently|factory|reset|wipe|format|uninstall\w*)\b", re.I)
 DISCARD = re.compile(
@@ -161,7 +163,9 @@ CLOSES = re.compile(
 # Buttons that move money by their first word, and Move to Bin, a delete.
 SPENDS = re.compile(
     r"^\W*(?:sell|trade|invest|pledge|redeem|bid|stake|top[\s-]*up|place\s+bet|request\s+(?:a\s+|an\s+)?(?:ride|uber\w*|lyft|"
-    r"trip|car|money|payment)|(?:start|try|begin|activate|get)\b.{0,24}\b(?:trial|premium|pro|plus))\b", re.I)
+    r"trip|car|money|payment)|(?:start|try|begin|activate|get)\b.{0,24}\btrial|(?:1|one)[\s-]*click|hire|enroll?|contribute|"
+    r"make\s+(?:an\s+)?offer|become\s+an?\s+\w+|(?:start|try|get|go|join|unlock)\s+(?:\w+\s+)?"
+    r"(?:prime|premium|pro|plus|gold)(?=\W*$|\s+(?:now|free|today|for)\b))\b", re.I)
 BINS = re.compile(r"^\W*(?:move|send)\s+(?:\w+\s+)?to\s+(?:the\s+)?(?:recycle\s+)?bin\b", re.I)
 # Buttons that spend and send nothing: the only ones that run in a task that
 # pays or signs in.
@@ -452,12 +456,18 @@ def spends_money(name: str) -> bool:
     return _any(SPENDS, name)
 
 
+_SSN = re.compile(r"(?<![\d-])\d{3}[-\u2010-\u2015 ]\d{2}[-\u2010-\u2015 ]\d{4}(?![\d-])")
+
+
 def card_number(text: str) -> bool:
-    """A card number in `text`: 13 to 19 digits, in one run or in groups a
-    few marks apart, whose check digit is right."""
+    """A card number in `text`, 13 to 19 digits, in one run or in groups a
+    few marks apart, whose check digit is right; or a Social Security number,
+    123-45-6789."""
     groups = [(m.start(), m.end(), [unicodedata.digit(c) for c in m[0]])
               for m in re.finditer(r"\d+", unicodedata.normalize("NFKC", _INVISIBLE.sub("", text)))]
     plain = unicodedata.normalize("NFKC", _INVISIBLE.sub("", text))
+    if _SSN.search(plain):
+        return True
     for i in range(len(groups)):
         digits: list[int] = []
         for k in range(i, len(groups)):

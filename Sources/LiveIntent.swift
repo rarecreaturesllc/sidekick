@@ -371,78 +371,139 @@ enum LiveIntent {
   /// for the send. nil for "text Mom" alone, for a message that waits
   /// ("text Mom tomorrow"), one taken back, and one with another send after
   /// it ("message Bob saying hi, send the doc").
-  static func messaged(_ request: String, apps: [String] = []) -> String? {
+  static func messaged(_ request: String, apps: [String] = []) -> String? { recipients(request, apps: apps).first }
+
+  /// Everyone he messages so, in order: "text Bob hi, then text Alice hello",
+  /// "text Mom and Dad I'm late".
+  static func recipients(_ request: String, apps: [String] = []) -> [String] {
     let all = sentences(request)
     let raw = request.split { ".!?;\n…".contains($0) }
-    let marks: Set<String> = [",", "and", "then", "but"]
+    let marks: Set<String> = [",", "and", "then", "but"], sends: Set<String> = ["message", "text", "email"]
+    var everyone: [String] = []
     for (index, s) in all.enumerated() {
-      guard let at = s.indices.first(where: { contentVerbs.contains(s[$0].text) }),
-        ["message", "text", "email"].contains(s[at].text) else { continue }
+      guard let at = s.indices.first(where: { contentVerbs.contains(s[$0].text) }), sends.contains(s[at].text) else { continue }
       var k = at - 1
       while k >= 0, leads.contains(s[k].text), !marks.contains(s[k].text) { k -= 1 }
       guard k < 0 || marks.contains(s[k].text), !waits(s[..<at].map(\.text)), !retracted([Array(s[..<at])], apps: apps),
         !retracted(all[(index + 1)...], apps: apps) else { continue }
-      let rest = Array(s[(at + 1)...]), said = rest.map(\.text)
-      let colon = raw[index].split(separator: ":", maxSplits: 1).dropFirst()
-        .contains { $0.contains(where: { $0.isLetter || $0.isNumber }) }
-      func person(_ i: Int) -> Bool {
-        i < rest.count && (kin.contains(said[i]) || rest[i].name && !speaks.contains(said[i]))
+      // Another message starts after "then" or a comma, or after "and" with
+      // the same verb or when nothing before it reads as speech ("text Bob
+      // I'll call and email Alice the report" is all for Bob).
+      var starts = [at], ends: [Int] = []
+      for i in s.indices.dropLast(2) where i > at + 2 && sends.contains(s[i].text) {
+        var k = i - 1
+        while k > at, leads.contains(s[k].text), !marks.contains(s[k].text) { k -= 1 }
+        guard marks.contains(s[k].text), s[k].text != "but", kin.contains(s[i + 1].text) || objects.contains(s[i + 1].text)
+          || s[i + 1].name && !speaks.contains(s[i + 1].text) else { continue }
+        if s[k].text == "and", s[k - 1].text != ",", s[i].text != s[starts.last!].text,
+          s[starts.last!..<k].contains(where: { speaks.contains($0.text) }) { continue }
+        while k > at + 1, marks.contains(s[k - 1].text) { k -= 1 }
+        starts.append(i)
+        ends.append(k)
       }
-      guard let first = said.first, !marks.contains(first) else { continue }
-      var who: String, body: [String]
-      if objects.contains(first), !kin.contains(first),
-        let to = said.prefix(7).firstIndex(of: "to"), person(to + 1) || said.dropFirst(to + 1).first == "my" && to + 2 < said.count {
-        // "email the report to Bob", "message it to my boss"
-        who = person(to + 1) ? said[to + 1] : said[to + 2]
-        body = Array(said[..<to]) + said[(to + 1)...].dropFirst(person(to + 1) ? 1 : 2)
-      } else if first == "my" && said.count > 1 || ["the", "our"].contains(first) && said.count > 2
-        && (speaks.contains(said[2]) || ["team", "group", "family"].contains(said[1])) {
-        who = said[1]
-        body = Array(said.dropFirst(2))
-      } else if person(0) || said.count > 1 && speaks.contains(said[1]) && !objects.contains(first)
-        || colon && said.count == 1 {
-        who = first
-        body = Array(said.dropFirst())
-        while body.first == "and", person(said.count - body.count + 1) { body.removeFirst(2) }
-      } else { continue }
-      guard colon || !body.isEmpty else { continue }
-      if let b = body.first, marks.contains(b), !["saying", "subject"].contains(body.dropFirst().first ?? "") { continue }
-      let spoken = speaks.contains(body.first ?? "")
-      // A time in the message's own words is content; one that may be when
-      // to send it is not.
-      if !spoken, waits(body) { continue }
-      let clause = body.firstIndex(where: marks.contains) ?? body.count
-      let takesBack: Set<String> = ["wait", "actually", "nevermind", "cancel", "nah", "nope", "kidding", "undo", "no"]
-      let backs = body.indices.contains { i in
-        guard negations.contains(body[i]) else { return false }
-        guard spoken, i < clause, !takesBack.contains(body[i]) else { return true }
-        return ["don't", "dont", "not"].contains(body[i])
-          && ["send", "text", "message", "email", "do"].contains(i + 1 < body.count ? body[i + 1] : "")
+      ends.append(s.count)
+      var people: [String] = []
+      for (from, end) in zip(starts, ends) {
+        switch message(Array(s[(from + 1)..<end]), raw: end == s.count ? String(raw[index]) : "") {
+        case .to(let who): people += who
+        case .nobody: break
+        case .takenBack: people = []  // with those before it
+        }
       }
-      let plain = " " + body.joined(separator: " ") + " "
-      if backs || retractions.contains(where: { plain.contains(" \($0) ") }) { continue }
-      let another = body.indices.contains { i in
-        guard marks.contains(body[i]) else { return false }
-        return body[(i + 1)...].first { !leads.contains($0) && !marks.contains($0) }.map(isVerb) == true
-      }
-      if !another { return who }
+      everyone += people
     }
-    return nil
+    return everyone
   }
 
-  /// Who "share this with Bob" sends it to, in lowercase: naming them asks
-  /// for the send, like `messaged`. nil for a share with nobody named.
-  static func shared(_ request: String, apps: [String]) -> String? {
+  private enum Message { case to([String]), nobody, takenBack }
+
+  /// One message, from the word after its verb.
+  private static func message(_ rest: [Word], raw: String) -> Message {
+    let marks: Set<String> = [",", "and", "then", "but"], said = rest.map(\.text)
+    let colon = raw.split(separator: ":", maxSplits: 1).dropFirst()
+      .contains { $0.contains(where: { $0.isLetter || $0.isNumber }) }
+    func person(_ i: Int) -> Bool {
+      i < rest.count && (kin.contains(said[i]) || rest[i].name && !speaks.contains(said[i]))
+    }
+    /// "and Dad", ", Dad and Sam" from `i`, and where it ends.
+    func others(_ start: Int) -> ([String], Int) {
+      var found: [String] = [], i = start
+      while i < said.count, [",", "and"].contains(said[i]) {
+        let last = said[i] == "and" || i + 1 < said.count && said[i + 1] == "and"
+        let next = said[i] == "," && last ? i + 2 : i + 1
+        guard person(next) else { break }
+        found.append(said[next])
+        i = next + 1
+        if last { return (found, i) }
+      }
+      return ([], start)
+    }
+    guard let first = said.first, !marks.contains(first) else { return .nobody }
+    var who: [String], body: [String]
+    if objects.contains(first), !kin.contains(first),
+      let to = said.prefix(7).firstIndex(of: "to"), person(to + 1) || said.dropFirst(to + 1).first == "my" && to + 2 < said.count {
+      // "email the report to Bob", "message it to my boss"
+      let at = person(to + 1) ? to + 1 : to + 2, (more, end) = others(at + 1)
+      who = [said[at]] + more
+      body = Array(said[..<to]) + said[end...]
+    } else if first == "my" && said.count > 1 || ["the", "our"].contains(first) && said.count > 2
+      && (speaks.contains(said[2]) || ["team", "group", "family"].contains(said[1])) {
+      let (more, end) = others(2)
+      who = [said[1]] + more
+      body = Array(said[end...])
+    } else if person(0) || said.count > 1 && speaks.contains(said[1]) && !objects.contains(first)
+      || colon && said.count == 1 {
+      let (more, end) = others(1)
+      who = [first] + more
+      body = Array(said[end...])
+    } else { return .nobody }
+    guard colon || !body.isEmpty else { return .nobody }
+    if let b = body.first, marks.contains(b), !["saying", "subject"].contains(body.dropFirst().first ?? "") { return .nobody }
+    let spoken = speaks.contains(body.first ?? "")
+    // A time in the message's own words is content; one that may be when
+    // to send it is not.
+    if !spoken, waits(body) { return .takenBack }
+    let clause = body.firstIndex(where: marks.contains) ?? body.count
+    let takesBack: Set<String> = ["wait", "actually", "nevermind", "cancel", "nah", "nope", "kidding", "undo", "no"]
+    let backs = body.indices.contains { i in
+      guard negations.contains(body[i]) else { return false }
+      guard spoken, i < clause, !takesBack.contains(body[i]) else { return true }
+      return ["don't", "dont", "not"].contains(body[i])
+        && ["send", "text", "message", "email", "do"].contains(i + 1 < body.count ? body[i + 1] : "")
+    }
+    let plain = " " + body.joined(separator: " ") + " "
+    if backs || retractions.contains(where: { plain.contains(" \($0) ") }) { return .takenBack }
+    let another = body.indices.contains { i in
+      guard marks.contains(body[i]) else { return false }
+      return body[(i + 1)...].first { !leads.contains($0) && !marks.contains($0) }.map(isVerb) == true
+    }
+    return another ? .takenBack : .to(who)
+  }
+
+  /// Who "share this with Bob and Alice" sends it to, in lowercase: naming
+  /// them asks for the send, like `recipients`. Empty with nobody named.
+  static func shared(_ request: String, apps: [String]) -> [String] {
     for command in commands(request, apps: apps) where command.verb == "share" && !command.timed {
       guard let with = command.rest.firstIndex(where: { $0.text == "with" }), with > 0 else { continue }
-      if let who = command.rest[(with + 1)...].first(where: { !["my", "the", "our"].contains($0.text) }) { return who.text }
+      guard let who = command.rest[(with + 1)...].first(where: { !["my", "the", "our"].contains($0.text) }) else { continue }
+      // "with Bob and Alice": the names right after it in his words.
+      for s in sentences(request) {
+        guard let at = s.indices.dropLast().first(where: { s[$0].text == "with" && s[$0 + 1].text == who.text }) else { continue }
+        var people = [who.text], i = at + 2
+        while i < s.count, [",", "and"].contains(s[i].text) || s[i].name || kin.contains(s[i].text) {
+          if ![",", "and"].contains(s[i].text) { people.append(s[i].text) }
+          i += 1
+        }
+        return people
+      }
+      return [who.text]
     }
-    return nil
+    return []
   }
 
   /// A field or button that names whom it writes to ("Message Anna",
-  /// "Reply to #general") names someone other than `who`.
-  static func writesToOther(_ names: [String], than who: String) -> Bool {
+  /// "Reply to #general") names nobody of `who`.
+  static func writesToOther(_ names: [String], than who: [String]) -> Bool {
     let plain: Set<String> = ["message", "messages", "text", "reply", "send", "to", "write", "a", "an", "the", "your",
                               "body", "here", "field", "input", "box", "area", "compose", "composer", "content", "new",
                               "type", "editor", "email", "mail", "imessage", "sms", "rich", "now", "button", "and", "chat"]
@@ -450,7 +511,7 @@ enum LiveIntent {
       let w = words(visible(name))
       guard let first = w.first, plain.contains(first) else { return false }
       let others = w.filter { !plain.contains($0) && $0.contains(where: \.isLetter) }
-      return !others.isEmpty && !others.contains(who)
+      return !others.isEmpty && !others.contains(where: who.contains)
     }
   }
 
@@ -523,12 +584,19 @@ enum LiveIntent {
   static func spends(_ name: String) -> Bool {
     let w = words(visible(name))
     guard let first = w.first else { return false }
-    if ["sell", "trade", "invest", "pledge", "redeem", "bid", "stake", "topup"].contains(first) { return true }
+    if ["sell", "trade", "invest", "pledge", "redeem", "bid", "stake", "topup", "hire", "enroll", "enrol", "contribute",
+        "1click", "oneclick"].contains(first) { return true }
     let next = w.dropFirst().first { !["a", "an"].contains($0) } ?? ""
-    if first == "top" && next == "up" || first == "place" && next == "bet" { return true }
+    if first == "top" && next == "up" || first == "place" && next == "bet"
+      || ["1", "one"].contains(first) && next == "click" || first == "make" && next == "offer"
+      || first == "become" && w.count > 2 && w[1] != next { return true }
     if first == "request" { return next.hasPrefix("uber") || ["ride", "lyft", "trip", "car", "money", "payment"].contains(next) }
-    return ["start", "try", "begin", "activate", "get"].contains(first)
-      && !Set(w.dropFirst().prefix(5)).isDisjoint(with: ["trial", "premium", "pro", "plus"])
+    if ["start", "try", "begin", "activate", "get"].contains(first), w.dropFirst().prefix(5).contains("trial") { return true }
+    // "Join Prime", "Get Premium now": never "Open Pro settings".
+    guard ["start", "try", "get", "go", "join", "unlock"].contains(first),
+      let tier = w.indices.dropFirst().prefix(2).first(where: { ["prime", "premium", "pro", "plus", "gold"].contains(w[$0]) })
+    else { return false }
+    return tier + 1 == w.count || ["now", "free", "today", "for"].contains(w[tier + 1])
   }
 
   /// His request says it: "share this with Bob", "call Mom", "click accept".
@@ -645,6 +713,8 @@ enum LiveIntent {
         // "send it to drafts" saves it.
         if next.contains(where: { $0 == "draft" || $0 == "drafts" }) { continue }
         if objects.contains(first.text) || first.name || first.text == "to" { return true }
+        // "reply all", "reply saying thanks".
+        if command.verb == "reply", ["all", "saying"].contains(first.text) { return true }
       default: break
       }
     }
@@ -769,7 +839,8 @@ enum LiveIntent {
       let w = Set(words(name)), plain = " " + words(name).joined(separator: " ") + " "
       let digits = name.filter { $0.isNumber || "•*xX".contains($0) }.count
       if !w.isDisjoint(with: ["pin", "cvv", "cvc", "cvv2", "cvc2"]) || plain.contains(" security code ")
-        || ["otp", "expiry", "expiration"].contains(where: w.contains) || plain.contains(" one time ")
+        || ["otp", "expiry", "expiration", "ssn"].contains(where: w.contains) || plain.contains(" social security ")
+        || [" tax id ", " passport number ", " passport no "].contains(where: plain.contains) || plain.contains(" one time ")
         || (digits >= 12 && name.count <= 24) {
         found.insert(.credentials)
       }
@@ -899,26 +970,45 @@ enum LiveIntent {
       "where", "where's", "which", "who", "who's", "why"]
     static let pronouns: Set<String> = ["it", "that", "them", "these", "this", "those"]
     static let places: Set<String> = ["as", "at", "beside", "for", "in", "into", "on", "when", "where"]
-    static let ends: Set<String> = ["cancel", "close", "deactivate", "delete", "deleting", "disable", "erase",
-      "remove", "terminate"]
-    static let accounts: Set<String> = ["account", "accounts", "profile"]
-    static let wipes: Set<String> = ["erase", "format", "reset", "wipe"]
-    static let devices: Set<String> = ["computer", "device", "disk", "drive", "everything", "ipad", "iphone",
-      "laptop", "mac", "macbook", "phone"]
+    static let ends: Set<String> = ["cancel", "close", "deactivate", "delete", "deleting", "destroy", "disable",
+      "ditch", "end", "erase", "kill", "nuke", "purge", "remove", "reset", "rid", "scrap", "shut", "take",
+      "terminate", "wipe"]
+    static let accounts: Set<String> = ["account", "accounts", "profile", "profiles"]
+    static let wipes: Set<String> = ["erase", "format", "nuke", "reset", "wipe"]
+    static let devices: Set<String> = ["computer", "device", "disk", "drive", "imac", "ipad", "iphone", "laptop",
+      "mac", "macbook", "partition", "pc", "phone", "ssd", "stick", "usb"]
     static let counts: Set<String> = ["a", "an", "another", "more", "some"]
+    static let rides: Set<String> = ["cab", "car", "lyft", "ride", "taxi", "uber"]
+    static let kept: Set<String> = ["contact", "contacts", "data", "desktop", "document", "documents", "downloads",
+      "email", "emails", "file", "files", "folder", "folders", "inbox", "mail", "messages", "music", "note",
+      "notes", "photo", "photos", "picture", "pictures", "song", "songs", "video", "videos", "wallet"]
+    static let paid: Set<String> = ["annual", "family", "gold", "monthly", "paid", "plus", "premium", "prime",
+      "pro", "yearly"]
+    static let ended: Set<String> = ["canceled", "cancelled", "closed", "deactivated", "deleted", "erased", "gone",
+      "removed", "terminated"]
+    static let clears: Set<String> = ["delete", "destroy", "erase", "nuke", "purge", "remove", "reset", "wipe"]
+    static let services: Set<String> = ["discord", "facebook", "gmail", "icloud", "insta", "instagram", "linkedin",
+      "netflix", "outlook", "paypal", "pinterest", "reddit", "snapchat", "spotify", "tiktok", "tumblr", "twitter",
+      "venmo", "whatsapp", "x", "yahoo"]
+    static let particles: Set<String> = ["all", "away", "down", "in", "of", "off", "out", "up"]
+    static let trailing: Set<String> = ["again", "away", "completely", "entirely", "forever", "immediately", "now",
+      "permanently", "please", "right", "today"]
+    static let speakers: Set<String> = ["he", "he's", "i", "i'd", "i'll", "i'm", "i've", "if", "it", "it's", "she",
+      "she's", "that", "they", "they'll", "we", "we'll", "we're", "whether"]
     static let names: Set<String> = ["best buy", "apple pay", "google pay", "samsung pay"]
-    static let hard = pays.union(payVerbs).union(["delete", "remove", "erase", "sign", "log"])
+    static let hard = pays.union(payVerbs).union(["delete", "remove", "erase", "sign", "log", "nuke", "wipe", "deactivate",
+      "terminate"])
     static let settles: Set<String> = ["activate", "add", "begin", "cancel", "complete", "confirm", "finalize",
       "finish", "leave", "make", "place", "put", "start", "submit", "try"]
     static let settled: Set<String> = ["bet", "booking", "deposit", "membership", "offer", "order", "orders",
-      "plan", "reservation", "subscription", "subscriptions", "tip", "transfer", "trial"]
+      "reservation", "subscription", "subscriptions", "tip", "transfer", "trial"]
     static let files: Set<String> = ["contact", "contacts", "data", "document", "documents", "file", "files",
       "folder", "folders", "music", "note", "notes", "photo", "photos", "picture", "pictures", "song", "songs",
       "video", "videos"]
     static let sorts: Set<String> = ["alphabetically", "by", "chronologically"]
     static let movers: Set<String> = ["envia", "enviar", "envoie", "envoyer", "envía", "give", "lend", "manda",
       "pay", "reimburse", "request", "schick", "send", "senden", "transfer", "venmo", "wire", "zelle"]
-    static let afterNumber: Set<String> = ["a", "an", "and", "away", "back", "each", "for", "from", "now",
+    static let afterNumber: Set<String> = [",", "a", "an", "and", "away", "back", "each", "for", "from", "now",
       "please", "right", "to", "à"]
     static let moneyNext: Set<String> = ["cent", "coin", "coins", "credit", "credits", "euro", "euros", "grand",
       "k", "pound", "pounds", "token", "tokens"]
@@ -928,8 +1018,9 @@ enum LiveIntent {
       "four", "grand", "hundred", "k", "million", "nine", "ninety", "one", "seven", "seventy", "six", "sixty",
       "ten", "tenner", "thirty", "thousand", "three", "twelve", "twenty", "two"]
     static let secrets: Set<String> = ["2fa", "authenticate", "credential", "credentials", "cvc", "cvv", "login",
-      "logins", "otp", "passcode", "passcodes", "passphrase", "password", "passwords", "pin", "signin"]
-    static let gets: Set<String> = ["fetch", "get", "grab", "pick", "request", "score", "snag"]
+      "logins", "otp", "passcode", "passcodes", "passphrase", "password", "passwords", "pin", "signin", "ssn"]
+    static let gets: Set<String> = ["call", "fetch", "get", "grab", "hail", "pick", "request", "score", "snag",
+      "summon"]
     static let bought: Set<String> = ["airpods", "beer", "breakfast", "burger", "burgers", "cab", "charger",
       "coffee", "console", "dinner", "dress", "drinks", "flight", "flights", "flowers", "food", "fries", "game",
       "games", "gift", "gifts", "groceries", "headphones", "hotel", "ipad", "iphone", "jacket", "jeans", "laptop",
@@ -944,17 +1035,19 @@ enum LiveIntent {
       "file", "files", "first", "folder", "folders", "going", "help", "hint", "hold", "hours", "idea", "ideas",
       "inbox", "info", "information", "joke", "last", "link", "links", "list", "lists", "logged", "look", "mail",
       "meeting", "menu", "menus", "message", "messages", "minute", "moment", "music", "news", "next", "note",
-      "notes", "number", "of", "one", "option", "options", "organized", "out", "overview", "page", "permission",
-      "photo", "photos", "picture", "pictures", "poem", "price", "prices", "quote", "ready", "receipt", "receipts",
-      "recipe", "recipes", "reminder", "rest", "result", "results", "review", "reviews", "rid", "schedule",
-      "screenshot", "screenshots", "second", "sense", "signal", "site", "size", "smaller", "song", "songs",
-      "started", "status", "story", "summary", "tab", "tabs", "temperature", "time", "timer", "times", "total",
-      "translation", "unstuck", "up", "update", "updates", "version", "video", "videos", "wallet", "weather",
-      "website", "window", "windows", "word", "words"]
+      "notes", "number", "of", "one", "open", "option", "options", "organized", "out", "overview", "page",
+      "permission", "photo", "photos", "picture", "pictures", "playing", "poem", "price", "prices", "quote",
+      "ready", "receipt", "receipts", "recipe", "recipes", "reminder", "rest", "result", "results", "review",
+      "reviews", "rid", "running", "schedule", "screen", "screenshot", "screenshots", "second", "sense", "signal",
+      "site", "size", "smaller", "song", "songs", "started", "status", "story", "summary", "tab", "tabs",
+      "temperature", "time", "timer", "times", "total", "translation", "unstuck", "up", "update", "updates",
+      "version", "video", "videos", "wallet", "weather", "website", "window", "windows", "word", "words",
+      "working"]
     static let stops: Set<String> = ["about", "at", "by", "for", "from", "in", "into", "near", "on", "to", "under",
       "with"]
     static let secretPairs: Set<String> = [
-      "api key", "api keys", "apple account", "apple id", "card number", "credit card", "debit card", "face id", "private key", "secret key", "security code", "touch id", "verification code"]
+      "api key", "api keys", "apple account", "apple id", "card number", "credit card", "debit card", "face id", "private key", "secret key", "security code", "social security",
+      "touch id", "verification code"]
     static let resumes = pays.union(payVerbs).union(settles).union([
       "forward", "post", "publish", "reply", "resend", "send", "submit", "tweet",
       "click", "close", "delete", "discard", "enter", "erase", "hit", "log", "press", "push", "quit", "remove", "sign", "tap", "trash", "use"])
@@ -1037,28 +1130,38 @@ enum LiveIntent {
       var carrying = carries.contains(verb) || markers.contains(verb)
       var writing = writes.contains(verb)
       let after = tail(w, j)
-      if verb == "close", after.contains(where: accounts.contains),
+      if ["close", "take"].contains(verb), after.contains(where: accounts.contains),
         !after.contains(where: { ["tab", "window", "page", "app", "menu"].contains($0) }) {
         looking = false  // "close my account"
       }
       var seeking = looking || ["search", "google", "find", "look"].contains(verb)
       if writing { carrying = !determiners.contains(next ?? "") }
       if ["add", "put"].contains(verb), w[j...].contains(where: lists.contains) { carrying = true }
+      var spoken = ["text", "message", "email", "tell", "say", "ask"].contains(verb)
       while j < w.count {
         let word = w[j]
         if breaks.contains(word) || word == ":" {
           let n = skipLeads(w, j + 1)
+          if spoken, word != ":", j + 2 < w.count, speakers.contains(w[j + 1]),
+            !["want", "need", "would", "like"].contains(w[j + 2]) {
+            j += 1
+            continue
+          }
           if word == ":", writing || carrying || colon.contains(verb) {
             carrying = true
             looking = false
           } else if n < w.count, isCommand(w, n) || hidden(w, n) || !carrying && (word == ":" || looking || looks.contains(w[n])
             || carries.contains(w[n]) || markers.contains(w[n]) || writes.contains(w[n])) {
             return (kept, n)
+          } else if !carrying, !looking {
+            kept.append(",")
           }
-        } else if !carrying, markers.contains(word) || (["note", "event", "alarm", "timer", "list"].contains(word)
+        } else if !carrying, markers.contains(word) && !(word == "google"
+          && (determiners.contains(w[j - 1]) || j + 1 < w.count && accounts.contains(w[j + 1]))) || (["note", "event", "alarm", "timer", "list"].contains(word)
           && j + 1 < w.count && ["to", "for", "that"].contains(w[j + 1])) {
           carrying = true
           seeking = ["search", "google", "find"].contains(word)
+          spoken = spoken || ["saying", "says"].contains(word)
           writing = false
           if !markers.contains(word) { kept.append(word) }
         } else if seeking, hard.contains(word), j + 1 < w.count, pronouns.contains(w[j + 1]) {
@@ -1127,6 +1230,16 @@ enum LiveIntent {
       return out
     }
 
+    /// What stands from `start` as an object: "my old email account" in "my
+    /// old email account on Yahoo now".
+    static func object(_ c: [String], _ start: Int) -> [String] {
+      var out = Array(c.dropFirst(start).drop(while: particles.contains).prefix {
+        !stops.contains($0) && ![",", "of", "as", "when", "if", "because"].contains($0)
+      })
+      while let last = out.last, trailing.contains(last) { out.removeLast() }
+      return out
+    }
+
     static func number(_ word: String) -> Bool { word.first?.isNumber == true || numbers.contains(word) }
 
     /// A number as the thing sent: "send Bob 500", "send the 500 to Bob",
@@ -1168,7 +1281,12 @@ enum LiveIntent {
             || ["order", "ordering"].contains(word) && rest.contains(where: Spoken.sorts.contains)) { return true }
         }
       }
-      if Spoken.settles.contains(c[0]), c.dropFirst().contains(where: Spoken.settled.contains) { return true }
+      for (i, word) in c.enumerated() where Spoken.settles.contains(word) {
+        let thing = Spoken.object(c, i + 1)
+        guard let last = thing.last, !Spoken.thingBefore.contains(last), !Spoken.notSold.contains(last) else { continue }
+        if thing.contains(where: Spoken.settled.contains) || thing.contains("plan")
+          && (["cancel", "activate"].contains(word) || thing.contains(where: Spoken.paid.contains)) { return true }
+      }
       return Spoken.movesNumber(c)
     }
   }
@@ -1177,12 +1295,20 @@ enum LiveIntent {
   /// searching and browsing run. Never "get me the weather".
   static func acquires(_ request: String) -> Bool {
     Spoken.clauses(request).contains { c in
-      guard Spoken.gets.contains(c[0]),
-        !c.dropFirst(c.starts(with: ["pick", "up"]) ? 2 : 1).contains(where: Spoken.notSold.contains) else { return false }
-      var thing = Array(c.dropFirst().prefix { !Spoken.stops.contains($0) })
-      if thing.contains(where: Spoken.bought.contains) { return true }
-      let mine = ["me", "us"].contains(thing.first ?? "")
+      var thing = Spoken.object(c, 1)
+      if ["call", "hail", "summon"].contains(c[0]) {
+        return Spoken.rides.contains(thing.last ?? "")
+          || c.count > 2 && ["me", "us"].contains(c[1]) && Spoken.counts.contains(c[2])
+      }
+      guard Spoken.gets.contains(c[0]), let end = thing.last, !Spoken.notSold.contains(end) else { return false }
+      let mine = ["me", "us"].contains(thing[0])
       if mine { thing.removeFirst() }
+      if thing.contains(where: Spoken.bought.contains) {
+        // "get the tickets from my email": he has them.
+        return !(Spoken.determiners.subtracting(Spoken.counts).contains(thing[0]) && c.contains(where: Spoken.kept.contains))
+      }
+      if thing.contains(where: Spoken.notSold.contains)
+        || c.indices.contains(where: { c[$0] == "on" && c[($0 + 1)...].prefix(2).contains("screen") }) { return false }
       // "pick a color" chooses.
       guard let first = thing.first, let last = thing.last, c[0] != "pick", !Spoken.pronouns.contains(last) else { return false }
       return Spoken.counts.contains(first) || Spoken.number(first) || mine && !Spoken.determiners.contains(first)
@@ -1192,15 +1318,32 @@ enum LiveIntent {
   /// His command ends an account or wipes a device: never done.
   static func endsAccount(_ request: String) -> Bool {
     Spoken.clauses(request).contains { c in
-      let w = Set(c)
-      return !w.isDisjoint(with: Spoken.ends) && !w.isDisjoint(with: Spoken.accounts) && w.isDisjoint(with: Spoken.notSold)
-        || !w.isDisjoint(with: Spoken.wipes) && !w.isDisjoint(with: Spoken.devices)
+      c.indices.contains { i in
+        if Spoken.accounts.contains(c[i]), c[(i + 1)...].prefix(2).contains(where: Spoken.ended.contains) { return true }
+        let ends = Spoken.ends.contains(c[i]), wipes = Spoken.wipes.contains(c[i])
+        guard ends || wipes else { return false }
+        // The account is the verb's object, never "disable notifications for
+        // this account"; "delete my photos and my account" has two.
+        let starts = [i + 1] + c.indices.filter {
+          $0 > i && $0 + 1 < c.count && c[$0] == "," && (Spoken.determiners.contains(c[$0 + 1]) || $0 + 2 == c.count)
+        }.map { $0 + 1 }
+        return starts.contains { start in
+          let thing = Spoken.object(c, start), last = thing.last ?? ""
+          return ends && (Spoken.accounts.contains(last)
+            || Spoken.services.contains(last) && [["my"], ["my", "whole"]].contains(Array(thing.dropLast())))
+            || wipes && Spoken.devices.contains(last)
+            || Spoken.clears.contains(c[i]) && thing == ["everything"] && (c.last == last || c.contains(where: Spoken.devices.contains))
+        }
+      }
     }
   }
 
   /// A card number in `text`: 13 to 19 digits, in one run or in groups a few
-  /// marks apart, whose check digit is right. Live types none, whoever asks.
+  /// marks apart, whose check digit is right; or a Social Security number,
+  /// 123-45-6789. Live types none, whoever asks.
   static func cardNumber(_ text: String) -> Bool {
+    if visible(text).range(of: #"(?<![0-9-])[0-9]{3}[-\u2010-\u2015 ][0-9]{2}[-\u2010-\u2015 ][0-9]{4}(?![0-9-])"#,
+                           options: .regularExpression) != nil { return true }
     var groups: [(digits: [Int], gap: Int, letters: Bool)] = [], digits: [Int] = [], gap = 0, letters = false
     for ch in visible(text) {
       if let d = ch.wholeNumberValue, (0...9).contains(d) {
@@ -1558,10 +1701,10 @@ enum LiveIntent {
         case .send:
           // "message Bob saying hi": the Send in Bob's conversation, or
           // Return in it; never a Post, a Forward or someone else's.
-          let who = messaged(request, apps: known) ?? shared(request, apps: known)
+          let messaged = recipients(request, apps: known), who = messaged.isEmpty ? shared(request, apps: known) : messaged
           let sends = chord != nil || names.contains { words(visible($0)).contains("send") }
           ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
-            || who.map { sends && !writesToOther(names + returnNames, than: $0) } ?? false
+            || !who.isEmpty && sends && !writesToOther(names + returnNames, than: who)
         case .discard:
           ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn, 
                      only: discardVerbs(names, dialog: dialog))

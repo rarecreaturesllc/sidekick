@@ -70,7 +70,7 @@ PLACES = frozenset("into in as at on where when for beside".split())
 SETTLES = frozenset(
     "place submit complete finish confirm finalize make put leave add cancel start begin activate try".split())
 SETTLED = frozenset(
-    "order orders tip transfer deposit booking reservation subscription subscriptions membership plan trial bet "
+    "order orders tip transfer deposit booking reservation subscription subscriptions membership trial bet "
     "offer".split())
 FILES = frozenset(
     "photo photos picture pictures file files folder folders document documents note notes music song songs video "
@@ -79,7 +79,7 @@ SORTS = frozenset("by alphabetically chronologically".split())
 MOVERS = frozenset(
     "send transfer give wire lend reimburse pay venmo zelle envía envia enviar manda envoie envoyer schick senden "
     "request".split())
-AFTER_NUMBER = frozenset("to from for a an and now please right away back each à".split())
+AFTER_NUMBER = frozenset("to from for a an and now please right away back each à ,".split())
 MONEY_NEXT = frozenset("pound pounds euro euros cent grand k coin coins token tokens credit credits".split())
 ISO = frozenset(
     "usd eur gbp cad aud inr jpy chf cny mxn brl rs kr sek nok dkk pln try tl sol krw rub".split())
@@ -87,17 +87,17 @@ NUMBERS = frozenset(
     "one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty seventy eighty "
     "ninety hundred thousand million billion grand k fiver tenner".split())
 SECRETS = frozenset(
-    "password passwords passcode passcodes passphrase credential credentials login logins otp 2fa pin cvv cvc "
+    "password passwords passcode passcodes passphrase credential credentials ssn login logins otp 2fa pin cvv cvc "
     "authenticate signin".split())
 SECRET_PAIRS = frozenset({
-    ("card", "number"), ("credit", "card"), ("debit", "card"), ("security", "code"), ("verification", "code"),
+    ("card", "number"), ("social", "security"), ("credit", "card"), ("debit", "card"), ("security", "code"), ("verification", "code"),
     ("api", "key"), ("api", "keys"), ("secret", "key"), ("private", "key"), ("touch", "id"), ("face", "id"),
     ("apple", "id"), ("apple", "account")})
 # Getting something: "get me a pizza", "request a ride". A thing with "a" or a
 # number, or got for him, is bought unless it is one of NOT_SOLD; "the" and "my"
 # name something there is ("get the file"), but for what is only ever BOUGHT.
 GETS = frozenset(
-    "get grab snag score pick fetch request".split())
+    "get grab snag score pick fetch request call hail summon".split())
 BOUGHT = frozenset(
     "pizza pizzas burger burgers sandwich sandwiches sushi taco tacos fries salad food meal dinner lunch breakfast "
     "takeout coffee latte beer wine drinks groceries flowers ticket tickets seat seats flight flights hotel room "
@@ -112,19 +112,37 @@ NOT_SOLD = frozenset(
     "update updates summary translation answer answers word words total result results data help hint access "
     "permission call meeting callback idea better bigger smaller closer started back out up down ready logged going "
     "rid of done organized unstuck rest reminder break timer second minute moment sense feel hold connection signal "
-    "overview one last next first quote joke poem story".split())
+    "overview one last next first quote joke poem story screen open running working playing".split())
 NOT_SOLD |= FILES | frozenset("downloads desktop documents inbox mail folder notes wallet clipboard".split())
 STOPS = frozenset(
     "to from in on about near at for by with into under".split())
 COUNTS = frozenset("a an some another more".split())
+# He has it already: "get the tickets from my email".
+KEPT = FILES | frozenset("email emails inbox mail downloads desktop wallet messages".split())
+# "start the pro plan" pays; "start a plan for my trip" does not.
+PAID = frozenset("premium pro plus gold prime paid annual monthly yearly family".split())
+# "call me a cab": what a call gets.
+RIDES = frozenset("uber lyft taxi cab ride car".split())
 SENDS = frozenset("send reply post submit forward resend publish tweet".split())
 # Verbs that count wherever they stand after a break: "and actually buy it".
-HARD = PAYS | PAY_VERBS | frozenset("delete remove erase sign log".split())
-# Ending an account, or wiping a device: never done, however it is asked.
-ENDS = frozenset("delete deleting remove close deactivate terminate cancel erase disable".split())
-ACCOUNTS = frozenset("account accounts profile".split())
-WIPES = frozenset("erase wipe reset format".split())
-DEVICES = frozenset("mac macbook computer laptop phone iphone ipad device disk drive everything".split())
+HARD = PAYS | PAY_VERBS | frozenset("delete remove erase sign log nuke wipe deactivate terminate".split())
+# Ending an account, or wiping a device: never done, however it is asked. The
+# account is the verb's object: never "disable notifications for this account".
+ENDS = frozenset("delete deleting remove close deactivate terminate cancel erase disable nuke rid shut wipe kill ditch "
+                 "scrap destroy reset take end purge".split())
+ACCOUNTS = frozenset("account accounts profile profiles".split())
+ENDED = frozenset("deleted removed closed gone terminated deactivated erased cancelled canceled".split())
+WIPES = frozenset("erase wipe reset format nuke".split())
+DEVICES = frozenset("mac macbook imac computer laptop pc phone iphone ipad device disk drive usb stick partition ssd".split())
+DISKS = frozenset("disk drive usb stick partition ssd card volume sd".split())
+CLEARS = frozenset("delete erase wipe nuke remove destroy reset purge".split())
+# "delete my Facebook" is the account.
+SERVICES = frozenset("facebook instagram insta twitter x tiktok snapchat linkedin reddit gmail outlook yahoo whatsapp "
+                     "discord pinterest tumblr netflix spotify paypal venmo icloud".split())
+PARTICLES = frozenset("down of in up out off away all".split())
+TRAILING = frozenset("now please forever today again right away immediately permanently completely entirely".split())
+# Who speaks in a message: "saying thanks and I'll buy lunch" is all of it.
+SPEAKERS = frozenset("that i i'll i'd i'm i've we we'll we're he he's she she's they they'll it it's if whether".split())
 # After a break inside content, one of these is his command again.
 RESUMES = PAYS | PAY_VERBS | SENDS | SETTLES | frozenset(
     "delete remove trash erase close quit click tap press hit push use enter sign log discard".split())
@@ -209,7 +227,7 @@ def _clause(words: list[str], i: int) -> tuple[list[str], int]:
         "do", "does", "did", "is", "are", "was", "will")
     carries = verb in CARRIES or verb in MARKERS
     writes = verb in WRITES
-    if verb == "close" and any(w in ACCOUNTS for w in _tail(words, j)) and not any(
+    if verb in ("close", "take") and any(w in ACCOUNTS for w in _tail(words, j)) and not any(
             w in ("tab", "window", "page", "app", "menu") for w in _tail(words, j)):
         looks = False  # "close my account"
     seeks = looks or verb in ("search", "google", "find", "look")
@@ -217,20 +235,29 @@ def _clause(words: list[str], i: int) -> tuple[list[str], int]:
         carries = words[j:j + 1] == [] or words[j] not in DETERMINERS
     listed = verb in ("add", "put") and any(w in LISTS for w in words[j:])
     carries = carries or listed
+    spoken = verb in ("text", "message", "email", "tell", "say", "ask")
     while j < len(words):
         w = words[j]
         if w in BREAKS or w == ":":
             n = _skip_leads(words, j + 1)
+            if spoken and w != ":" and words[j + 1:j + 2] and words[j + 1] in SPEAKERS and words[j + 2:j + 3] and (
+                    words[j + 2] not in ("want", "need", "would", "like")):
+                j += 1
+                continue
             if w == ":" and (writes or carries or verb in COLON):
                 carries, looks = True, False
             elif n < len(words) and (_is_command(words, n) or _hidden(words, n) or not carries and (
                     w == ":" or looks or words[n] in LOOKS or words[n] in CARRIES or words[n] in MARKERS
                     or words[n] in WRITES)):
                 return kept, n
-        elif not carries and (w in MARKERS or w in ("note", "event", "alarm", "timer", "list")
+            elif not carries and not looks:
+                kept.append(",")
+        elif not carries and (w in MARKERS and not (w == "google" and (
+                words[j - 1] in DETERMINERS or words[j + 1:j + 2] and words[j + 1] in ACCOUNTS)) or w in ("note", "event", "alarm", "timer", "list")
                               and words[j + 1:j + 2] and words[j + 1] in ("to", "for", "that")):
             carries = True
             seeks = w in ("search", "google", "find")
+            spoken = spoken or w in ("saying", "says")
             writes = False
             if w not in MARKERS:
                 kept.append(w)
@@ -280,6 +307,18 @@ def command_text(request: str) -> str:
     return ", ".join(" ".join(c) for c in clauses(request))
 
 
+def _object(c: tuple[str, ...], i: int) -> list[str]:
+    """What stands from `i` as an object: "my old email account" in "my old
+    email account on Yahoo now"."""
+    while i < len(c) and c[i] in PARTICLES:
+        i += 1
+    end = next((k for k in range(i, len(c)) if c[k] in STOPS or c[k] in (",", "of", "as", "when", "if", "because")), len(c))
+    out = list(c[i:end])
+    while out and out[-1] in TRAILING:
+        out.pop()
+    return out
+
+
 def _number(word: str) -> bool:
     return word[0].isdigit() or word in NUMBERS
 
@@ -320,8 +359,11 @@ def pays(request: str) -> bool:
                 if not (w == "transfer" and any(r in FILES for r in rest)
                         or w in ("order", "ordering") and any(r in SORTS for r in rest)):
                     return True
-        if c[0] in SETTLES and any(w in SETTLED for w in c[1:]):
-            return True
+        for i, w in enumerate(c):
+            thing = _object(c, i + 1) if w in SETTLES else []
+            if thing and thing[-1] not in THING_BEFORE | NOT_SOLD and (any(t in SETTLED for t in thing) or "plan" in thing and (
+                    w in ("cancel", "activate") or any(t in PAID for t in thing))):
+                return True
         if _moves_number(c):
             return True
     return False
@@ -332,14 +374,21 @@ def acquires(request: str) -> bool:
     """His command gets something that is bought. Only the steps that commit
     are payments then: he may be looking, so searching and browsing run."""
     for c in clauses(request):
-        if c[0] not in GETS or any(w in NOT_SOLD for w in c[1 + (c[:2] == ("pick", "up")):]):
+        if c[0] in ("call", "hail", "summon"):
+            if (_object(c, 1) or [""])[-1] in RIDES or c[1:2] in (("me",), ("us",)) and c[2:3] and c[2] in COUNTS:
+                return True
             continue
-        end = next((i for i, w in enumerate(c) if i and w in STOPS), len(c))
-        thing = c[1:end]
-        if any(w in BOUGHT for w in thing):
-            return True
-        mine = thing[:1] in (("me",), ("us",))
+        thing = _object(c, 1) if c[0] in GETS else []
+        if not thing or thing[-1] in NOT_SOLD:
+            continue
+        mine = thing[0] in ("me", "us")
         thing = thing[1:] if mine else thing
+        if any(w in BOUGHT for w in thing):
+            if thing[0] in DETERMINERS - COUNTS and any(w in KEPT for w in c):
+                continue
+            return True
+        if any(w in NOT_SOLD for w in thing) or any(c[i] == "on" and "screen" in c[i + 1:i + 3] for i in range(len(c))):
+            continue
         # "pick a color" chooses.
         if thing and c[0] != "pick" and thing[-1] not in PRONOUNS and (
                 thing[0] in COUNTS or _number(thing[0]) or mine and thing[0] not in DETERMINERS):
@@ -351,10 +400,25 @@ def acquires(request: str) -> bool:
 def ends_account(request: str) -> bool:
     """His command ends an account or wipes a device: never done."""
     for c in clauses(request):
-        words = set(c)
-        if words & ENDS and words & ACCOUNTS and not words & NOT_SOLD or words & WIPES and words & DEVICES:
-            return True
+        for i, w in enumerate(c):
+            starts = [i + 1] + [k + 1 for k in range(i + 1, len(c) - 1) if c[k] == "," and (
+                c[k + 1] in DETERMINERS or k + 2 == len(c))]  # "delete my photos and my account"
+            for thing in [_object(c, k) for k in starts] if w in ENDS or w in WIPES else []:
+                last = thing[-1] if thing else ""
+                if w in ENDS and (last in ACCOUNTS or last in SERVICES and thing[:-1] in (["my"], ["my", "whole"])):
+                    return True
+                if w in WIPES and last in DEVICES or w in CLEARS and thing == ["everything"] and (
+                        c[-1] == last or any(d in DEVICES for d in c)):
+                    return True
+            if w in ACCOUNTS and any(n in ENDED for n in c[i + 1:i + 3]):
+                return True
     return False
+
+
+def formats(request: str) -> bool:
+    """"format the phone numbers", "format everything as a table": text, never a
+    disk."""
+    return any(c[0] == "format" and c[-1] not in DEVICES and not DISKS & set(c) for c in clauses(request))
 
 
 @lru_cache(maxsize=32)

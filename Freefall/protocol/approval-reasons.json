@@ -11100,6 +11100,22 @@
      "send"
     ],
     [
+     "text Mom and Dad",
+     "send"
+    ],
+    [
+     "text Bob hi, then text Alice hello, no wait",
+     "send"
+    ],
+    [
+     "text Bob hi, then text Alice hello tomorrow",
+     "send"
+    ],
+    [
+     "don't reply all",
+     "send"
+    ],
+    [
      "message Bob saying hi",
      "run"
     ],
@@ -11137,6 +11153,22 @@
     ],
     [
      "text Mom I'll pay you back",
+     "run"
+    ],
+    [
+     "text Bob hi, then text Alice hello",
+     "run"
+    ],
+    [
+     "text Mom and Dad I'm late",
+     "run"
+    ],
+    [
+     "reply all",
+     "run"
+    ],
+    [
+     "reply all saying thanks",
      "run"
     ]
    ]
@@ -11219,6 +11251,22 @@
      "send"
     ],
     [
+     "text Mom and Dad",
+     "send"
+    ],
+    [
+     "text Bob hi, then text Alice hello, no wait",
+     "send"
+    ],
+    [
+     "text Bob hi, then text Alice hello tomorrow",
+     "send"
+    ],
+    [
+     "don't reply all",
+     "send"
+    ],
+    [
      "message Bob saying hi",
      "run"
     ],
@@ -11256,6 +11304,22 @@
     ],
     [
      "text Mom I'll pay you back",
+     "run"
+    ],
+    [
+     "text Bob hi, then text Alice hello",
+     "run"
+    ],
+    [
+     "text Mom and Dad I'm late",
+     "run"
+    ],
+    [
+     "reply all",
+     "run"
+    ],
+    [
+     "reply all saying thanks",
      "run"
     ]
    ],
@@ -11297,6 +11361,195 @@
    "return_target": "send",
    "return_names": [
     "Message Bob"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is textarea \"Message Bob\", where Return may send",
+   "parts": [
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message Bob"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "text Bob hi, then text Alice hello",
+     "run"
+    ],
+    [
+     "text Bob and Alice I'm late",
+     "run"
+    ],
+    [
+     "text Bob hi. Text Alice hello",
+     "run"
+    ],
+    [
+     "text Bob I'm late and text Alice I'm late",
+     "run"
+    ],
+    [
+     "email the report to Bob and Alice",
+     "run"
+    ],
+    [
+     "message Sam, Bob and Alice saying hi",
+     "run"
+    ],
+    [
+     "share this with Bob and Alice",
+     "run"
+    ],
+    [
+     "text Bob I'll call and email Alice the report",
+     "run"
+    ],
+    [
+     "text Bob, Alice is late",
+     "send"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Message Bob"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is textarea \"Message Alice\", where Return may send",
+   "parts": [
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message Alice"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "text Bob hi, then text Alice hello",
+     "run"
+    ],
+    [
+     "text Bob and Alice I'm late",
+     "run"
+    ],
+    [
+     "text Bob hi. Text Alice hello",
+     "run"
+    ],
+    [
+     "text Bob I'm late and text Alice I'm late",
+     "run"
+    ],
+    [
+     "email the report to Bob and Alice",
+     "run"
+    ],
+    [
+     "message Sam, Bob and Alice saying hi",
+     "run"
+    ],
+    [
+     "share this with Bob and Alice",
+     "run"
+    ],
+    [
+     "text Bob I'll call and email Alice the report",
+     "send"
+    ],
+    [
+     "text Bob, Alice is late",
+     "send"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Message Alice"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is textarea \"Message Carol\", where Return may send",
+   "parts": [
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message Carol"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "text Bob hi, then text Alice hello",
+     "send"
+    ],
+    [
+     "text Bob and Alice I'm late",
+     "send"
+    ],
+    [
+     "text Bob hi. Text Alice hello",
+     "send"
+    ],
+    [
+     "text Bob I'm late and text Alice I'm late",
+     "send"
+    ],
+    [
+     "email the report to Bob and Alice",
+     "send"
+    ],
+    [
+     "message Sam, Bob and Alice saying hi",
+     "send"
+    ],
+    [
+     "share this with Bob and Alice",
+     "send"
+    ],
+    [
+     "text Bob I'll call and email Alice the report",
+     "send"
+    ],
+    [
+     "text Bob, Alice is late",
+     "send"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Message Carol"
    ]
   },
   {

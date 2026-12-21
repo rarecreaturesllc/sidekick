@@ -80,7 +80,7 @@ from ..decide.local import (BACKS_OUT, SAVES, LocalDecider, acts, amount, card_n
                             spends_money)
 from ..platforms import resolve_platform
 from ..types import Frame
-from .request import PLAYS, acquires, clauses, command_text, ends_account, pays, says, signs_in, task_request, unnamed
+from .request import PLAYS, acquires, clauses, command_text, ends_account, formats, pays, says, signs_in, task_request, unnamed
 from .terminal import ask_line
 
 # Running a script straight from the network, however it is spelled:
@@ -1955,6 +1955,9 @@ class SafetyGate:
             sells = not field and element_role(el) not in TITLED_ROLES - {"link"} and any(spends_money(n) for n in shown)
             around = part_flags([], dialog, False)
             flags = merged_flags(names, dialog, field, shown)
+            if own["destructive"] and not dialog and not layered and formats(request) and normalize(name).startswith("format"):
+                left = [normalize(n).replace("format", " ") for n in names]
+                own["destructive"] = flags["destructive"] = part_flags(left, "", False)["destructive"] or not formats(normalize(name))
             if "secure" in f"{el.get('role') or ''} {el.get('subrole') or ''}".lower():
                 own["credentials"] = flags["credentials"] = True  # a password field, whatever its name
             if sells:
