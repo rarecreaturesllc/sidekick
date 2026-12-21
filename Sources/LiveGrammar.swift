@@ -988,10 +988,7 @@ private extension LiveRouter {
   static let revealFile = Pattern(#"^(?:reveal|show) (?:the file |file )?((?:~/|/).+?) in finder$"#)
   static let createFolder = Pattern(#"^(?:make|create|add) (?:a )?(?:new )?folder (?:called|named) (.+)$"#)
   static let renameFile = Pattern(#"^rename (?:(?:the|my|a) )?(?:(?:selected|this|that) )?(?:item|file|folder|selection|it|this|that) to (.+)$"#)
-  static let webSearch = Pattern(#"^(?:search(?: the web| the internet| online)? for|google|look up|look for|web search for) (.+)$"#)
-  /// "Look for the Submit button" is about the screen.
-  static let screenThing = Pattern(
-    #"^look for .*\b(?:button|menu|icon|link|field|checkbox|toggle|setting|window|tab|cursor)s?[.!]?$"#)
+  static let webSearch = Pattern(#"^(?:search(?: the web| the internet| online)? for|google|look up|web search for) (.+)$"#)
   static let trailingWebScope = Pattern(#"^(.+?) (?:on the (?:web|internet)|online)[.!]?$"#)
   static let embeddedSearch = Pattern(#"(?:\b(?:and|then)|[,;.]) +(?:google|web search for|look up|search(?: the web| the internet| online)? for) "#)
   static let withdrawal = Pattern(#"(?:[,;.!—–] *| )(?:i(?:'ve)? changed my mind|hold off|never ?mind|scratch that|forget (?:it|that|that request|i asked)|cancel (?:it|that|this|(?:the|that|this) (?:search|request|action|command))|stop (?:it|that|everything)|no wait|do nothing|(?:don't|do not) do (?:it|that))(?: for now)?$"#)
@@ -1048,7 +1045,6 @@ private extension LiveRouter {
       return checked(.findOnPage(unquote(m[1]) ?? m[1]))
     }
     if let m = findOnPageFirst.match(raw) { return checkedLiteral(m[1], LiveAction.findOnPage) }
-    if verb == "look", screenThing.matches(raw) { return nil }
     if let m = webSearch.match(raw) {
       // Strip a final explicit scope without normalizing query spelling or punctuation.
       let query = trailingWebScope.match(m[1])?[1] ?? m[1]

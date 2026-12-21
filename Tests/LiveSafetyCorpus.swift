@@ -74,7 +74,7 @@ import Foundation
         expect(LiveRouter.route("\(verb) Blue on Spotify") == .actions([.url(URL(string: "spotify:search:Blue")!)]),
                "Spotify search needs no question: \(verb)")
       } else {
-        mustClarify("\(verb) Blue on Spotify")
+        deferred("\(verb) Blue on Spotify")
       }
       expect(LiveRouter.route("\(verb) \"Blue in Notes\"") == .actions([.webSearch("Blue in Notes")]), "Literal scope")
     }
