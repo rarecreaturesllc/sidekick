@@ -680,7 +680,7 @@ extension LiveController {
         return
       }
       priorApp = NSWorkspace.shared.frontmostApplication
-      sentNote = action.sentReport(result.message) ?? sentNote
+      if result.status == .dispatched { sentNote = action.sentReport(result.message) ?? sentNote }
       if index + 1 < actions.count, actions[index + 1].needsForeground,
          let expected = result.bundleID, expected != priorApp?.bundleIdentifier {
         completeTurn(id, outcome: "Target changed", message: "The active app changed. Check the destination.")

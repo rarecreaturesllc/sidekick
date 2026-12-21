@@ -116,6 +116,9 @@ extension LiveNative {
     return (bar, value)
   }
 
+  /// The bar was already at that end of the page: there is nothing to move.
+  nonisolated static func atEdge(_ position: Double, down: Bool) -> Bool { down ? position >= 0.999 : position <= 0.001 }
+
   func scroll(_ lines: Int, _ run: Run, byPage: Bool = false) async throws {
     guard LiveAction.scroll(lines, byPage: byPage).isValid else { throw Failure.denied("Invalid scroll distance") }
     let target = try await front(run)
@@ -165,7 +168,10 @@ extension LiveNative {
         }
       }
       try run.require(target.app)
-      guard moved else { return }
+      guard moved else {
+        if Self.atEdge(start, down: lines > 0) { run.dispatchNote = LiveRouter.edgeNote }
+        return
+      }
       prior = bar
     }
     run.verified = true

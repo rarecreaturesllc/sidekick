@@ -324,6 +324,9 @@ import Foundation
     for phrase in ["Click the frobnicator and type banana", "Click at the end of the line and type my password is hunter2"] {
       guard case .clarify = LiveRouter.route(phrase) else { preconditionFailure(phrase) }
     }
+    precondition(LiveAction.scroll(6).sentReport("Sent to app") == "Scroll sent"
+      && LiveAction.scroll(6).sentReport(LiveRouter.edgeNote) == LiveRouter.edgeNote)
+    expect("Search online for Blue on Spotify", .planner)
     // Bare "pause" and "resume" go to the player only when Live gives them up.
     func final(_ text: String) -> LiveRoute { LiveRouter.route(text, finalSpeech: true) }
     let kept: [(String, LiveControl)] = [("Pause Live", .pause), ("Please pause", .pause), ("Please pause Live", .pause),

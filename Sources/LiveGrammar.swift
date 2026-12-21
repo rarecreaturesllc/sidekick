@@ -1099,6 +1099,8 @@ private extension LiveRouter {
   private static let ownMusic = Pattern(
     #"\b(?:in|on|from) (?:(?:my|your|the|this|current) )*(?:library|playlists?|liked songs|queue|collection)$|\b(?:on|in|at) (?:\#(sites.keys.sorted().joined(separator: "|")))(?:\.com)?$"#)
 
+  /// "Search online for Blue on Spotify": two places at once.
+  private static let webScoped = Pattern(#"^(?:online|the web|the internet) for "#)
   static let thenPlay = Pattern(#"^(.+?),? (?:and(?: then)?|then) (play(?: .+?)?)[.!]?$"#)
 
   /// A search in Spotify for one plain name. Anything else (two steps, a
@@ -1118,7 +1120,7 @@ private extension LiveRouter {
       if let name = namedMusic.match(query)?[1] { query = name }
       else if match[1].lowercased() == "find", vagueFind.matches(query) { return nil }
       let terms = normalized(query)
-      if vagueMusic.matches(terms) { return .planner }
+      if vagueMusic.matches(terms) || webScoped.matches(terms) { return .planner }
       guard !containsQuote(query), !ownMusic.matches(terms), !trailingWebScope.matches(query),
             !compound.matches(query), !followup.matches(terms), !condition.matches(terms),
             !cancelledSearch.matches(terms), !scopedSearch.matches(terms) else { return nil }
@@ -1350,6 +1352,7 @@ extension LiveRouter {
   static let searchedNote = "Spotify opened the search"
   /// The browser took the address and is on its way there.
   static let openingNote = "The page is still loading"
+  static let edgeNote = "Nothing more to scroll"
   /// "Search Spotify for Radiohead and play it": the search is direct, and
   /// choosing what to play is the planner's, with the whole request.
   static func directLead(_ text: String) -> [LiveAction]? {
@@ -1380,8 +1383,10 @@ extension LiveRouter {
 
 extension LiveAction {
   /// What to say of a search Spotify accepted but does not show to
-  /// Accessibility, or a page still loading: sent, never verified. Nil for every other result.
+  /// Accessibility, a page still loading, or a harmless scroll: sent, never
+  /// verified. Nil for every other result.
   func sentReport(_ message: String) -> String? {
+    if case .scroll = self { return message == LiveRouter.edgeNote ? message : "Scroll sent" }
     guard case .url(let url) = self else { return nil }
     if message == LiveRouter.searchedNote { return LiveRouter.spotifyQuery(url).map { "Searched Spotify for " + $0 } }
     return message == LiveRouter.openingNote ? url.host.map { "Opening " + $0 } : nil
