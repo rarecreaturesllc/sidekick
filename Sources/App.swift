@@ -71,7 +71,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     LiveRouter.isRunning = { !LiveNative.runningApps($0).isEmpty }
     Insertion.shared.liveActive = { [weak self] in self?.live.active == true }
     #if SIDEKICK_LIVE_HARNESS
-    if CommandLine.arguments.contains("--live-harness") { LiveHarness.start(); return }
+    // "--ui" starts the ordinary app and attaches the harness to it at the end.
+    let harnessed = CommandLine.arguments.contains("--live-harness")
+    if harnessed && !CommandLine.arguments.contains("--ui") { LiveHarness.start(); return }
+    #else
+    let harnessed = false
     #endif
     if CommandLine.arguments.contains("--test-diagnostics") {
       Task {
@@ -138,7 +142,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     (Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system)
       .apply()
     Diagnostics.shared.start()
-    Insertion.shared.start()
+    if !harnessed { Insertion.shared.start() }
     DistributedNotificationCenter.default().addObserver(
       self, selector: #selector(inputSourcesChanged),
       name: Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String), object: nil)
@@ -208,6 +212,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+    #if SIDEKICK_LIVE_HARNESS
+    if harnessed { LiveHarness.start(self) }
+    #endif
   }
 
   func register(_ requested: DictationShortcut? = nil) {
