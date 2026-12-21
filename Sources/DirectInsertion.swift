@@ -123,6 +123,24 @@ extension AXNode {
     return (root, field)
   }
 
+  /// Whether the app reports a focused text control, asked off the main thread
+  /// with a short timeout. A hint only: capture still verifies the field.
+  nonisolated static func editorAnswers(pid: pid_t) async -> Bool {
+    await Task.detached(priority: .userInitiated) {
+      let root = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(root, 0.05)
+      var value: CFTypeRef?
+      guard AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+        let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return false }
+      let field = value as! AXUIElement
+      AXUIElementSetMessagingTimeout(field, 0.05)
+      var role: CFTypeRef?
+      guard AXUIElementCopyAttributeValue(field, kAXRoleAttribute as CFString, &role) == .success,
+        let role = role as? String else { return false }
+      return ["AXTextField", "AXTextArea", "AXComboBox"].contains(role)
+    }.value
+  }
+
   static func captureForInsertion(_ app: NSRunningApplication) -> Target? {
     guard AXIsProcessTrusted(), active(app), app != .current, let id = app.bundleIdentifier,
       !terminal(id) else { return nil }
