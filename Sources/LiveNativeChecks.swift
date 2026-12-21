@@ -276,6 +276,14 @@ extension LiveNative {
     precondition(tabs.confirms(.previousTab, after: LiveTabStrip([1, 2, 3], selected: 2)!))
     precondition(!tabs.confirms(.closeTab, after: LiveTabStrip([1, 3], selected: 1)!))
     precondition(!tabs.confirms(.nextTab, after: tabs))
+    // A crowded Safari bar renames tabs as it scrolls: count and position prove it.
+    let crowd = LiveTabStrip([1, 2, 3], selected: 3, crowded: true)!
+    precondition(crowd.confirms(.newTab, after: LiveTabStrip([7, 2, 3, 4], selected: 4, crowded: true)!))
+    precondition(!crowd.confirms(.newTab, after: LiveTabStrip([7, 2, 3], selected: 3, crowded: true)!))
+    precondition(crowd.confirms(.closeTab, after: LiveTabStrip([7, 2], selected: 2, crowded: true)!))
+    precondition(!crowd.confirms(.closeTab, after: LiveTabStrip([1, 3], selected: 3, crowded: true)!))
+    precondition(crowd.confirms(.previousTab, after: LiveTabStrip([1, 8, 9], selected: 8, crowded: true)!))
+    precondition(!crowd.confirms(.nextTab, after: LiveTabStrip([1, 8, 9], selected: 8, crowded: true)!))
     precondition(LiveTabStrip([1, 1], selected: 1) == nil)
     for n in [1, 2, 3, 8, 64, 127, 128, 129] {
       let ids = Array(0..<n)
