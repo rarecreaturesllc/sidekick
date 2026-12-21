@@ -36,6 +36,20 @@ import Foundation
                  options: .regularExpression) == nil
   }
 
+  /// Work that repeats or outlasts one action. A page load is an ordinary
+  /// planner wait, and "every window" or "monitor brightness" is one command.
+  private static let ongoing = #"^(?:monitor(?! (?:brightness|settings|preferences|resolution|arrangement)\b)|watch for|keep checking|"#
+    + #"wait (?:for|until) (?!(?:the |this |that |my )?(?:web ?)?(?:page|site|tab)\b.{0,24}\bload)|"#
+    + #"work on|coordinate|every (?:\d+|one|two|three|four|five|ten|fifteen|twenty|thirty|few|couple(?: of)?|other|single|half)? ?-?"#
+    + #"(?:an? )?(?:seconds?|minutes?|hours?|days?|weeks?|months?|morning|afternoon|evening|night|weekday|weekend|time|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|"#
+    + #"over the next|check every|run objective|start objective)\b"#
+
+  /// How long an unscheduled plan stays approved: 15 minutes, plus every
+  /// wait and check timeout the user stated.
+  static func window(_ steps: [Proposal]?) -> TimeInterval {
+    15 * 60 + Double((steps ?? []).reduce(0) { $0 + ($1.seconds ?? 0) })
+  }
+
   static func detect(_ raw: String, route: LiveRoute) -> LiveObjectiveRequest? {
     // Keep literal arguments, quoted commands and negative instructions inert.
     guard case .planner = route, !isQuestion(raw) else { return nil }
@@ -49,7 +63,7 @@ import Foundation
       return .plan(raw)
     }
     if raw.contains("\n") || raw.utf8.count > 320 ||
-       prefix.range(of: #"^(?:monitor|watch for|keep checking|wait (?:for|until)|work on|coordinate|manage|plan and|every |over the next |check every|run objective|start objective)\b"#, options: .regularExpression) != nil {
+       prefix.range(of: Self.ongoing, options: .regularExpression) != nil {
       return .plan(raw)
     }
     return nil
@@ -64,15 +78,20 @@ import Foundation
   private static func checkpoint(_ line: String) -> Proposal? {
     guard line.utf8.count <= 3500, line.lowercased().hasPrefix("verify ") else { return nil }
     var condition = String(line.dropFirst(7))
+    // A final transcript ends in a period. Quote a title that ends in one.
+    if condition.hasSuffix(".") { condition.removeLast() }
     var timeout = 30
     if let match = condition.prefixMatch(of: #/(?i)within ([1-9][0-9]{0,4}) seconds?[,:]? /#) {
       guard let n = Int(match.1), n <= 86400 else { return nil }
       timeout = n
       condition.removeSubrange(match.range)
     } else if condition.lowercased().hasPrefix("within ") { return nil }
+    if let match = condition.prefixMatch(of: #/(?:(?i:that|whether|if) )?(?:the )?/#) { condition.removeSubrange(match.range) }
     if let match = condition.wholeMatch(of: #/(?i)file (/.+)/#) {
       return Proposal(kind: .observeFile, text: String(match.1), seconds: timeout)
     }
+    // "My server is running" names no app. Leave it to the planner.
+    guard condition.prefixMatch(of: #/(?i)(?:my|our|your|an?|this|it|there|nothing|something|everything) /#) == nil else { return nil }
     if let match = condition.wholeMatch(of: #/(?i)(.{1,100}?) window title contains (.+)/#) {
       var title = String(match.2)
       if title.hasPrefix("\"") && title.hasSuffix("\"") || title.hasPrefix("“") && title.hasSuffix("”") {

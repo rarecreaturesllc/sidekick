@@ -95,6 +95,23 @@ struct ModelDownloadChecks {
         }
       }
     }
+    // An emptied model folder installs again. One with other data is left alone.
+    let staged = ModelDownload(repo: "fake/fake", revision: "v2", hasAudio: true,
+                               files: [.init(name: "weights", bytes: 6, sha256: hash)])
+    for occupied in [false, true] {
+      let directory = root.appending(path: "emptied-\(occupied)")
+      let stage = root.appending(path: ".emptied-\(occupied)-v2.partial")
+      for folder in [directory, stage] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+      try Data("abcdef".utf8).write(to: stage.appending(path: "weights"))
+      let other = directory.appending(path: "notes")
+      if occupied { try Data("mine".utf8).write(to: other) }
+      do {
+        try await staged.install(to: directory) { _, _ in }
+        precondition(!occupied && staged.isInstalled(at: directory))
+      } catch {
+        precondition(occupied && fm.fileExists(atPath: other.path), "\(error)")
+      }
+    }
     precondition(FixtureProtocol.retries.withLock { $0 } == 2)
     print("Offline model download checks passed")
   }

@@ -34,6 +34,27 @@ struct LiveNative {
     }
     let literal = "Type verify Safari is running then scroll down"
     precondition(LivePlanBuilder.detect(literal, route: .planner) == nil)
+    // Final speech adds punctuation and small words around the same checks.
+    let spoken = LivePlanBuilder.parseList("Verify that Safari is running, then verify within 12 seconds, the Safari window title contains Projects, then scroll down.")
+    precondition(spoken?.map(\.kind) == [.observeApp, .observeWindow, .action])
+    precondition(spoken?.map(\.app) == ["Safari", "Safari", nil] && spoken?[1].text == "Projects")
+    // Something that is not an app name stays an ordinary request.
+    for ordinary in ["Verify my server is running", "Verify it is running then scroll down",
+                     "Manage extensions in Safari", "Manage my bookmarks", "Plan and book a table for two",
+                     "Every open window should be minimized", "Monitor brightness to 50 percent",
+                     "Wait for the page to load then press the blue button", "Wait until the site loads and read it"] {
+      precondition(LivePlanBuilder.detect(ordinary, route: .planner) == nil, ordinary)
+    }
+    for objective in ["Monitor the build folder", "Every 10 minutes check the inbox", "Every morning open my calendar",
+                      "Every few minutes look for a reply", "Wait until the download finishes then open it",
+                      "Work on the report for me", "Check every hour for updates", "Keep checking the queue",
+                      "Run objective nightly review now"] {
+      guard case .plan = LivePlanBuilder.detect(objective, route: .planner) else { preconditionFailure(objective) }
+    }
+    // Checks and waits the plan states itself must fit before its deadline.
+    precondition(LivePlanBuilder.window(parsed) == 15 * 60 + 42)
+    precondition(LivePlanBuilder.window(LivePlanBuilder.parseList("verify within 3600 seconds file /tmp/a.pdf")) == 75 * 60)
+    precondition(LivePlanBuilder.window(nil) == 15 * 60)
     print("Verified reviewed plan checkpoints, scope, timeouts and dependencies")
   }
 }

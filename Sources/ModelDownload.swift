@@ -46,6 +46,8 @@ struct ModelDownload: Sendable {
       progress(total, total)
       return
     }
+    // Clean-up tools can leave the folder behind without its files. This removes only an empty one.
+    rmdir(destination.path)
     let replacing = fm.fileExists(atPath: destination.path)
     if replacing {
       guard (try destination.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink == false,

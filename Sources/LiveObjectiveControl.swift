@@ -46,18 +46,18 @@ extension LiveController {
         let plan = try await inspectFiles(id) { try LiveObjective.load(url, now: resolving) }
         record = LiveLedger(plan, now: resolving)
       case .timed(let text, _), .until(let text, _), .plan(let text):
+        let direct = LivePlanBuilder.parseList(text)
         let end: Date
         switch request {
         case .timed(_, let seconds): end = resolving.addingTimeInterval(seconds)
         case .until(_, let until): end = until
-        default: end = resolving.addingTimeInterval(15 * 60)
+        default: end = resolving.addingTimeInterval(LivePlanBuilder.window(direct))
         }
         guard text.utf8.count <= 30_000, LiveFiles.reviewable(text, multiline: true),
               end > Date(), end.timeIntervalSinceNow <= 366 * 86400 else {
           throw LiveFailure("Specify a clear objective with a valid end time.")
         }
         let initial = native.mostRecent?.bundleIdentifier
-        let direct = LivePlanBuilder.parseList(text)
         let proposals: [LivePlanBuilder.Proposal]
         if let direct { proposals = direct }
         else {
@@ -438,14 +438,32 @@ extension LiveController {
 
   func localGenerate(system: String, prompt: String, image: Data? = nil, maxTokens: Int,
                      id: UUID, planning: Bool = false, onPartial: (@MainActor (String) -> Void)? = nil) async throws -> String {
-    guard operationID == id, builtIn, consent, models.isReady, !Task.isCancelled else { throw CancellationError() }
+    guard operationID == id, builtIn, consent, !Task.isCancelled else { throw CancellationError() }
+    models.refresh()
+    guard models.isReady else { throw LiveFailure("Download your model in Live settings.") }
     performance.inferenceCalls += 1
     let start = LivePerformance.now()
     defer { performance.measure("localReasoning", LivePerformance.ms(start)) }
     let selected = planning ? models.planningModel() : models.selection
-    trace("Local inference", (planning ? "Plan" : image == nil ? "Text" : "Vision") + " · " + selected.title)
-    let result = try await reason.generate(directory: models.location(selected), system: system, prompt: prompt,
-                                           image: image, maxTokens: maxTokens, keepWarm: listening, onPartial: onPartial)
+    func generate(_ model: LiveModel) async throws -> String {
+      trace("Local inference", (planning ? "Plan" : image == nil ? "Text" : "Vision") + " · " + model.title)
+      return try await reason.generate(directory: models.location(model), system: system, prompt: prompt,
+                                       image: image, maxTokens: maxTokens, keepWarm: listening, onPartial: onPartial)
+    }
+    let result: String
+    if selected == models.selection { result = try await generate(selected) }
+    else {
+      do {
+        result = try await generate(selected)
+        // Nothing else uses the larger model. Free its memory now.
+        reason.stop()
+      } catch let failure as LiveReason.Failure where failure == .inference || failure == .unavailable {
+        // It may not load beside the other open apps. The chosen model can still plan.
+        trace("Larger model unavailable", "Planning with " + models.selection.title, suspected: true)
+        guard operationID == id else { throw CancellationError() }
+        result = try await generate(models.selection)
+      }
+    }
     guard operationID == id, consent, !Task.isCancelled else { throw CancellationError() }
     if let stats = reason.lastSample {
       if let latency = stats.firstMS { performance.measure("firstToken", Double(latency)) }

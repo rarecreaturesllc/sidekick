@@ -210,7 +210,11 @@ import Foundation
       if unstarted > 0 { record.counts["Unstarted"] = unstarted }
       let partial = blocked > 0 || unverified > 0 || unfinished || unstarted > 0
       record.status = now >= plan.endsAt ? .expired : partial ? .incomplete : .finished
-      let done = partial ? "Finished with issues. See the Live report." : "Objective complete. Live report saved."
+      // Name the first step that was not verified. Later ones usually depend on it.
+      let issue = record.steps.firstIndex { $0.state != .verified }.map {
+        " Step \($0 + 1) · \(record.steps[$0].reason ?? "Not finished.")"
+      } ?? ""
+      let done = partial ? "Finished with issues.\(issue) See the Live report." : "Objective complete. Live report saved."
       try checkpoint("End", done)
       try writeReport()
       return done
