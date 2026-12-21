@@ -118,7 +118,11 @@ enum LiveModel: String, CaseIterable {
     }
     return selection
   }
-  func refresh() { isReady = mac.recommendation != nil && selection.files.isInstalled(at: directory) }
+  /// Cheap enough to repeat before each use: the snapshot can be deleted while Sidekick runs.
+  func refresh() {
+    let ready = mac.recommendation != nil && selection.files.isInstalled(at: directory)
+    if isReady != ready { isReady = ready }
+  }
   func choose(_ value: LiveModel) {
     guard !busy, value != selection, available.contains(value) else { return }
     selection = value
