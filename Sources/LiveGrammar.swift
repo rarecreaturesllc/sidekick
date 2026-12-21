@@ -9,6 +9,7 @@ enum LiveRouter {
   /// Whether Spotify or Music is in front. `LiveNative` sets it; without it
   /// "pause it" and a bare search keep their app-independent routes.
   nonisolated(unsafe) static var playerInFront: () -> Bool = { false }
+  nonisolated(unsafe) static var spotifyInFront: () -> Bool = { false }
   static let sequenceLimit = 10
   static let inputLimit = 4096
   // Use the same credential vocabulary for quoted and unquoted web actions
@@ -418,6 +419,7 @@ enum LiveRouter {
 
     // An explicit search is a literal slot. In particular, "find Don't delete
     // this on this page" cannot become a delete command or a negation.
+    if let route = spotifySearch(request, inFront: spotifyInFront()) { return route }
     if let data = searchPayload(request) { return data }
     if credentials.matches(key) { return negative }
     if let match = vetoTail.match(key), fixed[match[1]] == .actions([.edit(.copy)]) {
@@ -461,6 +463,7 @@ enum LiveRouter {
       let literal = looksLikeLiteral(clause)
       if literal ? i != pieces.count - 1 : containsQuote(clause) { return malformed }
       let command = literalStart.match(piece).map(insertion) ?? closeIt(clause, after: actions.last)
+        ?? spotifySearch(piece, inFront: actions.last == .openApp("Spotify"))
         ?? simple(clause, raw: piece, isClause: true)
       guard let command else { return namedControl.matches(key) ? malformed : .planner }
       switch command {
@@ -987,7 +990,7 @@ private extension LiveRouter {
       if let scope = appScope.match(query), !containsQuote(query), let app = applications[scope[2].lowercased()],
          !cancelledSearch.matches(normalized(scope[1])), !sensitiveQuery.matches(scope[1]) {
         if players.contains(app) { return .planner }
-        if case .actions(let search)? = searchPayload("search for " + scope[1]) { return .actions([.openApp(app)] + search) }
+        if case .actions(let search)? = searchPayload("search the web for " + scope[1]) { return .actions([.openApp(app)] + search) }
       }
       let terms = normalized(query)
       guard !cancelledSearch.matches(terms), !scopedSearch.matches(terms) else { return negative }
@@ -1001,6 +1004,53 @@ private extension LiveRouter {
       return checked(.webSearch(query))
     }
     return nil
+  }
+
+  private static let spotifyForms: [Pattern] = {
+    let app = "(?:the )?(?:\(names { $0 == "Spotify" }))(?: app)?"
+    let verb = "(search for|search|look up|look for|find)"
+    return [
+      Pattern("^(search)(?: on| in)? \(app) for (.+?)[.!?]?$"),
+      Pattern("^\(verb) (.+) (?:on|in|using) \(app)[.!?]?$"),
+      Pattern("^(?:on|in|using) \(app),? \(verb) (.+?)[.!?]?$")
+    ]
+  }()
+  private static let spotifyThen = Pattern(
+    "^(?:search for|search|look up|look for|find) .+ (?:on|in|using) (?:the )?(?:\(names { $0 == "Spotify" }))(?: app)?,? and .+$")
+  private static let spotifyFront = Pattern("^(search for|look up|look for|find) (.+?)[.!?]?$")
+  /// "the artist Radiohead", "a song called Creep": the name alone.
+  private static let namedMusic = Pattern(
+    #"^(?:(?:the|an?) )?(?:(?:artist|singer)(?: called| named)?|(?:band|song|track|album|playlist|podcast) (?:called|named)) (.+)$"#)
+  /// No name to search for ("another artist"): a choice for the planner.
+  private static let vagueMusic = Pattern(
+    #"^(?:(?:the|an?|my|this|that|some|any|another|other|new|good|different|more|random|first|next|same) )*(?:artists?|singers?|bands?|musicians?|songs?|tracks?|albums?|playlists?|podcasts?|music|ones?|shows?|episodes?|something|anything|someone|it|this|that|them|him|her)(?: else)?$"#)
+  /// "Find" is also said of things on the screen, and of questions.
+  private static let vagueFind = Pattern(
+    #"^(?:me|out|my|your|some|any|another|something|it|this|that|these|an?|where|who|what|how|which|whether|similar|more|new|the (?:button|menu|settings?|window|search|play|first|last|next|lyrics|queue|current))\b|\b(?:button|menu|settings?|page|tab|window|lyrics|queue)$"#)
+  private static let ownMusic = Pattern(
+    #"\b(?:in|on|from) (?:(?:my|your|the|this|current) )*(?:library|playlists?|liked songs|queue|collection)$|\b(?:on|in|at) (?:\#(sites.keys.sorted().joined(separator: "|")))(?:\.com)?$"#)
+
+  /// A search in Spotify for one plain name. Anything else (two steps, a
+  /// condition, a quote, no real name) keeps the route it had.
+  static func spotifySearch(_ raw: String, inFront: Bool) -> LiveRoute? {
+    guard !searchFile.matches(raw), !findOnPage.matches(raw), !findOnPageFirst.matches(raw),
+          !sensitiveQuery.matches(raw) else { return nil }
+    // "... on Spotify and play it": two steps on its screen, for the planner.
+    let whole = normalized(raw)
+    if spotifyThen.matches(raw), !followup.matches(whole), !cancelledSearch.matches(whole), !containsQuote(raw) { return .planner }
+    guard let match = spotifyForms.lazy.compactMap({ $0.match(raw) }).first ?? (inFront ? spotifyFront.match(raw) : nil)
+    else { return nil }
+    var query = match[2].trimmingCharacters(in: .whitespaces)
+    if let quoted = unquote(query) { query = quoted }
+    else {
+      if let name = namedMusic.match(query)?[1] { query = name }
+      else if match[1].lowercased() == "find", vagueFind.matches(query) { return nil }
+      let terms = normalized(query)
+      guard !containsQuote(query), !vagueMusic.matches(terms), !ownMusic.matches(terms), !trailingWebScope.matches(query),
+            !compound.matches(query), !followup.matches(terms), !condition.matches(terms),
+            !cancelledSearch.matches(terms), !scopedSearch.matches(terms) else { return nil }
+    }
+    return spotifyURL(query).map { .actions([.url($0)]) }
   }
 
   static let commonWebSuffixes: Set<String> = [
@@ -1221,6 +1271,26 @@ private extension LiveRouter {
   }
 }
 
+extension LiveRouter {
+  /// Spotify opens a search from its own address, without any key press.
+  static let spotifyScope = "spotify:search:"
+  static func spotifyURL(_ query: String) -> URL? {
+    let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+    guard safeString(query, max: 200), query == query.trimmingCharacters(in: .whitespacesAndNewlines),
+          !sensitiveQuery.matches(query), let encoded = query.addingPercentEncoding(withAllowedCharacters: plain)
+    else { return nil }
+    return URL(string: spotifyScope + encoded)
+  }
+
+  /// The words of an address made by `spotifyURL`; nil for any other one.
+  static func spotifyQuery(_ url: URL) -> String? {
+    let text = url.absoluteString
+    guard text.hasPrefix(spotifyScope), let query = String(text.dropFirst(spotifyScope.count)).removingPercentEncoding,
+          spotifyURL(query)?.absoluteString == text else { return nil }
+    return query
+  }
+}
+
 extension LiveAction {
   var isValid: Bool {
     switch self {
@@ -1232,7 +1302,7 @@ extension LiveAction {
       return LiveRouter.validPath(value) && (editor.map(LiveRouter.editors.contains) ?? true)
     case .revealFile(let value): return LiveRouter.validPath(value)
     case .settings(let pane): return LiveSettingsPane(rawValue: pane) != nil
-    case .url(let url): return LiveRouter.webURL(url.absoluteString) == url
+    case .url(let url): return LiveRouter.webURL(url.absoluteString) == url || LiveRouter.spotifyQuery(url) != nil
     case .scroll(let n, let pages): return (-30...30).contains(n) && n != 0 && (!pages || n.isMultiple(of: 6))
     case .volume(let level): return (0...100).contains(level)
     case .webSearch(let query):

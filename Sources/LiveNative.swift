@@ -37,6 +37,7 @@ struct LiveNativeResult: Sendable {
 
   init() {
     current = NSWorkspace.shared.frontmostApplication
+    LiveRouter.spotifyInFront = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.spotifyID }
     LiveRouter.playerInFront = {
       Self.players.contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
     }
@@ -195,7 +196,8 @@ struct LiveNativeResult: Sendable {
   static let protectedApps = LiveAppCatalog.protectedApps
   static let browsers = LiveAppCatalog.browsers
   static let finderID = LiveAppCatalog.finderID
-  nonisolated static let players = ["com.apple.Music", "com.spotify.client"]
+  nonisolated static let spotifyID = "com.spotify.client"
+  nonisolated static let players = ["com.apple.Music", spotifyID]
 
   /// Verify immediately. Only unresolved asynchronous OS transitions wait for
   /// another sample, with bounded, cancellable backoff and no idle polling.

@@ -428,6 +428,7 @@ extension LiveNative {
   }
 
   func openLink(_ url: URL, _ run: Run) async throws {
+    if let query = LiveRouter.spotifyQuery(url) { return try await searchSpotify(query, url, run) }
     guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
       let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
       let decoded = url.absoluteString.removingPercentEncoding, !decoded.contains("\\"),
@@ -450,6 +451,76 @@ extension LiveNative {
       browser = handler
     } else { throw Failure.unsupported("Open the browser you want to use first") }
     try await launch(browser, run, resource: url)
+  }
+
+  /// Spotify opens its own search address: never a browser, never a key press.
+  private func searchSpotify(_ query: String, _ url: URL, _ run: Run) async throws {
+    guard let app = await apps.application("Spotify"), app.id == Self.spotifyID, Self.handles("spotify", app.url)
+    else { throw Failure.unsupported("Spotify isn’t installed") }
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.id).first { !$0.isTerminated }
+    // A search it already showed is not proof of this one.
+    var shown = false
+    if let pid = running?.processIdentifier, AXIsProcessTrusted() {
+      askForTree(pid)
+      shown = try await Self.background { Self.showsSearch(query, pid) }
+    }
+    let opened = try await LaunchReceipt().wait(for: app, urls: [url], run: run)
+    guard opened.bundleIdentifier == app.id, opened.bundleURL?.resolvingSymlinksInPath().path == app.url.path,
+      try await Self.until(Self.focusWait(cold: running == nil, finishedLaunching: opened.isFinishedLaunching), test: {
+        opened.isActive && NSWorkspace.shared.frontmostApplication == opened
+      })
+    else { throw Failure.uncertain("Spotify didn’t take focus") }
+    run.didDispatch()
+    run.dispatchNote = "Spotify opened the search, but doesn’t show it to Accessibility"
+    guard AXIsProcessTrusted(), !shown else { return }
+    let pid = opened.processIdentifier
+    if running == nil { askForTree(pid) }
+    run.verified = try await Self.until(1500) {
+      try run.require(opened, front: false)
+      return try await Self.background {
+        Self.covering(Self.screenWindows(), displays: Self.displays(), only: pid) > 0 && Self.showsSearch(query, pid)
+      }
+    }
+  }
+
+  /// Spotify is a Chromium shell: ask for its tree as for the other ones.
+  /// Set back when Live ends (`LiveInteraction.restoreAccessibility`).
+  private func askForTree(_ pid: pid_t) {
+    LiveInteraction.prepareAccessibility()
+    guard SecureFieldMask.manualStateFile != nil else { return }
+    SecureFieldMask.enableManualAccessibility(pid: pid, force: true)
+  }
+
+  nonisolated static func handles(_ scheme: String, _ app: URL) -> Bool {
+    let types = Bundle(url: app)?.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]] ?? []
+    return types.contains { ($0["CFBundleURLSchemes"] as? [String])?.contains(scheme) == true }
+  }
+
+  /// Proof of a search is its own field holding the words. The window title
+  /// or other text is not: both can name the song that is playing.
+  nonisolated static func searchField(_ role: String, _ value: String?, holds query: String) -> Bool {
+    ["AXTextField", "AXSearchField", "AXComboBox"].contains(role)
+      && value.map(LiveControlQuery.normalized) == LiveControlQuery.normalized(query)
+  }
+
+  nonisolated static func showsSearch(_ query: String, _ pid: pid_t) -> Bool {
+    guard let window = Target.focusedWindow(pid) else { return false }
+    let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXHiddenAttribute, kAXChildrenAttribute] as CFArray
+    let deadline = ContinuousClock.now + .milliseconds(200)
+    var pending = [window], index = 0
+    while index < pending.count, index < 2000 {
+      guard !Task.isCancelled, ContinuousClock.now < deadline else { return false }
+      let node = Target.bounded(pending[index])
+      index += 1
+      guard let (role, values) = Target.roleAndValues(node.element, attributes), values[2] as? Bool != true,
+        values[1] as? String != "AXSecureTextField" else { continue }
+      if AXNode.textRoles.contains(role) || role == "AXSearchField" || role == "AXComboBox" {
+        if searchField(role, node.value, holds: query) { return true }
+      } else if let children = values[3] as? [AXUIElement] {
+        pending.append(contentsOf: children.map(AXNode.init))
+      }
+    }
+    return false
   }
 
   /// The front browser shows a new tab: no web page, and its own empty
