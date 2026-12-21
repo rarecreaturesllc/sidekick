@@ -7,9 +7,12 @@ import asyncio
 import io
 import json
 import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -58,6 +61,14 @@ def png(width=40, height=20):
 
     buf = io.BytesIO()
     Image.new("RGB", (width, height), (10, 120, 200)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def jpeg(width, height):
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.effect_noise((width, height), 40).convert("RGB").save(buf, "JPEG", quality=84)
     return buf.getvalue()
 
 
@@ -186,10 +197,18 @@ class ValidateTests(unittest.TestCase):
     def test_pictures(self):
         frame = answer.image_frame(png(40, 20))
         self.assertEqual((frame.width, frame.height), (40, 20))
-        big = answer.image_frame(png(2600, 1300))
-        self.assertLessEqual(big.width, 1280)
-        self.assertLessEqual(big.height, 960)
-        self.assertEqual(big.jpeg[:2], b"\xff\xd8")
+        # Decoded once, never scaled and compressed again: the model's own
+        # processor scales it (0.2.41: 1 s of Python before each question).
+        raw = png(1920, 1243)
+        shot = answer.image_frame(raw)
+        self.assertEqual((shot.width, shot.height), (1920, 1243))
+        self.assertIs(shot.jpeg, raw)
+        self.assertEqual((shot.meta["pixels"].size, shot.meta["pixels"].mode), ((1920, 1243), "RGB"))
+        # A far larger JPEG decodes at a half: still more than the model sees.
+        big = answer.image_frame(jpeg(3840, 2160))
+        self.assertEqual((big.width, big.height), (1920, 1080))
+        with self.assertRaises(answer.AnswerError):
+            answer.image_frame(jpeg(1920, 1243)[:-400])
         for bad in (b"", b"not a picture", "text", None, b"\x00" * (answer.MAX_IMAGE + 1)):
             with self.assertRaises(answer.AnswerError):
                 answer.image_frame(bad)
@@ -326,7 +345,7 @@ class AnswerTests(unittest.TestCase):
                     await asyncio.sleep(0.01)
                 sent = slow.sent
                 await asyncio.sleep(0.1)
-                state = (first["type"], slow.closed_early, slow.sent == sent, b.hub.answering)
+                state = (first["type"], slow.closed_early, slow.sent == sent, bool(b.hub.answering))
                 slow.pieces, slow.delay, slow.finished = ["Done."], 0, False
                 return state, sent, await b.ask(), list(b._logged)
 
@@ -339,6 +358,8 @@ class AnswerTests(unittest.TestCase):
     def test_one_question_at_a_time(self):
         async def main():
             slow = Scripted(pieces=["a ", "b ", "c"], delay=0.15)
+            self.addCleanup(setattr, answer, "HANDOVER_S", answer.HANDOVER_S)
+            answer.HANDOVER_S = 0.05
             async with Brain(slow) as b:
                 first = asyncio.create_task(b.ask())
                 for _ in range(100):
@@ -352,6 +373,22 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(first[-1]["type"], "answer.done", first)
         self.assertEqual(second[-1], {"type": "answer.error", "data": {"code": "busy"}})
         self.assertEqual(calls, 1)
+
+    def test_the_next_question_waits_for_the_one_it_replaced(self):
+        # The app hangs up and asks again at once; the brain may see the new
+        # request first. That is not "busy".
+        async def main():
+            slow = Scripted(pieces=["a ", "b "], delay=0.1)
+            async with Brain(slow) as b:
+                first = asyncio.create_task(b.ask())
+                while not b.hub.answering:
+                    await asyncio.sleep(0.01)
+                second = await b.ask()
+                return await first, second, b.hub.answering
+
+        first, second, left = run(main())
+        self.assertEqual((first[-1]["type"], second[-1]["type"]), ("answer.done", "answer.done"))
+        self.assertIsNone(left)
 
     def test_a_silent_client_is_dropped_and_other_paths_are_still_refused(self):
         async def main():
@@ -375,6 +412,70 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(silent, {"type": "answer.error", "data": {"code": "invalid"}})
         self.assertNotEqual(other, "open")
         self.assertEqual(after[-1]["type"], "answer.done")
+
+
+class LocalModelTests(unittest.TestCase):
+    """The real MLX provider over a stand-in for mlx_vlm (no weights)."""
+
+    def setUp(self):
+        import freefall.providers.mlx_local as mlx_local
+
+        self.local, self.made, self.before_model = mlx_local, [], lambda: None
+        test = self
+
+        class Stream:
+            def stream_generate(self, model, processor, prompt, **kwargs):
+                test.made.append(kwargs)
+                for i in range(5000):  # 5 s unless a cancel stops it
+                    time.sleep(0.001)
+                    yield SimpleNamespace(text="x", prompt_tokens=9, generation_tokens=i, finish_reason=None)
+
+            def apply_chat_template(self, *args, **kwargs):
+                test.before_model()
+                return "prompt"
+
+        for target in (
+            patch.dict(sys.modules, {"mlx_vlm": Stream()}),
+            patch.object(mlx_local, "_model", lambda path: (SimpleNamespace(config={}), object())),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+
+    def provider(self):
+        p = object.__new__(self.local.MLXProvider)
+        p.supports_audio_in, p.path, p.timing = False, "/models/gemma", StreamTiming()
+        return p
+
+    def test_a_question_uses_the_pixels_already_decoded(self):
+        async def main():
+            shot = answer.image_frame(jpeg(1920, 1243))
+            stream = self.provider().stream([], images=[shot])
+            await anext(stream)
+            await stream.aclose()
+            return shot
+
+        shot = run(main())
+        self.assertIs(self.made[0]["image"][0], shot.meta["pixels"])
+
+    def test_a_request_dropped_while_its_prompt_is_built_never_reaches_the_model(self):
+        cancelled = threading.Event()
+        self.before_model = cancelled.set
+        self.provider()._generate([], (), 8, StreamTiming(), cancelled, lambda item: None)
+        self.assertEqual(self.made, [])
+
+    def test_free_waits_for_the_request_ahead_and_a_cancel_frees_the_worker(self):
+        async def main():
+            p = self.provider()
+            stream = p.stream([])
+            await anext(stream)
+            waiting = asyncio.create_task(p.free())
+            await asyncio.sleep(0.05)
+            blocked = not waiting.done()
+            await stream.aclose()
+            await asyncio.wait_for(waiting, 2)
+            return blocked, len(self.made)
+
+        self.assertEqual(run(main()), (True, 1))
 
 
 class AudioSwitchTests(unittest.TestCase):
