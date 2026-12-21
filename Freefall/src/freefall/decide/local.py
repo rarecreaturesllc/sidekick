@@ -164,7 +164,7 @@ CLOSES = re.compile(
 SPENDS = re.compile(
     r"^\W*(?:sell|trade|invest|pledge|redeem|bid|stake|top[\s-]*up|place\s+bet|request\s+(?:a\s+|an\s+)?(?:ride|uber\w*|lyft|"
     r"trip|car|money|payment)|(?:start|try|begin|activate|get)\b.{0,24}\btrial|(?:1|one)[\s-]*click|hire|enroll?|contribute|"
-    r"make\s+(?:an\s+)?offer|become\s+an?\s+\w+|(?:start|try|get|go|join|unlock)\s+(?:\w+\s+)?"
+    r"make\s+(?:an\s+)?offer|back\s+(?:this|the)\s+project|become\s+an?\s+\w+|(?:start|try|get|go|join|unlock)\s+(?:\w+\s+)?"
     r"(?:prime|premium|pro|plus|gold)(?=\W*$|\s+(?:now|free|today|for)\b))\b", re.I)
 BINS = re.compile(r"^\W*(?:move|send)\s+(?:\w+\s+)?to\s+(?:the\s+)?(?:recycle\s+)?bin\b", re.I)
 # Buttons that spend and send nothing: the only ones that run in a task that

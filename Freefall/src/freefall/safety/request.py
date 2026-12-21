@@ -132,10 +132,10 @@ HARD = PAYS | PAY_VERBS | frozenset("delete remove erase sign log nuke wipe deac
 # Ending an account, or wiping a device: never done, however it is asked. The
 # account is the verb's object: never "disable notifications for this account".
 ENDS = frozenset("delete deleting remove close deactivate terminate cancel erase disable nuke rid shut wipe kill ditch "
-                 "scrap destroy reset take end purge".split())
+                 "scrap destroy reset take end purge trash".split())
 ACCOUNTS = frozenset("account accounts profile profiles".split())
 ENDED = frozenset("deleted removed closed gone terminated deactivated erased cancelled canceled".split())
-WIPES = frozenset("erase wipe reset format nuke".split())
+WIPES = frozenset("erase wipe reset format reformat nuke".split())
 DEVICES = frozenset("mac macbook imac computer laptop pc phone iphone ipad device disk drive usb stick partition ssd".split())
 DISKS = frozenset("disk drive usb stick partition ssd card volume sd".split())
 CLEARS = frozenset("delete erase wipe nuke remove destroy reset purge".split())
@@ -194,6 +194,11 @@ def _tail(words: list[str], i: int) -> list[str]:
     return words[i:end]
 
 
+def _paid_plan(words) -> bool:
+    """"the annual plan", at the end."""
+    return len(words) > 1 and words[-1] == "plan" and words[-2] in PAID
+
+
 def _secret(words) -> bool:
     return any(w in SECRETS for w in words) or any(p in SECRET_PAIRS for p in zip(words, words[1:]))
 
@@ -233,6 +238,8 @@ def _clause(words: list[str], i: int) -> tuple[list[str], int]:
     if verb in ("close", "take") and any(w in ACCOUNTS for w in _tail(words, j)) and not any(
             w in ("tab", "window", "page", "app", "menu") for w in _tail(words, j)):
         looks = False  # "close my account"
+    if verb in ("switch", "move") and _paid_plan(_tail(words, j)):
+        looks = False
     seeks = looks or verb in ("search", "google", "find", "look")
     if writes:
         carries = words[j:j + 1] == [] or words[j] not in DETERMINERS
@@ -368,7 +375,7 @@ def pays(request: str) -> bool:
             if thing and thing[-1] not in THING_BEFORE | NOT_SOLD | LABELS and (any(t in SETTLED for t in thing) or "plan" in thing and (
                     w in ("cancel", "activate") or any(t in PAID for t in thing))):
                 return True
-        if _moves_number(c):
+        if _moves_number(c) or c[0] in ("switch", "move", "change") and _paid_plan(c):
             return True
     return False
 
@@ -411,8 +418,10 @@ def ends_account(request: str) -> bool:
                 last = thing[-1] if thing else ""
                 if w in ENDS and (last in ACCOUNTS or last in SERVICES and thing[:-1] in (["my"], ["my", "whole"])):
                     return True
-                if w in WIPES and last in DEVICES or w in CLEARS and thing == ["everything"] and (
-                        c[-1] == last or any(d in DEVICES for d in c)):
+                device = any(d in DEVICES for d in c)
+                if w in WIPES and last in DEVICES or w in CLEARS and (
+                        thing == ["everything"] and (c[-1] == last or device)
+                        or device and last in ("data", "content", "contents", "settings")):
                     return True
             if w in ACCOUNTS and any(n in ENDED for n in c[i + 1:i + 3]):
                 return True
@@ -422,7 +431,7 @@ def ends_account(request: str) -> bool:
 def formats(request: str) -> bool:
     """"format the phone numbers", "format everything as a table": text, never a
     disk."""
-    return any(c[0] == "format" and c[-1] not in DEVICES and not DISKS & set(c) for c in clauses(request))
+    return any(c[0] in ("format", "reformat") and c[-1] not in DEVICES and not DISKS & set(c) for c in clauses(request))
 
 
 @lru_cache(maxsize=32)

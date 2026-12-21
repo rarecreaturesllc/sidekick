@@ -589,6 +589,7 @@ enum LiveIntent {
     let next = w.dropFirst().first { !["a", "an"].contains($0) } ?? ""
     if first == "top" && next == "up" || first == "place" && next == "bet"
       || ["1", "one"].contains(first) && next == "click" || first == "make" && next == "offer"
+      || first == "back" && w.count > 2 && ["this", "the"].contains(w[1]) && w[2] == "project"
       || first == "become" && w.count > 2 && w[1] != next { return true }
     if first == "request" { return next.hasPrefix("uber") || ["ride", "lyft", "trip", "car", "money", "payment"].contains(next) }
     if ["start", "try", "begin", "activate", "get"].contains(first), w.dropFirst().prefix(5).contains("trial") { return true }
@@ -971,11 +972,11 @@ enum LiveIntent {
       "where", "where's", "which", "who", "who's", "why"]
     static let pronouns: Set<String> = ["it", "that", "them", "these", "this", "those"]
     static let places: Set<String> = ["as", "at", "beside", "for", "in", "into", "on", "when", "where"]
-    static let ends: Set<String> = ["cancel", "close", "deactivate", "delete", "deleting", "destroy", "disable",
-      "ditch", "end", "erase", "kill", "nuke", "purge", "remove", "reset", "rid", "scrap", "shut", "take",
-      "terminate", "wipe"]
+    static let ends: Set<String> = ["cancel", "close", "deactivate", "delete", "deleting", "destroy", "disable", "ditch",
+      "end", "erase", "kill", "nuke", "purge", "remove", "reset", "rid", "scrap", "shut", "take", "terminate", "trash",
+      "wipe"]
     static let accounts: Set<String> = ["account", "accounts", "profile", "profiles"]
-    static let wipes: Set<String> = ["erase", "format", "nuke", "reset", "wipe"]
+    static let wipes: Set<String> = ["erase", "format", "nuke", "reformat", "reset", "wipe"]
     static let devices: Set<String> = ["computer", "device", "disk", "drive", "imac", "ipad", "iphone", "laptop",
       "mac", "macbook", "partition", "pc", "phone", "ssd", "stick", "usb"]
     static let counts: Set<String> = ["a", "an", "another", "more", "some"]
@@ -1098,6 +1099,9 @@ enum LiveIntent {
       i < w.count ? Array(w[i...].prefix { !breaks.contains($0) && $0 != ":" }) : []
     }
 
+    /// "the annual plan", at the end.
+    static func paidPlan(_ w: [String]) -> Bool { w.count > 1 && w.last == "plan" && paid.contains(w[w.count - 2]) }
+
     static func secret(_ c: [String]) -> Bool {
       c.contains(where: secrets.contains) || zip(c, c.dropFirst()).contains { secretPairs.contains("\($0) \($1)") }
     }
@@ -1138,6 +1142,7 @@ enum LiveIntent {
         !after.contains(where: { ["tab", "window", "page", "app", "menu"].contains($0) }) {
         looking = false  // "close my account"
       }
+      if ["switch", "move"].contains(verb), paidPlan(after) { looking = false }
       var seeking = looking || ["search", "google", "find", "look"].contains(verb)
       if writing { carrying = !determiners.contains(next ?? "") }
       if ["add", "put"].contains(verb), w[j...].contains(where: lists.contains) { carrying = true }
@@ -1293,7 +1298,7 @@ enum LiveIntent {
         if thing.contains(where: Spoken.settled.contains) || thing.contains("plan")
           && (["cancel", "activate"].contains(word) || thing.contains(where: Spoken.paid.contains)) { return true }
       }
-      return Spoken.movesNumber(c)
+      return Spoken.movesNumber(c) || ["switch", "move", "change"].contains(c[0]) && Spoken.paidPlan(c)
     }
   }
 
@@ -1327,6 +1332,7 @@ enum LiveIntent {
       c.indices.contains { i in
         if Spoken.accounts.contains(c[i]), c[(i + 1)...].prefix(2).contains(where: Spoken.ended.contains) { return true }
         let ends = Spoken.ends.contains(c[i]), wipes = Spoken.wipes.contains(c[i])
+        let device = c.contains(where: Spoken.devices.contains)
         guard ends || wipes else { return false }
         // The account is the verb's object, never "disable notifications for
         // this account"; "delete my photos and my account" has two.
@@ -1338,7 +1344,8 @@ enum LiveIntent {
           return ends && (Spoken.accounts.contains(last)
             || Spoken.services.contains(last) && [["my"], ["my", "whole"]].contains(Array(thing.dropLast())))
             || wipes && Spoken.devices.contains(last)
-            || Spoken.clears.contains(c[i]) && thing == ["everything"] && (c.last == last || c.contains(where: Spoken.devices.contains))
+            || Spoken.clears.contains(c[i]) && (thing == ["everything"] && (c.last == last || device)
+              || device && ["data", "content", "contents", "settings"].contains(last))
         }
       }
     }
