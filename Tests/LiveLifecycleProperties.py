@@ -20,6 +20,8 @@ def insert(tag, file, start, end="\n  }"):
 
 insert("refresh", "LiveController", "private static let downloadNotice")
 insert("start", "Sidekick", "private func startListening()")
+insert("ending", "LiveController", "enum PlannerEnding {")
+insert("tracking", "LiveController", "let failureCode = String(", "      failureStreak = (key, verb, code, count)\n    }")
 insert("replies", "CompanionController", "func reply(_ text: String)", "    response.orderFrontRegardless()\n  }")
 insert("limit", "Speech", "static let maximumSeconds =", "\n")
 insert("elapsed", "Design", "private func elapsed(")
