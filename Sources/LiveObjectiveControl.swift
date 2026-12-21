@@ -534,12 +534,12 @@ extension LiveController {
           if !self.streamingAnswer { self.performance.measure("firstVisible", LivePerformance.ms(self.turnStarted)) }
           self.answer = text
           self.streamingAnswer = true
-          if self.speak { self.answerSpeech.update(text, id: id, final: false, remember: self.rememberReply) }
+          if self.speak { self.answerSpeech.update(text, id: id, final: false, remember: self.rememberPlayedReply) }
         }
       }
       guard allowed() else { throw unavailable }
       if !streamingAnswer { performance.measure("firstVisible", LivePerformance.ms(turnStarted)) }
-      if speak { answerSpeech.update(result, id: id, final: true, remember: rememberReply) }
+      if speak { answerSpeech.update(result, id: id, final: true, remember: rememberPlayedReply) }
       rememberExchange(LiveExchange(epoch: epoch, time: LivePerformance.now(), question: value, answer: result))
       completeTurn(id, outcome: "Answered from screen", message: result, success: true)
     } catch {

@@ -374,10 +374,10 @@ import SwiftUI
 
   /// A line heard from now on. A streamed answer registers each line as it
   /// plays, so its guard ends soon after that line does.
-  func rememberReply(_ text: String) { rememberReply(text, from: nil) }
+  func rememberPlayedReply(_ text: String) { rememberReply(text, from: nil) }
 
   /// A line the planner's speaker plays after those already queued.
-  func rememberQueuedReply(_ text: String) { rememberReply(text, from: spokenReplies.last?.until) }
+  func rememberReply(_ text: String) { rememberReply(text, from: spokenReplies.last?.until) }
 
   private func rememberReply(_ text: String, from start: TimeInterval?) {
     let now = ProcessInfo.processInfo.systemUptime
@@ -1238,7 +1238,7 @@ import SwiftUI
     session.events.say = { [weak self] text in
       guard let self, self.generation == id, !self.guardrail.interruptionPending else { return }
       if self.speak {
-        self.rememberQueuedReply(text)
+        self.rememberReply(text)
       }
       self.answer = text
       self.status = text
@@ -2749,7 +2749,7 @@ extension LiveController {
       let now = ProcessInfo.processInfo.systemUptime
       for _ in 0..<5 {
         let line = String(repeating: "word ", count: 20)
-        if queued { test.rememberQueuedReply(line) } else { test.rememberReply(line) }
+        if queued { test.rememberReply(line) } else { test.rememberPlayedReply(line) }
       }
       precondition((test.spokenReplies.last!.until > now + 20) == queued)
       test.spokenReplies.removeAll()
