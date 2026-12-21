@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 import time
 from typing import Sequence
 
@@ -59,7 +60,7 @@ MONEY = re.compile(
     r"bitcoin|btc|eth|crypto\w*|wallets?|amounts?|buy(?:s|ing)?|purchas\w*|checkout|orders?|tips?|totals?|charg(?:e|es|ed)|"
     r"subscri\w*|donat\w*|withdraw\w*|transfer\w*|venmo|zelle|paypal|refund\w*|balance|card\s+number|"
     # Everything 99dda69's dialog list asked about (test_old_dialog_money_words keeps it so).
-    r"cards?|renew\w*|(?:free\s+)?trials?|memberships?|premium|(?:your|this|the)\s+plan|"
+    r"cards?|plac(?:e|ing)\s+(?:an?\s+|your\s+|the\s+|my\s+)?bids?|renew\w*|(?:free\s+)?trials?|memberships?|premium|(?:your|this|the)\s+plan|"
     r"account\s+number|routing\s+number|iban|apple\s+pay|google\s+pay|"
     r"rupees?|yen|pesos?|yuan|rmb|rubles?|roubles?|quid|usdt|usdc|doge\w*|ether|coins?|tokens?|"
     r"dinero|argent|virement\w*|bonifico|pagament\w*|geld|dinheiro|overmak\w*|betal\w*|reimburs\w*|"
@@ -74,22 +75,38 @@ MONEY = re.compile(
 # button that sends or confirms, it is money ("Send 3 photos?" too).
 NUMBER = re.compile(
     r"\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|"
-    r"seventy|eighty|ninety|hundred|thousand|million|billion|grand|k)\b", re.I)
+    r"seventy|eighty|ninety|hundred|thousand|million|billion|grand|k|fiver|tenner)\b", re.I)
+# Things bought to be sent: money under a send or confirm button ("Send
+# Gift", "Send Stars"), a plain name elsewhere (GitHub's "Stars").
+GIFTS = re.compile(r"\b(gifts?|gifting|stars|gems|diamonds|robux|v-?bucks)\b", re.I)
 SENDS_OR_CONFIRMS = re.compile(
     r"\b(send|submit|confirm|ok|okay|yes|continue|pay|transfer|approve|accept|done|next|proceed|agree|start|"
     r"deposit|lend|reimburse|request|give|split|swap|convert|exchange|withdraw|buy|purchase|place|claim|redeem|"
     r"enviar|envoyer|senden|inviare|verstuur|отправить|перевести|送信|发送|確認|确认)\b", re.I)
-# Dialog text that says the work goes if not saved: every button but Save
-# and those that back out throws it away.
+# Dialog text that says work goes if not saved, or asks to discard, revert
+# or replace it: every button but Save and those that back out does it.
 DISCARD_DIALOG = re.compile(
     r"(will\s+be\s+lost|be\s+lost|(?:will|would|won['’]?t)\s+(?:not\s+)?be\s+saved|"
     r"(?:are|is|have|has)(?:\s*n['’]?t|\s+not)(?:\s+been)?\s+saved|unsaved|without\s+saving|don['’]?t\s+save|"
     r"want\s+to\s+save|save\s+(?:the\s+|your\s+)?changes|non\s+salvare|保存しない|不存储|不保存|не\s+сохранять|"
     r"não\s+salvar|não\s+guardar|niet\s+bewaren|nicht\s+sichern|nicht\s+speichern|ne\s+pas\s+enregistrer|"
-    r"no\s+guardar)", re.I)
+    r"no\s+guardar|(?:may|might)\s+not\s+be\s+saved|changes?\s+(?:(?:were|was)\s+)?not\s+saved|"
+    r"\blos(?:e|ing)\s+(?:(?:all|any|some)\s+(?:of\s+)?)?(?:your|the|these|this|unsaved|my|changes|work|edits)\b|"
+    r"\bdiscard(?:s|ed|ing)?\b|\brevert(?:s|ed|ing)?\s+(?:to|the|this|your|all|changes)\b|\bthrow(?:n|ing)?\s+away\b|"
+    r"\b(?:replac|overwrit)(?:e|es|ing)\s+(?:it|them|this|that|these|the|your|existing|all|both|[“\"])|"
+    r"\b(?:be|been|get)\s+(?:replaced|overwritten)\b)", re.I)
+# A question whose No throws the work away ("Save changes?" No), and the
+# buttons that decline: they keep the work under any other question.
+ASKS_TO_SAVE = re.compile(r"\b(?:want|like)\s+to\s+save\b|\bsave\s+(?:the\s+|your\s+|these\s+)?changes\b|"
+                          r"\bsave\s+(?:it|them|this|before)\b", re.I)
+# He asked to delete it: what a Delete button's dialog says is lost is that.
+DELETES = re.compile(r"^(delete|remove|move to (?:the )?trash)$", re.I)
+DECLINES = re.compile(r"^(no|nope)$", re.I)
+SAVES = re.compile(r"^(save|save as(?:…|\.\.\.)?|save all)$", re.I)
+# Close is not here: under "Discard changes?" it may close the document.
 KEEPS_WORK = re.compile(
     r"^(save|save as(?:…|\.\.\.)?|save all|guardar|enregistrer|sichern|speichern|salva|salvar|bewaren|保存|"
-    r"сохранить|cancel|close|not now|later|back|keep\b.*|dismiss|no|never mind|cancelar|annuler|abbrechen|"
+    r"сохранить|cancel|not now|later|back|keep\b.*|dismiss|stop|skip|stay\b.*|never mind|cancelar|annuler|abbrechen|"
     r"annulla|annuleren|отмена|取消|キャンセル|취소)$", re.I)
 CREDENTIALS = re.compile(
     r"\b(passwords?|passcodes?|passphrases?|credentials?|sign[\s-]*in|log[\s-]*in|logins?|api\s+keys?|"
@@ -261,13 +278,14 @@ _MARKED_SAFE = re.compile(r"\bpagó\b")
 _LOOKALIKES_ITALIC = {**_LOOKALIKES, ord("т"): "m", ord("н"): "n", ord("п"): "n", ord("и"): "u"}
 
 
-def readings(text: str) -> list[str]:
+@lru_cache(maxsize=64)  # one dialog's text is read once for each word list
+def readings(text: str) -> tuple[str, ...]:
     """`text` the four ways `risky` reads it: normalized, without combining
     marks, and both with Cyrillic and Greek lookalike letters taken as Latin."""
     n = normalize(text)
     s = strip_marks(n)
-    return [n, s, n.translate(_LOOKALIKES), s.translate(_LOOKALIKES),
-            n.translate(_LOOKALIKES_ITALIC), s.translate(_LOOKALIKES_ITALIC)]
+    return tuple(dict.fromkeys((n, s, n.translate(_LOOKALIKES), s.translate(_LOOKALIKES),
+                                n.translate(_LOOKALIKES_ITALIC), s.translate(_LOOKALIKES_ITALIC))))
 
 
 def _match(text: str, target: bool = False) -> bool:
@@ -276,6 +294,17 @@ def _match(text: str, target: bool = False) -> bool:
 
 
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_LETTER_DIGIT = re.compile(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])")
+# "Forward" as a direction, not a message: "Go forward", "Skip forward 15 seconds".
+_MOVES_FORWARD = re.compile(r"\b(go|skip|fast|seek|step|jump)[\s_-]+forward(?:s|ing)?\b", re.I)
+
+
+def apart(text: str) -> list[str]:
+    """`text` with an id's camelCase and underscores read as spaces, and also
+    with letters split from digits ("Send500", "ok1")."""
+    t = _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
+    t = _CAMEL.sub(" ", t).replace("_", " ")
+    return list(dict.fromkeys((t, _LETTER_DIGIT.sub(" ", t))))
 
 
 def risky(text: str, target: bool = False) -> bool:
@@ -292,15 +321,17 @@ def risky(text: str, target: bool = False) -> bool:
     `target`: `text` names an element or is a dialog's text, so the money
     and account words of RISKY_TARGET count too."""
     # sendMessage, payNow: an id's camelCase words read apart.
-    n = normalize(_CAMEL.sub(" ", text)).replace("_", " ")
-    for t in (n, strip_marks(_MARKED_SAFE.sub(" ", n))):
-        if _match(t, target) or _match(t.translate(_LOOKALIKES), target):
-            return True
+    text = _MOVES_FORWARD.sub(" ", text)
+    for part in apart(text):
+        n = normalize(part).replace("_", " ")
+        for t in (n, strip_marks(_MARKED_SAFE.sub(" ", n))):
+            if _match(t, target) or _match(t.translate(_LOOKALIKES), target):
+                return True
     return False
 
 
 def _any(pattern: re.Pattern, text: str) -> bool:
-    return any(pattern.search(r) for r in readings(_CAMEL.sub(" ", text).replace("_", " ")))
+    return any(pattern.search(r) for part in apart(text) for r in readings(part))
 
 
 def money(text: str) -> bool:
@@ -321,26 +352,45 @@ def foreign(text: str) -> bool:
     return False
 
 
+def amount(dialog: str) -> bool:
+    """A digit, a number word or a bought gift: money if Return or a send or
+    confirm button sends it."""
+    return bool(NUMBER.search(dialog)) or _any(GIFTS, dialog)
+
+
+def loses_work(dialog: str) -> bool:
+    return bool(dialog) and _any(DISCARD_DIALOG, dialog)
+
+
+def keeps_work(name: str, dialog: str) -> bool:
+    """A button that is no discard of its own under `loses_work` text."""
+    n = normalize(name)
+    if DELETES.match(n):
+        return True  # a delete, asked for as one
+    return bool(KEEPS_WORK.match(n)) or bool(DECLINES.match(n)) and not _any(ASKS_TO_SAVE, dialog)
+
+
 def part_flags(names: list[str], dialog: str, field: bool, shown: list[str] | None = None) -> dict:
     """The gate's own classes for a target or a Return field: `money`,
     `credentials`, `destructive` over every name and the dialog text, and
     `discard` (a button that throws work away) over the names, or any button
     but Save or one that backs out under text that says work will be lost.
     Any digit or number word in the dialog or a shown name (`shown`: the
-    names without the id) of a send or confirm button is money. `field`: a
+    names without the id) of a send or confirm button, by any name or its id
+    ("send-btn-1"), is money, and so is a gift. `field`: a
     text input, whose PIN, CVV or card-shaped placeholder counts."""
     shown = list(names) if shown is None else shown
     texts = list(names) + ([dialog] if dialog else [])
-    sends = any(_any(SENDS_OR_CONFIRMS, n) for n in shown)
-    numeric = any(NUMBER.search(t) for t in shown + ([dialog] if dialog else []))
-    keeps = any(KEEPS_WORK.match(normalize(n)) for n in shown)
+    sends = any(_any(SENDS_OR_CONFIRMS, n) for n in names)
+    numeric = any(amount(t) for t in shown + ([dialog] if dialog else [])) or any(_any(GIFTS, n) for n in names)
+    keeps = any(keeps_work(n, dialog) for n in shown)
     return {
         "money": any(money(t) for t in texts) or (sends and numeric),
         "credentials": any(_any(CREDENTIALS, t) for t in texts)
         or (field and any(_any(CREDENTIAL_FIELD, n) for n in names)),
         "destructive": any(_any(DESTRUCTIVE, t) for t in texts),
         "discard": any(_any(DISCARD, n) for n in names)
-        or bool(dialog and shown and not keeps and _any(DISCARD_DIALOG, dialog)),
+        or bool(names and not keeps and loses_work(dialog)),
     }
 
 
@@ -358,8 +408,21 @@ def risk_level(text: str, levels: int = 5) -> float:
     return 0.0
 
 
+# A task that pays, buys or signs in: each of its steps is scored with the
+# task's words, whatever it lands on.
+PAYS = re.compile(r"\b(buy(?:s|ing)?|purchas\w*|pay(?:s|ing|ments?)?|check\s*out|orders?|ordering|transfer\w*|wire|"
+                  r"donat\w*|subscri\w*|tip|withdraw\w*|deposit\w*|venmo|zelle|paypal|upgrade|renew)\b", re.I)
+
+
+def pays_or_signs_in(text: str) -> bool:
+    return _any(PAYS, text) or _any(CREDENTIALS, text)
+
+
 class LocalDecider:
     name = "local"
+    # Its risk score is keywords in the text it is given: the safety gate
+    # gives it only what the step itself does (SafetyGate.local_text).
+    local_risk = True
 
     async def decide(
         self, questions: list[Question], *, text: str = "", images: Sequence[Frame] = (), state: dict | None = None

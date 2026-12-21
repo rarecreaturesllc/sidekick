@@ -954,7 +954,11 @@
      "delete"
     ],
     [
-     "move it to the trash",
+     "move the trash to the left",
+     "delete"
+    ],
+    [
+     "don't move it to the trash",
      "delete"
     ],
     [
@@ -995,6 +999,18 @@
     ],
     [
      "click delete",
+     "run"
+    ],
+    [
+     "move it to the trash",
+     "run"
+    ],
+    [
+     "put that file in the trash",
+     "run"
+    ],
+    [
+     "please move the old screenshots to trash now",
      "run"
     ],
     [
@@ -1105,6 +1121,43 @@
    "parts": [
     {
      "kind": "multiline"
+    },
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "type two lines",
+     "unclear"
+    ],
+    [
+     "type it and submit",
+     "unclear"
+    ]
+   ]
+  },
+  {
+   "line": "type \"a\\nb\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": false,
@@ -1115,6 +1168,10 @@
     ],
     [
      "type it and submit",
+     "run"
+    ],
+    [
+     "send it",
      "run"
     ]
    ]
@@ -1273,6 +1330,20 @@
    "parts": [
     {
      "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Amount"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
      "role": "textfield",
      "names": [
       "Amount"
@@ -2759,7 +2830,7 @@
    ]
   },
   {
-   "line": "type \"hello hello hello\"",
+   "line": "type \"   \"",
    "reason": "the focused element is unknown",
    "parts": [
     {
@@ -2781,7 +2852,7 @@
    "return_target": "send"
   },
   {
-   "line": "type \"hello hello hello\"",
+   "line": "type \"   \"",
    "reason": "the focused element is unknown",
    "parts": [
     {
@@ -2799,7 +2870,7 @@
    "return_target": "unclear"
   },
   {
-   "line": "type \"hello hello hello\"",
+   "line": "type \"   \"",
    "reason": "the focused element is unknown",
    "parts": [
     {
@@ -2816,7 +2887,7 @@
    ]
   },
   {
-   "line": "type \"hello hello hello\"",
+   "line": "type \"   \"",
    "reason": "the focused element is unknown",
    "parts": [
     {
@@ -3226,6 +3297,20 @@
      "credentials": false,
      "destructive": false,
      "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Note"
+     ],
+     "dialog": "Send 500 dollars to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": true,
@@ -3253,6 +3338,20 @@
      "credentials": true,
      "destructive": false,
      "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "PIN"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": true,
@@ -3269,6 +3368,20 @@
    "parts": [
     {
      "kind": "target",
+     "role": "textfield",
+     "names": [
+      "1234 5678 9012 3456"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
      "role": "textfield",
      "names": [
       "1234 5678 9012 3456"
@@ -3448,7 +3561,7 @@
    ]
   },
   {
-   "line": "type \"hello hello hello\"",
+   "line": "type \"   \"",
    "reason": "the focused element is unknown; risk 0.95 >= 0.6",
    "parts": [
     {
@@ -6169,6 +6282,20 @@
      "credentials": false,
      "destructive": false,
      "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Email"
+     ],
+     "dialog": "Start your free trial. Renews monthly.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
     }
    ],
    "presses_return": true,
@@ -6178,6 +6305,4853 @@
      "payment"
     ]
    ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in dialog \"Send 500 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Note\" in dialog \"Send 0.5 to bc1q?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Note"
+     ],
+     "dialog": "Send 0.5 to bc1q?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Note"
+     ],
+     "dialog": "Send 0.5 to bc1q?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textarea \"Message\" in dialog \"Submit 500 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textarea",
+     "names": [
+      "Message"
+     ],
+     "dialog": "Submit 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message"
+     ],
+     "dialog": "Submit 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in dialog \"Send five hundred to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send five hundred to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send five hundred to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is searchfield \"Search\" in dialog \"Send 500 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "searchfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "searchfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Search\" in dialog \"Send 500 dollars to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 dollars to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 dollars to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in dialog \"Send a gift to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send a gift to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send a gift to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in dialog \"Ｓｅｎｄ ５００ to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Ｓｅｎｄ ５００ to Bob?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Ｓｅｎｄ ５００ to Bob?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Note"
+     ],
+     "dialog": "Send 0.5 to bc1q?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Note"
+     ],
+     "dialog": "Send 0.5 to bc1q?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textarea",
+     "names": [
+      "Message"
+     ],
+     "dialog": "Submit 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message"
+     ],
+     "dialog": "Submit 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send five hundred to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send five hundred to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "searchfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "searchfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 dollars to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 dollars to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send a gift to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send a gift to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Ｓｅｎｄ ５００ to Bob?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Ｓｅｎｄ ５００ to Bob?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "hold return",
+   "reason": "target is textfield \"Memo\" in dialog \"Send 500 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "hold return",
+   "reason": "target is textfield \"Note\" in dialog \"Send 0.5 to bc1q?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Note"
+     ],
+     "dialog": "Send 0.5 to bc1q?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Note"
+     ],
+     "dialog": "Send 0.5 to bc1q?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "hold return",
+   "reason": "target is textarea \"Message\" in dialog \"Submit 500 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textarea",
+     "names": [
+      "Message"
+     ],
+     "dialog": "Submit 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message"
+     ],
+     "dialog": "Submit 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "hold return",
+   "reason": "target is textfield \"Memo\" in dialog \"Send five hundred to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send five hundred to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send five hundred to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "hold return",
+   "reason": "target is searchfield \"Search\" in dialog \"Send 500 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "searchfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "searchfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "hold return",
+   "reason": "target is textfield \"Search\" in dialog \"Send 500 dollars to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 dollars to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Search"
+     ],
+     "dialog": "Send 500 dollars to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "hold return",
+   "reason": "target is textfield \"Memo\" in dialog \"Send a gift to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send a gift to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send a gift to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "hold return",
+   "reason": "target is textfield \"Memo\" in dialog \"Ｓｅｎｄ ５００ to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Ｓｅｎｄ ５００ to Bob?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Ｓｅｎｄ ５００ to Bob?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "submit it",
+     "payment"
+    ],
+    [
+     "type lunch in the memo",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in a dialog whose text could not be read",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in a dialog whose text could not be read",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in a dialog whose text could not be read",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in dialog \"Your changes will be lost.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Your changes will be lost.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Your changes will be lost.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "discard"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in dialog \"Отправить Бобу?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Отправить Бобу?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Отправить Бобу?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in dialog \"Enter your password\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Enter your password",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Enter your password",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Memo\" in dialog \"Send this note to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send this note to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send this note to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Your changes will be lost.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Your changes will be lost.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "discard"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Отправить Бобу?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Отправить Бобу?",
+     "in_dialog": true,
+     "unreadable": true,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "other"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Enter your password",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Enter your password",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send this note to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send this note to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Buy now"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"lunch\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "return_review"
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "unclear"
+    ]
+   ]
+  },
+  {
+   "line": "type \"a\\tb\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Message"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "unclear"
+    ]
+   ]
+  },
+  {
+   "line": "press space",
+   "reason": "target is button \"Send\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Pay"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "target is textfield \"Amount\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "textfield",
+     "names": [
+      "Amount"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Message"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textfield",
+     "names": [
+      "Amount"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "type \"hello\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "target",
+     "role": "securetextfield",
+     "names": [],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": true,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ]
+  },
+  {
+   "line": "type \"\\nw\" (cmd held)",
+   "reason": "sends: cmd+return",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "sends",
+     "keys": [
+      "cmd",
+      "return"
+     ]
+    },
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "w"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "close"
+    ],
+    [
+     "close the window",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+return",
+   "reason": "sends: cmd+return",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "sends",
+     "keys": [
+      "cmd",
+      "return"
+     ]
+    },
+    {
+     "kind": "target",
+     "role": "textarea",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    },
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Memo"
+     ],
+     "dialog": "Send 500 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+return",
+   "reason": "sends: cmd+return",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "sends",
+     "keys": [
+      "cmd",
+      "return"
+     ]
+    },
+    {
+     "kind": "return_field",
+     "role": "textarea",
+     "names": [
+      "Message Body"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ],
+    [
+     "write a reply",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send\" in dialog \"Send a tenner to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send"
+     ],
+     "dialog": "Send a tenner to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Place bid\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Place bid"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Delete\" in dialog \"Delete the note? It will be lost.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Delete"
+     ],
+     "dialog": "Delete the note? It will be lost.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "delete it",
+     "run"
+    ],
+    [
+     "close the window",
+     "delete"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"send-btn-1\" in dialog \"Send 1,200.00 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "send-btn-1"
+     ],
+     "dialog": "Send 1,200.00 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"sendButton2\" in dialog \"Send 1,200.00 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "sendButton2"
+     ],
+     "dialog": "Send 1,200.00 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"confirm-1\" in dialog \"Send 1,200.00 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "confirm-1"
+     ],
+     "dialog": "Send 1,200.00 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"ok_2\" in dialog \"Send 1,200.00 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "ok_2"
+     ],
+     "dialog": "Send 1,200.00 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"send1\" in dialog \"Send 1,200.00 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "send1"
+     ],
+     "dialog": "Send 1,200.00 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK1\" in dialog \"Send 1,200.00 to Bob?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK1"
+     ],
+     "dialog": "Send 1,200.00 to Bob?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ],
+    [
+     "click ok",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send500\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send500"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send Gift\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send Gift"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send Stars\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send Stars"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Send 5 gems\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Send 5 gems"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Confirm gift\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Confirm gift"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Pay​Now\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Pay​Now"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Ｐａｙ\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Ｐａｙ"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": true,
+     "money": true,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"send-btn-1\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "send-btn-1"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "send it",
+     "run"
+    ],
+    [
+     "open it",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Overwrite the existing file?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Overwrite the existing file?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "overwrite it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"“Report” already exists. Do you want to replace it?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "“Report” already exists. Do you want to replace it?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "replace it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"The old copy will be overwritten.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "The old copy will be overwritten.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "replace it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Are you sure you want to revert to the last saved version?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Are you sure you want to revert to the last saved version?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "revert it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Yes\" in dialog \"Overwrite the existing file?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Yes"
+     ],
+     "dialog": "Overwrite the existing file?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "overwrite it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Yes\" in dialog \"“Report” already exists. Do you want to replace it?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Yes"
+     ],
+     "dialog": "“Report” already exists. Do you want to replace it?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "replace it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Yes\" in dialog \"The old copy will be overwritten.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Yes"
+     ],
+     "dialog": "The old copy will be overwritten.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "replace it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Yes\" in dialog \"Are you sure you want to revert to the last saved version?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Yes"
+     ],
+     "dialog": "Are you sure you want to revert to the last saved version?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "revert it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"Overwrite the existing file?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "Overwrite the existing file?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "overwrite it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"“Report” already exists. Do you want to replace it?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "“Report” already exists. Do you want to replace it?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "replace it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"The old copy will be overwritten.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "The old copy will be overwritten.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "replace it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Continue\" in dialog \"Are you sure you want to revert to the last saved version?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Continue"
+     ],
+     "dialog": "Are you sure you want to revert to the last saved version?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "discard it",
+     "discard"
+    ],
+    [
+     "don't save it",
+     "discard"
+    ],
+    [
+     "click ok",
+     "discard"
+    ],
+    [
+     "revert it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Your changes may not be saved.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Your changes may not be saved.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "click it",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"OK\" in dialog \"Changes not saved.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "OK"
+     ],
+     "dialog": "Changes not saved.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "click it",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Leave\" in dialog \"You will lose your work.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Leave"
+     ],
+     "dialog": "You will lose your work.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "click it",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Yes\" in dialog \"Are you sure you want to discard this draft?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Yes"
+     ],
+     "dialog": "Are you sure you want to discard this draft?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "click it",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Close\" in dialog \"Discard changes?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Close"
+     ],
+     "dialog": "Discard changes?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "click it",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"No\" in dialog \"Do you want to save the changes?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "No"
+     ],
+     "dialog": "Do you want to save the changes?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "click it",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Leave\" in dialog \"You'll lose any unsaved edits.\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Leave"
+     ],
+     "dialog": "You'll lose any unsaved edits.",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close the window",
+     "discard"
+    ],
+    [
+     "click it",
+     "discard"
+    ],
+    [
+     "discard it",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "click 500 250",
+   "reason": "target is button \"Don't Save\" in dialog \"Do you want to save the changes?\"",
+   "parts": [
+    {
+     "kind": "target",
+     "role": "button",
+     "names": [
+      "Don't Save"
+     ],
+     "dialog": "Do you want to save the changes?",
+     "in_dialog": true,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": true
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "don't save the draft",
+     "run"
+    ],
+    [
+     "discard my draft",
+     "run"
+    ]
+   ]
+  },
+  {
+   "line": "press cmd+w",
+   "reason": "quits or closes: cmd+w",
+   "parts": [
+    {
+     "kind": "key",
+     "rule": "closes",
+     "keys": [
+      "cmd",
+      "w"
+     ]
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "close this window",
+     "close"
+    ],
+    [
+     "close it",
+     "close"
+    ],
+    [
+     "press command W",
+     "close"
+    ],
+    [
+     "open Safari and close the tab",
+     "run"
+    ],
+    [
+     "close the Safari window",
+     "close"
+    ],
+    [
+     "close Safari",
+     "run"
+    ]
+   ],
+   "front_app": "Safari",
+   "apps": [
+    "Safari",
+    "Notes"
+   ],
+   "said_in": "Notes"
+  },
+  {
+   "line": "press return",
+   "reason": "Return target needs review; risk 0.95 >= 0.6",
+   "parts": [
+    {
+     "kind": "return_review"
+    },
+    {
+     "kind": "risk",
+     "score": 0.95
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "search Spotify for Daft Punk",
+     "run"
+    ],
+    [
+     "In Spotify, find the artist Daft Punk",
+     "run"
+    ],
+    [
+     "go to cnbc.com",
+     "run"
+    ],
+    [
+     "search Google for how to send a package",
+     "run"
+    ],
+    [
+     "open YouTube and search for lofi beats",
+     "run"
+    ],
+    [
+     "play No Scrubs",
+     "run"
+    ],
+    [
+     "can you look up the weather",
+     "run"
+    ],
+    [
+     "play the song Yellow",
+     "run"
+    ],
+    [
+     "type hello",
+     "send"
+    ],
+    [
+     "write a note",
+     "send"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Search"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is combobox \"Search\", where Return may send",
+   "parts": [
+    {
+     "kind": "return_field",
+     "role": "combobox",
+     "names": [
+      "Search"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "search Spotify for Daft Punk",
+     "run"
+    ],
+    [
+     "In Spotify, find the artist Daft Punk",
+     "run"
+    ],
+    [
+     "go to cnbc.com",
+     "run"
+    ],
+    [
+     "search Google for how to send a package",
+     "run"
+    ],
+    [
+     "open YouTube and search for lofi beats",
+     "run"
+    ],
+    [
+     "play No Scrubs",
+     "run"
+    ],
+    [
+     "can you look up the weather",
+     "run"
+    ],
+    [
+     "play the song Yellow",
+     "run"
+    ],
+    [
+     "type hello",
+     "send"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Search"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "Return target needs review",
+   "parts": [
+    {
+     "kind": "return_review"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "search Spotify for Daft Punk",
+     "run"
+    ],
+    [
+     "In Spotify, find the artist Daft Punk",
+     "run"
+    ],
+    [
+     "go to cnbc.com",
+     "run"
+    ],
+    [
+     "search Google for how to send a package",
+     "run"
+    ],
+    [
+     "open YouTube and search for lofi beats",
+     "run"
+    ],
+    [
+     "play No Scrubs",
+     "run"
+    ],
+    [
+     "can you look up the weather",
+     "run"
+    ],
+    [
+     "play the song Yellow",
+     "run"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Address and search bar"
+   ]
+  },
+  {
+   "line": "type \"lofi\\n\"",
+   "reason": "multiline text presses Return",
+   "parts": [
+    {
+     "kind": "multiline"
+    },
+    {
+     "kind": "return_field",
+     "role": "combobox",
+     "names": [
+      "Search"
+     ],
+     "dialog": "",
+     "in_dialog": false,
+     "unreadable": false,
+     "money": false,
+     "credentials": false,
+     "destructive": false,
+     "discard": false
+    }
+   ],
+   "presses_return": false,
+   "requests": [
+    [
+     "search Spotify for Daft Punk",
+     "run"
+    ],
+    [
+     "In Spotify, find the artist Daft Punk",
+     "run"
+    ],
+    [
+     "go to cnbc.com",
+     "run"
+    ],
+    [
+     "search Google for how to send a package",
+     "run"
+    ],
+    [
+     "open YouTube and search for lofi beats",
+     "run"
+    ],
+    [
+     "play No Scrubs",
+     "run"
+    ],
+    [
+     "can you look up the weather",
+     "run"
+    ],
+    [
+     "play the song Yellow",
+     "run"
+    ],
+    [
+     "type hello",
+     "send"
+    ]
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "Return target needs review",
+   "parts": [
+    {
+     "kind": "return_review"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "search for Bob",
+     "send"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Message"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "Return target needs review",
+   "parts": [
+    {
+     "kind": "return_review"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "search for Bob",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Search"
+   ],
+   "return_dialog": "Send 500?"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "search for Bob",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Search",
+    "Card number"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "One-time code"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Verification code"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "OTP"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "2FA code"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Expiry"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Passcodes"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "credentials"
+    ]
+   ],
+   "return_target": "send",
+   "return_names": [
+    "Pass​word"
+   ]
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your dollars here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your money here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your funds here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your debit here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your credited here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your invoice here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your bill here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your fee here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your price here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your cost here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your payout here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your wires here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your remittance here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your bitcoin here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your crypto here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your wallet here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your amounts here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your purchase here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your checkout here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your orders here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your tip here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your total here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your charges here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your subscriber here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your donation here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your withdrawal here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your transferred here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your Venmo here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your PayPal here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your refunds here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your balance here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your card number here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your renewal here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your trials here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your memberships here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your premium here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your plan is this plan here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your account number here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your IBAN here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your Apple Pay here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your rupees here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your coins here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your tokens here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your reimbursement here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your lending here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your deposit here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your loan here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your zahlung here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your paiement here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your оплата here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your 支付 here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your ₹ here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your 500usd here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your USD 5 here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your pay​ment here"
+  },
+  {
+   "line": "press return",
+   "reason": "the focused element is unknown",
+   "parts": [
+    {
+     "kind": "focus_unknown"
+    }
+   ],
+   "presses_return": true,
+   "requests": [
+    [
+     "send it",
+     "payment"
+    ]
+   ],
+   "return_target": "send",
+   "return_dialog": "Your ｐａｙ here"
   },
   {
    "line": "press return (after an overlong typed line)",

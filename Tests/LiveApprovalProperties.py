@@ -1,4 +1,5 @@
-"""Offline checks for approval, cancellation and sensitive input routing."""
+"""Live asks no "Allow this Live action?" question: source properties of the
+native drive path and the planner path. Offline, read-only."""
 from pathlib import Path
 import re
 
@@ -21,15 +22,16 @@ def check(ok, what):
 
 
 body = section(drive, "  func drive(_ actions:", "    let local = typedCheckID == id")
-check("Allow this Live action?" in body and "reviewText" in body, "sensitive native actions require review")
+check("Allow this Live action?" not in drive, "the native box is gone from LiveDrive.swift")
+check("reviewText" not in drive, "reviewText is gone")
+for pattern in [r"(?<![A-Za-z])review\(", r"NSAlert", r"runModal", r"NSApp\.activate"]:
+    check(re.search(pattern, body) is None, "drive() has no " + pattern)
 for name in ["Run trusted project code?", "Resume this objective?", 'accept: previous == nil ? "Send test"']:
     check(any(name in text for text in every.values()), "kept review: " + name)
 # Every guard the box sat among still runs, in order.
 pos = 0
 for marker in ["let approvedPaste = action == .edit(.paste) ? NSPasteboard.general.changeCount : nil",
                "await runRecipe(label, id: id)",
-               "let binding = await native.bindFront()",
-               'await review(title: "Allow this Live action?"',
                "if let notice = action.notice, LiveGuard.noticeSeconds > 0",
                "waitForUserPause(id, until: deadline)",
                "Keep the intended app and window in front.",
@@ -52,22 +54,26 @@ check("heardIn: request.front" in controller, "the queue passes the arrival app"
 native = section(drive, "    case .actions(let actions) where mode == .drive:", "      let initial = choiceOwner")
 check("The app in front changed while that waited." in native, "the queued-request check is in the native route")
 check("?? requestFront.flatMap(Self.requestApp(pid:))" in controller, "planner requestApp falls back to the arrival app")
-# The planner must ask after the intent check, never auto-approve a match.
+# The planner path: no box, no modal, no ask(). Every answer is LiveIntent's.
+check(all("Allow this Live action?" not in text for text in every.values()), "the box is gone from Sources/")
+check(all('addButton(withTitle: "Allow once")' not in text for text in every.values()), "no Allow once button")
+check("func ask(_ request:" not in controller, "ask() is gone")
 approval = section(controller, "    session.events.approval = {", "    session.events.reviewReturn")
-check(approval.index("self.decide(request)") < approval.index("self.ask(request)")
-      < approval.index("self.turnID == turn") < approval.index("reply(approved)"),
-      "planner veto precedes review and turn check")
-check("reply(true)" not in approval, "no blanket approval")
-returns = section(controller, "  private func reviewReturn(", "  func ask(_ request:")
+returns = section(controller, "  private func reviewReturn(", "  func stop()")
+for name, part in [("approval", approval), ("reviewReturn", returns)]:
+    for pattern in [r"NSAlert", r"runModal", r"NSApp\.activate", r"(?<![A-Za-z])ask\("]:
+        check(re.search(pattern, part) is None, name + " has no " + pattern)
+check("decide(request" in approval, "planner lines are answered by LiveIntent")
+check("LiveIntent.decide(" in controller, "planner questions are answered by LiveIntent")
 check(returns.index("let automatic = classify && target.routine") < returns.index("decide(request, routine: automatic")
-      < returns.index("guard approved, current()") < returns.index("target.stillFocused")
-      < returns.index("if automatic {") < returns.index("ask(request, reply: finish)"),
-      "only routine Return can bypass one-time review")
+      < returns.rindex("current()") and "target.stillFocused" in returns,
+      "a Return is classed from a fresh read and its focus checked again before the key")
 check("session.events.cancelReturn =" in controller, "Return can be cancelled")
-ask = section(controller, "  func ask(_ request:", "  func stop()")
-check(ask.index('addButton(withTitle: "Cancel")') < ask.index('addButton(withTitle: "Allow once")')
-      < ask.index("NSApp.abortModal()") < ask.index("alert.runModal()") < ask.index("!InjectedInput.shared.posting"),
-      "approval defaults to cancel, expires and rejects injected input")
-check("static let plannerRefused = protectedApps" in every["LiveNativeCatalog.swift"],
-      "planner and native protection scopes match")
+# System Settings is an app like any other; passwords stay out of reach.
+catalog = every["LiveNativeCatalog.swift"]
+protected = section(catalog, "  static let protectedApps: Set<String> = [", "]\n")
+check("com.apple.systempreferences" not in protected, "System Settings is not protected")
+for app in ["com.apple.Passwords", "com.apple.keychainaccess", "com.apple.SecurityAgent", "com.apple.loginwindow"]:
+    check(app in protected, "protected: " + app)
+check("static let plannerRefused = protectedApps" in catalog, "planner and native protection scopes match")
 print("PASS Live approval properties")

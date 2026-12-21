@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a planner line the safety gate asks about would do, when that is
-/// something the owner must have asked for by name. Before presenting a review,
+/// something the owner must have asked for by name. Live shows no prompt:
 /// a line with one of these effects runs only if his own request names it,
 /// and payments and credentials never run (0.2.41). When in doubt, refuse
 /// and say what to say.
@@ -82,6 +82,10 @@ enum LiveIntent {
   static let contentVerbs: Set<String> = ["search", "google", "look", "find", "type", "write", "say", "tell", "email",
                                           "subject", "dictate", "spell", "saying", "text", "texting", "message",
                                           "messaging"]
+  /// Commands whose Return in a search or address field does what he asked:
+  /// "search Spotify for Daft Punk", "go to cnbc.com".
+  static let finds: Set<String> = ["search", "google", "look", "find", "play", "open", "go", "navigate", "visit",
+                                   "show", "watch", "listen"]
   /// What a forward needs after it to be one: a message, not a page.
   static let messages: Set<String> = ["email", "emails", "mail", "message", "messages", "text", "note", "thread",
                                       "link", "file", "files", "photo", "photos", "document", "doc", "invite",
@@ -182,7 +186,9 @@ enum LiveIntent {
     // "don't save" (alone in its clause: "don't save it", never "don't save
     // or send it") and "close without saving" are commands, not negations.
     let clauseWords: Set<String> = [",", "and", "then", "but"]
-    let saveObjects = objects.union(trailing).union(["changes", "change", "document", "doc", "file", "anything"])
+    let saveObjects = objects.union(trailing).union(["changes", "change", "document", "doc", "file", "anything",
+                                                           "draft", "drafts", "work", "edits", "email", "message",
+                                                           "note"])
     for i in s.indices.dropLast() where ["don't", "dont"].contains(s[i].text) && s[i + 1].text == "save" {
       guard i == 0 || clauseWords.contains(s[i - 1].text) else { continue }
       let tail = s[(i + 2)...].prefix { !clauseWords.contains($0.text) }
@@ -227,11 +233,11 @@ enum LiveIntent {
   /// makes the rest of the sentence content, except a last "and send it"
   /// with nothing after it but it, that, this, now or please. No negation
   /// or correction in the sentence or any later one.
-  static func commands(_ request: String, apps: [String] = []) -> [Command] {
+  static func commands(_ request: String, apps: [String] = [], keepRetracted: Bool = false) -> [Command] {
     let all = sentences(request)
     var found: [Command] = []
     for (index, sentence) in all.enumerated() {
-      if retracted(all[index...], apps: apps) { continue }
+      if !keepRetracted, retracted(all[index...], apps: apps) { continue }
       // Where content starts, and where a last command after it starts.
       // "that" right after a verb is its object ("send that"), not content.
       let contentAt = sentence.indices.first { i in
@@ -285,6 +291,17 @@ enum LiveIntent {
           rest.append(w)
         }
         found.append(Command(verb: word.text, rest: rest, leads: leading, timed: waiting, place: placeWords))
+        // "move it to the trash", "put that file in the trash": a delete.
+        if ["move", "put", "drag", "throw"].contains(word.text) {
+          var end = rest.count
+          while end > 0, trailing.contains(rest[end - 1].text) { end -= 1 }
+          if end > 2, rest[end - 1].text == "trash",
+            let to = rest[..<(end - 1)].lastIndex(where: { ["to", "in", "into"].contains($0.text) }), to > 0,
+            rest[(to + 1)..<(end - 1)].allSatisfy({ $0.text == "the" || $0.text == "my" }) {
+            found.append(Command(verb: "trash", rest: Array(rest[..<to]), leads: leading, timed: waiting,
+                                 place: placeWords))
+          }
+        }
         // "don't save": discard, as a command.
         // A save in the same sentence keeps the work: "save it, don't save the copy".
         let saves = sentence.indices.contains { j in
@@ -322,6 +339,32 @@ enum LiveIntent {
       let w = words(name).joined(separator: " ")
       return !w.isEmpty && (said == w || said.hasPrefix(w + " ") || rest.first == words(name).last)
     }
+  }
+
+  /// He asked to find, play or open something: Return in a field that names
+  /// itself a search or address field is that request. Searching harms
+  /// nothing, so a title's words ("play No Scrubs") never take it back.
+  static func asksToFind(_ request: String) -> Bool {
+    commands(request, keepRetracted: true).contains {
+      finds.contains($0.verb) || $0.leads.contains("go") && $0.verb == "to"
+    }
+  }
+
+  /// A search box or an address bar, by its own names.
+  static func searchField(_ names: [String]) -> Bool {
+    names.contains { name in
+      let w = words(name)
+      return w.first == "search" || ["address and search bar", "smart search field", "what do you want to play"]
+        .contains(w.joined(separator: " "))
+    }
+  }
+
+  /// "close the tab" and "press command W" mean the window he spoke in: with
+  /// another app in front, only a request that names that app.
+  static func meant(_ front: String?, saidIn: String?, request: String) -> Bool {
+    guard let front, let saidIn, words(front) != words(saidIn) else { return true }
+    let said = words(request)
+    return said.indices.contains { app(named: Array(said[$0...]), in: [front]) != nil }
   }
 
   /// Does the owner's own request tell Sidekick to do `effect`, with a real
@@ -370,6 +413,7 @@ enum LiveIntent {
         // A window or a tab, "it", or the app in front: never "the popup",
         // "my eyes", or Mail with Safari in front.
         if next.prefix(3).contains(where: modes.contains) { continue }
+        guard meant(front, saidIn: saidIn, request: request) else { continue }
         if ["it", "this", "that"].contains(first.text),
           next.count == 1 || windowNouns.contains(next[1]) || trailing.contains(next[1]) { return true }
         if let noun = next.drop(while: windowDeterminers.contains).first, windowNouns.contains(noun) { return true }
@@ -417,6 +461,7 @@ enum LiveIntent {
       // "press command Q" with no app named: the app in front when he said it.
       if command.place.isEmpty, chord == ["cmd", "q"], let saidIn, let front,
         app(named: words(saidIn), in: [front]) == nil { continue }
+      if chord == ["cmd", "w"], !meant(front, saidIn: saidIn, request: request) { continue }
       if chord.contains(where: { !modifiers.values.contains($0) }) { chords.append(chord) }
     }
     return chords
@@ -469,17 +514,29 @@ enum LiveIntent {
       }
     case "risk": return ([.risk], nil)
     case "focus_unknown", "return_review": return ([.unclear], nil)
-    case "multiline": return ([.send], nil)
+    case "multiline": return ([], nil)  // its other parts say what it presses (see decide)
     case "return_field":
       // A field for an amount or a card pays; a password field signs in; a
       // Return in a dialog's field presses its default button.
-      guard let names = part.names, let dialog = part.dialog else { return ([.other], nil) }
+      guard let names = part.names, let dialog = part.dialog, let inDialog = part.in_dialog else {
+        return ([.other], nil)
+      }
       var found = fieldClasses(names).union(classes(in: dialog)).union(part.flagged)
-      if part.in_dialog == true, dialog.allSatisfy(\.isWhitespace) { found.insert(.other) }
+      if inDialog, dialog.allSatisfy(\.isWhitespace) { found.insert(.other) }
+      if amount(dialog) { found.insert(.payment) }
+      if discardDialog(dialog) { found.insert(.discard) }
       return (found.isEmpty ? [.send] : found, ["return"])
     case "target":
-      guard let names = part.names, let dialog = part.dialog else { return ([.other], nil) }
-      return (target(names: names, dialog: dialog, inDialog: part.in_dialog ?? false).union(part.flagged), nil)
+      guard let names = part.names, let dialog = part.dialog, let inDialog = part.in_dialog else {
+        return ([.other], nil)
+      }
+      var found = target(names: names, dialog: dialog, inDialog: inDialog, flagged: part.flagged)
+      // A Return in a dialog's text field presses its default button.
+      if inDialog, ["textfield", "textarea", "searchfield", "combobox", "field", "document"].contains(part.role ?? "") {
+        if amount(dialog) { found.insert(.payment) }
+        if discardDialog(dialog) { found.insert(.discard) }
+      }
+      return (found, nil)
     default: return ([.other], nil)  // a held key, a custom rule, anything new
     }
   }
@@ -497,6 +554,7 @@ enum LiveIntent {
       let w = Set(words(name)), plain = " " + words(name).joined(separator: " ") + " "
       let digits = name.filter { $0.isNumber || "•*xX".contains($0) }.count
       if !w.isDisjoint(with: ["pin", "cvv", "cvc", "cvv2", "cvc2"]) || plain.contains(" security code ")
+        || ["otp", "expiry", "expiration"].contains(where: w.contains) || plain.contains(" one time ")
         || (digits >= 12 && name.count <= 24) {
         found.insert(.credentials)
       }
@@ -521,7 +579,31 @@ enum LiveIntent {
   /// text), read as words apart (see `words`), as written and with
   /// lookalike letters folded.
   static func classes(in text: String) -> Set<LiveEffect> {
-    read(text).union(read(fold(text, italic: false))).union(read(fold(text, italic: true)))
+    let seen = visible(text)
+    var copies: Set<String> = [text, seen, seen.folding(options: .diacriticInsensitive, locale: nil), apart(seen)]
+    for copy in copies { copies.formUnion([fold(copy, italic: false), fold(copy, italic: true)]) }
+    return copies.reduce(into: []) { $0.formUnion(read($1)) }
+  }
+
+  /// The text as a reader sees it, like the gate's `normalize`: fullwidth
+  /// and styled letters as plain ones, invisible characters dropped.
+  static func visible(_ text: String) -> String {
+    let hidden: Set<UInt32> = [0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0]
+    let kept = text.precomposedStringWithCompatibilityMapping.unicodeScalars.filter {
+      $0.properties.generalCategory != .format && !$0.properties.isVariationSelector && !hidden.contains($0.value)
+    }
+    return String(String.UnicodeScalarView(kept))
+  }
+
+  /// Letters split from digits: "Send500", "ok1".
+  static func apart(_ text: String) -> String {
+    var out = "", previous: Character?
+    for ch in text {
+      if let p = previous, (p.isLetter && ch.isNumber) || (p.isNumber && ch.isLetter) { out.append(" ") }
+      out.append(ch)
+      previous = ch
+    }
+    return out
   }
 
   /// Money, read wide: a currency sign, a word for money in English or a
@@ -596,12 +678,15 @@ enum LiveIntent {
     func says(_ phrases: [String]) -> Bool { phrases.contains { plain.contains(" \($0) ") } }
     var found = Set<LiveEffect>()
     if says(["secure text field", "password", "passcode", "passphrase", "credential", "credentials", "sign in",
-             "log in", "credit card", "card number", "api key", "secret key", "private key", "security code"])
-      || !w.isDisjoint(with: ["login", "logins", "signin", "cvv", "cvc", "securetextfield", "passwords"]) {
+             "log in", "one time code", "one time password", "verification code", "touch id",
+             "face id", "apple id", "apple account", "credit card", "card number", "api key", "secret key", "private key", "security code"])
+      || !w.isDisjoint(with: ["login", "logins", "signin", "otp", "2fa", "touchid", "faceid", "cvv", "cvc", "securetextfield", "passwords", "passcodes",
+                              "passphrases"]) {
       found.insert(.credentials)
     }
     if says(["place order", "place an order", "place the order", "place your order", "order now", "check out",
-             "add to cart", "confirm purchase", "account number", "routing number", "cash out", "free trial"])
+             "add to cart", "confirm purchase", "account number", "routing number", "cash out", "free trial",
+             "place bid", "place a bid", "place your bid", "place the bid", "place my bid"])
       || !w.isDisjoint(with: ["buy", "buys", "buying", "purchase", "purchases", "purchasing", "pay", "pays", "paying",
                               "payment", "payments", "checkout", "subscribe", "subscribes", "subscribing",
                               "subscription", "subscriptions", "donate", "donates", "donating", "donation",
@@ -610,7 +695,9 @@ enum LiveIntent {
                               "tipping", "iban", "usd", "withdraw", "withdraws", "withdrawing", "withdrawal",
                               "withdrawals", "venmo", "zelle", "upgrade", "upgrades", "upgrading", "charge", "charges",
                               "charged", "billed", "billing", "renew", "renews", "renewal", "trial", "fee",
-                              "fees", "refund", "balance", "wallet"])
+                              "fees", "refund", "refunds", "refunded", "balance", "wallet", "amounts", "trials", "transferred",
+                              "purchased", "subscribed", "subscriber", "donated", "donor", "memberships"])
+      || says(["your plan", "this plan", "the plan"])
       || money(text) {
       found.insert(.payment)
     }
@@ -648,7 +735,8 @@ enum LiveIntent {
   /// goes by; its dialog's payment, credentials and destructive scope, or
   /// all the dialog's classes when the names have none. In a dialog whose
   /// text could not be read, or with no class at all: other.
-  static func target(names: [String], dialog: String, inDialog: Bool) -> Set<LiveEffect> {
+  static func target(names: [String], dialog: String, inDialog: Bool,
+                     flagged: Set<LiveEffect> = []) -> Set<LiveEffect> {
     var found = classes(of: names)
     let around = classes(in: dialog)
     found.formUnion(found.isEmpty ? around : around.intersection([.payment, .credentials, .other]))
@@ -657,10 +745,14 @@ enum LiveIntent {
     // script the lists cannot read is unreadable; "unsaved changes" text
     // makes every button but Save or one that backs out a discard.
     let shown = names.filter { !identifierLike($0) }
-    if shown.contains(where: { !Set(words($0)).isDisjoint(with: sendsOrConfirms) }),
-      (shown + [dialog]).contains(where: numeric) { found.insert(.payment) }
+    // An id counts as a send or confirm name ("send-btn-1"), its digits do not.
+    if names.contains(where: { !Set(words(apart(visible($0)))).isDisjoint(with: sendsOrConfirms) }),
+      (shown + [dialog]).contains(where: amount) || names.contains(where: gift) { found.insert(.payment) }
     if (shown + [dialog]).contains(where: foreignScript) { found.insert(.other) }
-    if discardDialog(dialog), !shown.isEmpty, !shown.contains(where: keepsWork) { found.insert(.discard) }
+    if discardDialog(dialog), !names.isEmpty, !shown.contains(where: { keepsWork($0, dialog: dialog) }) {
+      found.insert(.discard)
+    }
+    found.formUnion(flagged)
     return found.isEmpty ? [.other] : found
   }
 
@@ -672,12 +764,21 @@ enum LiveIntent {
   static let numberWords: Set<String> = [
     "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty",
     "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
-    "grand", "k"]
+    "grand", "k", "fiver", "tenner"]
 
   /// A digit or a number word.
   static func numeric(_ text: String) -> Bool {
     text.contains(where: \.isNumber) || !Set(words(text)).isDisjoint(with: numberWords)
   }
+
+  /// Bought to be sent: "Send Gift", "Send Stars".
+  static func gift(_ text: String) -> Bool {
+    !Set(words(visible(text))).isDisjoint(with: ["gift", "gifts", "gifting", "stars", "gems", "diamonds", "robux",
+                                                 "vbucks"])
+  }
+
+  /// Money when Return or a send or confirm button sends it.
+  static func amount(_ text: String) -> Bool { numeric(text) || gift(text) }
 
   /// An element id rather than a shown name: no spaces, and digits with
   /// letters or a separator ("button-2", "_NS:123", "send1").
@@ -698,7 +799,11 @@ enum LiveIntent {
 
   static func discardDialog(_ text: String) -> Bool {
     let plain = " " + words(text).joined(separator: " ") + " "
-    let phrases = ["will be lost", "be lost", "will not be saved", "won't be saved", "would not be saved",
+    let phrases = ["may not be saved", "might not be saved", "changes not saved", "change not saved",
+                   "changes were not saved", "lose your", "lose the", "lose these", "lose this", "lose unsaved",
+                   "lose any", "lose all", "lose some", "lose my", "lose changes", "lose work", "lose edits",
+                   "losing your", "losing the", "discard", "discards", "discarded", "discarding", "revert to",
+                   "reverts to", "reverted to", "throw away", "thrown away", "will be lost", "be lost", "will not be saved", "won't be saved", "would not be saved",
                    "are not saved", "aren't saved", "haven't been saved", "have not been saved", "has not been saved",
                    "hasn't been saved", "unsaved", "without saving", "don't save", "dont save", "want to save",
                    "save the changes", "save your changes", "save changes", "non salvare", "não salvar",
@@ -707,24 +812,37 @@ enum LiveIntent {
     return phrases.contains { plain.contains(" \($0) ") } || ["保存しない", "不存储", "不保存"].contains(where: text.contains)
   }
 
-  static func keepsWork(_ name: String) -> Bool {
+  /// "No" keeps the work under "Discard changes?", never under "Save
+  /// changes?". Close is unsure: it may close the document.
+  static func keepsWork(_ name: String, dialog: String) -> Bool {
     let w = words(name).joined(separator: " ")
+    let asks = " " + words(dialog).joined(separator: " ") + " "
+    if w == "no" || w == "nope" {
+      return ![" to save ", " save changes ", " save the ", " save your ", " save these ", " save it ", " save them ",
+               " save this ", " save before "].contains(where: asks.contains)
+    }
     return ["save", "save as", "save all", "guardar", "enregistrer", "sichern", "speichern", "salva", "salvar",
-            "bewaren", "保存", "сохранить", "cancel", "close", "not now", "later", "back", "dismiss", "no",
+            "bewaren", "保存", "сохранить", "cancel", "not now", "later", "back", "dismiss", "stop", "skip", "delete", "remove", "move to trash",
+            "move to the trash",
             "never mind", "cancelar", "annuler", "abbrechen", "annulla", "annuleren", "отмена", "取消", "キャンセル",
-            "취소"].contains(w) || w.hasPrefix("keep")
+            "취소"].contains(w) || w.hasPrefix("keep") || w.hasPrefix("stay")
   }
 
   /// The words that unlock a discard-class button, by what it does: Replace
   /// and Overwrite by replace or overwrite, Revert by revert, any other
   /// (Don't Save, Discard, Close Without Saving...) by discard, "don't
-  /// save" or "close without saving".
-  static func discardVerbs(_ names: [String]) -> Set<String> {
-    let w = Set(names.flatMap { words($0) })
-    if !w.isDisjoint(with: ["replace", "overwrite", "remplacer", "ersetzen", "reemplazar", "überschreiben"]) {
-      return ["replace", "overwrite"]
+  /// save" or "close without saving". An OK, Yes or Continue does what its
+  /// dialog says.
+  static func discardVerbs(_ names: [String], dialog: String = "") -> Set<String> {
+    for text in [names.joined(separator: " "), dialog] {
+      let w = Set(words(visible(text)))
+      if !w.isDisjoint(with: ["replace", "replaces", "replaced", "replacing", "overwrite", "overwrites", "overwritten",
+                              "overwriting", "remplacer", "ersetzen", "reemplazar", "überschreiben"]) {
+        return ["replace", "overwrite"]
+      }
+      if !w.isDisjoint(with: ["revert", "reverts", "reverted", "reverting"]) { return ["revert"] }
+      if !w.isDisjoint(with: ["discard", "save", "saving"]) { break }
     }
-    if !w.isDisjoint(with: ["revert", "reverts"]) { return ["revert"] }
     return ["discard"]
   }
 
@@ -736,7 +854,7 @@ enum LiveIntent {
   }
 
   enum Decision: Equatable {
-    /// Eligible for the caller’s approval and focus checks.
+    /// Runs, once the caller's own focus checks hold.
     case run
     /// Refused: the task ends with `message` (`outcome` for diagnostics).
     case refuse(outcome: String, message: String)
@@ -747,7 +865,7 @@ enum LiveIntent {
   static let backgroundStop = Decision.refuse(
     outcome: "Background step", message: "Stopped. Background can’t do that step. Choose Drive in Live settings and ask again.")
 
-  /// Check eligibility before prompting. Only routine Returns skip the prompt.
+  /// The only answer to a line the gate asks about: Live never prompts.
   /// `parts`: the gate's structured causes (missing or empty: refused).
   /// `routine`: a Return Live classed as a search or media selection.
   /// `returnTarget`: a Return's class from a fresh read of its target (send
@@ -770,7 +888,7 @@ enum LiveIntent {
       field.formUnion(returnDialog.allSatisfy(\.isWhitespace) ? [.other]
         : classes(in: returnDialog).intersection([.payment, .credentials, .other, .discard]))
       // Return presses its default button: any number is money.
-      if numeric(returnDialog) { field.insert(.payment) }
+      if amount(returnDialog) { field.insert(.payment) }
       if foreignScript(returnDialog) { field.insert(.other) }
       if discardDialog(returnDialog) { field.insert(.discard) }
     }
@@ -778,19 +896,37 @@ enum LiveIntent {
       return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone)
     }
     if routine { return .run }
-    var classed: [(effects: Set<LiveEffect>, chord: Set<String>?, names: [String])] = []
+    // Return in a search or address field, with no dialog around it, when he
+    // asked to find, play or open something.
+    let finding = returnDialog == nil && asksToFind(request)
+    let found = finding && returnTarget == .send && searchField(returnNames)
+    var classed: [(effects: Set<LiveEffect>, chord: Set<String>?, names: [String], dialog: String)] = []
+    // A typed line break says nothing alone: with no part for what it
+    // presses, unclear.
+    if parts?.contains(where: { $0.kind == "multiline" }) == true,
+      parts?.contains(where: { ["target", "return_field", "focus_unknown", "return_review"].contains($0.kind) }) != true {
+      classed.append(([.unclear], nil, [], ""))
+    }
+    var searched = false
     for part in parts ?? [] {
-      let found = classify(part)
+      let own = classify(part)
       if part.kind == "focus_unknown", part.rule == "typed" {
         // Text whose only press is a space: typing, once a fresh read finds
         // a text input in focus (returnTarget send); unclear otherwise.
-        classed.append(returnTarget == .send ? ([], nil, []) : ([.unclear], nil, []))
-      } else if let returnTarget, found.effects == [.unclear] {
-        classed.append(([returnTarget], ["return"], []))
+        classed.append(returnTarget == .send ? ([], nil, [], "") : ([.unclear], nil, [], ""))
+      } else if let returnTarget, own.effects == [.unclear] {
+        if found { searched = true }
+        classed.append((found ? [] : [returnTarget], ["return"], [], ""))
+      } else if part.kind == "return_field", own.effects == [.send], part.in_dialog == false,
+        found || (finding && returnTarget == nil && searchField(part.names ?? [])) {
+        searched = true
       } else {
-        classed.append((found.effects, found.chord, part.names ?? []))
+        classed.append((own.effects, own.chord, part.names ?? [], part.dialog ?? ""))
       }
     }
+    // The score of a search's Return reads his own words ("search for how to
+    // send a parcel"), not the field.
+    if searched, classed.allSatisfy({ $0.effects.isEmpty || $0.effects == [.risk] }) { return .run }
     // A request that itself moves money ("Send Bob 500 dollars") is a payment.
     if requestMoney(request), classed.contains(where: { !$0.effects.isDisjoint(with: [.send, .payment]) }) {
       return .refuse(outcome: "Not asked: payment", message: LiveEffect.payment.notDone)
@@ -807,7 +943,7 @@ enum LiveIntent {
     let order: [LiveEffect] = [.payment, .credentials, .other, .risk, .unclear, .discard, .quit, .close, .delete,
                                .send]
     for effect in order {
-      for (effects, chord, names) in classed where effects.contains(effect) {
+      for (effects, chord, names, dialog) in classed where effects.contains(effect) {
         let ok: Bool
         switch effect {
         case .close, .quit:
@@ -815,7 +951,8 @@ enum LiveIntent {
             || (chord.map { named.contains($0) } ?? false)
         case .delete, .send: ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn)
         case .discard:
-          ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn, only: discardVerbs(names))
+          ok = asked(effect, in: request, front: front, apps: apps, saidIn: saidIn, 
+                     only: discardVerbs(names, dialog: dialog))
         case .payment, .credentials, .other, .risk, .unclear: ok = false
         }
         if !ok { return .refuse(outcome: "Not asked: \(effect.rawValue)", message: effect.notDone) }

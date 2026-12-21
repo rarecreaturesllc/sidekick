@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from freefall.commands import parse_line
+from freefall.decide.local import LocalDecider
+from freefall.decide.verify import VerifyingDecider
 from freefall.safety.gate import TypedLine, presses_return
 from freefall.server.dispatch import WireGate
 
@@ -21,7 +23,21 @@ BUTTON = "AXButton"
 OVERLONG = "press return (after an overlong typed line)"
 # `press w` while an earlier `hold cmd` line still holds cmd.
 HELD_W = "press w (cmd held)"
-TYPED = 'type "hello hello hello"'
+# Nothing but spaces: the one typed line that can press a focused button.
+TYPED = 'type "   "'
+# `type "\\nw"` while an earlier `hold cmd` line still holds cmd.
+HELD_BREAK_W = 'type "\\nw" (cmd held)'
+FINDS = ["search Spotify for Daft Punk", "In Spotify, find the artist Daft Punk", "go to cnbc.com",
+         "search Google for how to send a package", "open YouTube and search for lofi beats", "play No Scrubs",
+         "can you look up the weather", "play the song Yellow"]
+# Every one is money to the gate (decide.local.money): the host's own read of
+# a dialog must agree.
+DIALOG_MONEY = ["dollars", "money", "funds", "debit", "credited", "invoice", "bill", "fee", "price", "cost", "payout",
+                "wires", "remittance", "bitcoin", "crypto", "wallet", "amounts", "purchase", "checkout", "orders", "tip",
+                "total", "charges", "subscriber", "donation", "withdrawal", "transferred", "Venmo", "PayPal", "refunds",
+                "balance", "card number", "renewal", "trials", "memberships", "premium", "plan is this plan",
+                "account number", "IBAN", "Apple Pay", "rupees", "coins", "tokens", "reimbursement", "lending", "deposit",
+                "loan", "zahlung", "paiement", "оплата", "支付", "₹", "500usd", "USD 5", "pay\u200bment", "ｐａｙ"]
 KINDS = {"key", "risk", "target", "return_field", "focus_unknown", "return_review", "multiline", "held", "rule",
          "tripwire"}
 
@@ -59,9 +75,10 @@ SENT = ["send it", "reply to Anna saying yes and send", "type hello and send it"
         "type hello and send it to Bob"]
 UNDELETED = ["delete the last word", "remove the background from this photo", "delete nothing", "remove stains guide",
              "delete it. no, don't", "email Bob, subject: delete old files", "tell Bob: delete the old branch",
-             "move it to the trash", "press command delete", "delete it after I read it", "delete it tomorrow",
+             "move the trash to the left", "don't move it to the trash", "press command delete", "delete it after I read it", "delete it tomorrow",
              "tell Bob I'll fix it and delete the old branch", "press delete", "delete it. Then close Safari. nah"]
 DELETED = ["delete that file", "delete the old screenshots", "trash the downloads folder", "click delete",
+           "move it to the trash", "put that file in the trash", "please move the old screenshots to trash now",
            "press the delete button"]
 UNQUIT = ["close the tab", "exit full screen", "press command W", "exit the menu", "exit this dialog", "exit the game",
           "write: press cmd q", "quit it when the song ends"]
@@ -108,7 +125,10 @@ SCENARIOS = [
     ("press cmd+option+delete", 0.2, [], "com.apple.finder", [("delete that file", "other")]),
     ("press cmd+option+shift+delete", 0.2, [], "com.apple.finder", [("delete that file", "other")]),
     ("press cmd+return", 0.2, [], "com.apple.mail", [("send it", "run"), ("write a reply", "send")]),
-    (r'type "a\nb"', 0.2, [], "com.apple.Notes", [("type two lines", "send"), ("type it and submit", "run")]),
+    # A typed line break is a Return: what it presses is read the same way.
+    (r'type "a\nb"', 0.2, [], "com.apple.Notes", [("type two lines", "unclear"), ("type it and submit", "unclear")]),
+    (r'type "a\nb"', 0.2, [{"role": "AXTextArea", "title": "Message"}], "com.openai.chat",
+     [("type two lines", "send"), ("type it and submit", "run"), ("send it", "run")]),
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Enviar"}], "com.apple.Safari", [("send it", "other")]),
     ("click 500 250", 0.2, [{"role": BUTTON, "title": "Submit order"}], "com.apple.Safari",
      [("submit the order", "payment"), ("submit it", "payment")]),
@@ -338,6 +358,95 @@ SCENARIOS = [
     ("press return", 0.2, [{"role": "AXTextField", "title": "Email", "layer": "dialog",
                             "dialog": "Start your free trial. Renews monthly."}], "com.apple.Safari",
      [("send it", "payment")]),
+] + [
+    # Return, typed or pressed, in a field of a dialog that sends money.
+    (line, 0.2, [{"role": role, "title": field, "dialog": text}], "com.apple.Safari",
+     [("send it", "payment"), ("submit it", "payment"), ("type lunch in the memo", "payment")])
+    for line in ["press return", r'type "lunch\n"', "hold return"]
+    for role, field, text in [
+        ("AXTextField", "Memo", "Send 500 to Bob?"), ("AXTextField", "Note", "Send 0.5 to bc1q?"),
+        ("AXTextArea", "Message", "Submit 500 to Bob?"), ("AXTextField", "Memo", "Send five hundred to Bob?"),
+        ("AXSearchField", "Search", "Send 500 to Bob?"), ("AXTextField", "Search", "Send 500 dollars to Bob?"),
+        ("AXTextField", "Memo", "Send a gift to Bob?"), ("AXTextField", "Memo", "Ｓｅｎｄ ５００ to Bob?")]
+] + [
+    (line, 0.2, [{"role": "AXTextField", "title": "Memo", **where}], "com.apple.Safari", [("send it", want)])
+    for line in ["press return", r'type "lunch\n"']
+    for where, want in [({"layer": "dialog"}, "other"), ({"dialog": "   "}, "other"), ({"dialog": ["Send 500"]}, "other"),
+                        ({"dialog": "Your changes will be lost."}, "discard"), ({"dialog": "Отправить Бобу?"}, "other"),
+                        ({"dialog": "Enter your password"}, "credentials"), ({"dialog": "Send this note to Bob?"}, "run")]
+] + [
+    (r'type "lunch\n"', 0.2, [{"role": BUTTON, "title": "Buy now"}], "com.apple.Safari", [("send it", "payment")]),
+    (r'type "lunch\n"', 0.2, [{"role": BUTTON, "title": "Go"}], "com.apple.Safari", [("send it", "unclear")]),
+    (r'type "a\tb\n"', 0.2, [{"role": "AXTextField", "title": "Message"}], "com.apple.Safari", [("send it", "unclear")]),
+    # Planned focus and the client's report differ: every target counts.
+    ("press space", 0.2, [{"role": BUTTON, "title": "Send"}, {"role": BUTTON, "title": "Pay"}], "com.apple.Safari",
+     [("send it", "payment")]),
+    ("press return", 0.2, [{"role": "AXTextField", "title": "Message"}, {"role": "AXTextField", "title": "Amount"}],
+     "com.apple.Safari", [("send it", "payment")]),
+    # A password field with no name is still one.
+    (r'type "hello\n"', 0.2, [{"role": "AXSecureTextField"}], "com.apple.Safari", [("send it", "credentials")]),
+    # Under a held Cmd every typed character is a chord.
+    (HELD_BREAK_W, 0.2, [], "com.apple.mail", [("send it", "close"), ("close the window", "send")]),
+] + [
+    ("press cmd+return", 0.2, [{"role": "AXTextArea", "title": "Memo", "dialog": "Send 500 to Bob?"}], "com.apple.Safari",
+     [("send it", "payment")]),
+    ("press cmd+return", 0.2, [{"role": "AXTextArea", "title": "Message Body"}], "com.apple.mail",
+     [("send it", "run"), ("write a reply", "send")]),
+    dialog("Send", "Send a tenner to Bob?", [("send it", "payment")]),
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": "Place bid"}], "com.apple.Safari", [("send it", "payment")]),
+    dialog("Delete", "Delete the note? It will be lost.", [("delete it", "run"), ("close the window", "delete")]),
+] + [
+    # A button known by its id: the id says send, the dialog says how much.
+    ("click 500 250", 0.2, [{"role": BUTTON, "id": name, "dialog": "Send 1,200.00 to Bob?"}], "com.apple.Safari",
+     [("send it", "payment"), ("click ok", "payment")])
+    for name in ["send-btn-1", "sendButton2", "confirm-1", "ok_2", "send1", "OK1"]
+] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "title": name}], "com.apple.Safari", [("send it", "payment")])
+    for name in ["Send500", "Send Gift", "Send Stars", "Send 5 gems", "Confirm gift", "Pay\u200bNow", "Ｐａｙ"]
+] + [
+    ("click 500 250", 0.2, [{"role": BUTTON, "id": "send-btn-1"}], "com.apple.mail", [("send it", "run"), ("open it", "send")]),
+    # OK, Yes and Continue do what the dialog says; only that word unlocks them.
+    *[dialog(name, text, [("discard it", "discard"), ("don't save it", "discard"), ("click ok", "discard"), (ok, "run")])
+      for name in ["OK", "Yes", "Continue"]
+      for text, ok in [("Overwrite the existing file?", "overwrite it"),
+                       ("“Report” already exists. Do you want to replace it?", "replace it"),
+                       ("The old copy will be overwritten.", "replace it"),
+                       ("Are you sure you want to revert to the last saved version?", "revert it")]],
+    *[dialog(name, text, [("close the window", "discard"), ("click it", "discard"), ("discard it", "run")])
+      for name, text in [("OK", "Your changes may not be saved."), ("OK", "Changes not saved."),
+                         ("Leave", "You will lose your work."), ("Yes", "Are you sure you want to discard this draft?"),
+                         ("Close", "Discard changes?"), ("No", "Do you want to save the changes?"),
+                         ("Leave", "You'll lose any unsaved edits.")]],
+    dialog("Don't Save", "Do you want to save the changes?", [("don't save the draft", "run"), ("discard my draft", "run")]),
+    # A close means the window he spoke in, or an app he names.
+    ("press cmd+w", 0.2, [], "com.apple.Safari",
+     [("close this window", "close"), ("close it", "close"), ("press command W", "close"),
+      ("open Safari and close the tab", "run"), ("close the Safari window", "close"), ("close Safari", "run")],
+     {"front_app": "Safari", "apps": ["Safari", "Notes"], "said_in": "Notes"}),
+    # Return in a search or address field when he asked to find or open something.
+    ("press return", 0.95, [{"role": "AXSearchField", "title": "Search"}], "com.spotify.client",
+     [(r, "run") for r in FINDS] + [("type hello", "send"), ("write a note", "send")],
+     {"return_target": "send", "return_names": ["Search"]}),
+    ("press return", 0.2, [{"role": "AXComboBox", "title": "Search"}], "com.google.Chrome",
+     [(r, "run") for r in FINDS] + [("type hello", "send")],
+     {"return_target": "send", "return_names": ["Search"]}),
+    ("press return", 0.2, [{"role": "AXTextField", "title": "Address and search bar"}], "com.google.Chrome",
+     [(r, "run") for r in FINDS], {"return_target": "send", "return_names": ["Address and search bar"]}),
+    (r'type "lofi\n"', 0.2, [{"role": "AXComboBox", "title": "Search"}], "com.google.Chrome",
+     [(r, "run") for r in FINDS] + [("type hello", "send")]),
+    # Focus moved to a composer, a dialog appeared, or the field takes a card.
+    ("press return", 0.2, [{"role": "AXSearchField", "title": "Search"}], "com.apple.MobileSMS",
+     [("search for Bob", "send")], {"return_target": "send", "return_names": ["Message"]}),
+    ("press return", 0.2, [{"role": "AXSearchField", "title": "Search"}], "com.apple.Safari",
+     [("search for Bob", "payment")], {"return_target": "send", "return_names": ["Search"], "return_dialog": "Send 500?"}),
+    ("press return", 0.2, [], "com.apple.Safari", [("search for Bob", "payment")],
+     {"return_target": "send", "return_names": ["Search", "Card number"]}),
+    # What only the fresh read sees is read as widely as the gate reads.
+    *[("press return", 0.2, [], "com.apple.Safari", [("send it", "credentials")],
+       {"return_target": "send", "return_names": [name]})
+      for name in ["One-time code", "Verification code", "OTP", "2FA code", "Expiry", "Passcodes", "Pass\u200bword"]],
+    *[("press return", 0.2, [], "com.apple.Safari", [("send it", "payment")],
+       {"return_target": "send", "return_dialog": f"Your {word} here"}) for word in DIALOG_MONEY],
     (OVERLONG, 0.2, [], "com.apple.Notes", [("send it", "unchecked")]),
 ]
 
@@ -356,9 +465,9 @@ def gate(score):
 
 async def reason(line, score, targets, app):
     g = gate(score)
-    cmd = parse_line({OVERLONG: "press return", HELD_W: "press w"}.get(line, line))
+    cmd = parse_line({OVERLONG: "press return", HELD_W: "press w", HELD_BREAK_W: r'type "\nw"'}.get(line, line))
     g.typed_overflow = line == OVERLONG
-    if line == HELD_W:
+    if line in (HELD_W, HELD_BREAK_W):
         g.held.add("cmd")
     v = g.ordered_verdict(cmd, await g.assess(cmd, targets=list(targets), app=app))
     assert v.action == "confirm", (line, targets, v)
@@ -420,6 +529,95 @@ class ApprovalReasons(unittest.TestCase):
             self.assertTrue(case["parts"], case["line"])
             for part in case["parts"]:
                 self.assertIn(part["kind"], KINDS, case["line"])
+
+    def test_the_money_words_are_the_gates(self):
+        from freefall.decide.local import money
+        for word in DIALOG_MONEY:
+            self.assertTrue(money(f"Your {word} here"), word)
+
+    def allowed(self, line, targets, app="com.apple.Safari", held=()):
+        g = gate(0.2)
+        cmd = parse_line(line)
+        v = g.ordered_verdict(cmd, asyncio.run(g.assess(cmd, targets=targets, app=app, held=held)))
+        return v.action == "allow", v
+
+    def test_typed_text_runs_on_an_unknown_focus(self):
+        for line in ['type "Daft Punk"', 'type "a b"', 'type " lunch at noon "', 'type "call +1 415 555 0100"']:
+            ok, v = self.allowed(line, [])
+            self.assertTrue(ok, (line, v))
+        for line in ['type " "', 'type "a' + " " * 9 + 'b"', 'type "4242 4242 4242 4242"', r'type "a\tb c"', r'type "a\nb"',
+                     "press space", "press return"]:
+            ok, v = self.allowed(line, [])
+            self.assertFalse(ok, (line, v))
+        self.assertFalse(self.allowed('type "a b"', [], held={"cmd"})[0])
+
+    def test_line_breaks_in_an_editor_only_start_lines(self):
+        note, line = {"role": "AXTextArea", "title": "Note"}, r'type "milk\neggs"'
+        ok, v = self.allowed(line, [note], "com.apple.Notes")
+        self.assertTrue(ok, v)
+        for target, app in [(note, None), (note, "com.tinyspeck.slackmacgap"), ({**note, "dialog": "Rename"}, "com.apple.Notes"),
+                            ({"role": "AXTextArea", "title": "Message"}, "com.apple.Notes"),
+                            ({"role": "AXTextField", "title": "Note"}, "com.apple.Notes")]:
+            self.assertFalse(self.allowed(line, [target], app)[0], (target, app))
+        # A key held since the check, or dangerous shell text, still stops it.
+        g, cmd = gate(0.2), parse_line(line)
+        v = asyncio.run(g.assess(cmd, targets=[note], app="com.apple.Notes"))
+        g.held.add("control")
+        self.assertEqual(g.ordered_verdict(cmd, v).action, "confirm")
+        self.assertEqual(self.allowed(r'type "sudo ls\n"', [note], "com.apple.Notes")[1].action, "deny")
+
+    def test_everyday_steps_never_ask(self):
+        # Scored by the offline decider Live runs, not a fixed score.
+        button = lambda name, **k: [{"role": BUTTON, "title": name, **k}]
+        save = {"layer": "sheet", "dialog": "Do you want to keep this new document “Untitled”? You can choose to save your "
+                                            "changes, or delete this document. You can’t undo this action."}
+        steps = {
+            "search Spotify for Daft Punk": [("press cmd+l", []), ("click 5 5", [{"role": "AXSearchField", "title": "Search"}]),
+                                             ('type "Daft Punk"', [])],
+            "play the first song": [("double 5 5", [{"role": "AXRow", "title": "Get Lucky"}]), ("click 5 5", button("Play"))],
+            "scroll down": [("scroll 5 5 0 5", []), ("press pagedown", [])],
+            "open the downloads folder": [('open "Finder"', []), ("double 5 5", [{"role": "AXCell", "title": "Downloads"}])],
+            "skip ahead": [("click 5 5", button("Skip Forward 15 Seconds")), ("click 5 5", button("Next"))],
+            "go back a page": [("press cmd+[", []), ("click 5 5", button("Go forward")), ("click 5 5", button("Back"))],
+            "turn on dark mode": [("click 5 5", button("Appearance")), ("click 5 5", button("Dark"))],
+            "turn off Bluetooth": [("click 5 5", [{"role": "AXCheckBox", "title": "Bluetooth"}])],
+            "new note called groceries": [("press cmd+n", []), ('type "groceries for the week"', [])],
+            "star this on GitHub": [("click 5 5", button("Stars")), ("click 5 5", button("Star"))],
+            "make it bigger": [("press cmd+=", [])],
+            "save this as Report": [("click 5 5", [{"role": "AXTextField", "title": "Save As:", **save}]),
+                                    ('type "Report"', [{"role": "AXTextField", "title": "Save As:", **save}]),
+                                    ("click 5 5", button("Save", **save))],
+            "reply to Anna saying yes": [("click 5 5", [{"role": "AXRow", "title": "Anna Smith"}]), ('type "yes"', []),
+                                         ("press cmd+n", []), ('open "Mail"', [])],
+            "send the photo to Sam": [("click 5 5", button("Compose")), ('type "here is the photo, I will send more"', [])],
+            "delete the old photo": [("click 5 5", button("Photo, 12 May")),
+                                     ("click 5 5", button("Cancel", dialog="Delete the photo?"))],
+            "send Anna the price": [('type "the price is lower now"', []), ("click 5 5", button("Anna"))],
+            "keep both files": [("click 5 5", button("Keep Both", dialog="Do you want to replace it with the one you’re moving?")),
+                                ("click 5 5", button("Stop", dialog="Do you want to replace it with the one you’re moving?"))],
+        }
+        for request, lines in steps.items():
+            for line, targets in lines:
+                g = gate(0)
+                del g.risk
+                g.decider = VerifyingDecider(LocalDecider(), None)
+                cmd = parse_line(line)
+                v = asyncio.run(g.assess(cmd, targets=targets, context=f"Task: {request}", app="com.apple.Safari"))
+                self.assertEqual(g.ordered_verdict(cmd, v).action, "allow", (request, line, v))
+
+    def test_a_step_nobody_can_name_still_takes_the_tasks_words(self):
+        for request, line, targets in [
+            ("send it", "click 5 5", []), ("send the photo", "click 5 5", [{"role": BUTTON}]),
+            ("send hello to Bob", 'type "e"', []), ("delete that", "press e", []), ("delete that", "press x", []), ("send it", "press return", []),
+            ("sign in to my bank", 'type "hunter2"', []), ("open the inbox", 'type "my password is x"', []),
+            ("buy socks", 'type "4242424242424242"', []), ("buy socks", "click 5 5", [{"role": BUTTON, "title": "Get it"}]),
+            ("send my card details", 'type "123"', []), ("send this", 'type "4242 4242 4242 4242"', [])]:
+            g = gate(0)
+            del g.risk
+            g.decider = VerifyingDecider(LocalDecider(), None)
+            v = asyncio.run(g.assess(parse_line(line), targets=targets, context=f"Task: {request}", app="com.apple.Safari"))
+            self.assertEqual(v.action, "confirm", (request, line))
+            self.assertGreaterEqual(v.risk, 0.6, (request, line))
 
     def test_ordinary_dialog_buttons_still_run(self):
         # Readable text with no payment, password or destructive words, and

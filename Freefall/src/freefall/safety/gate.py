@@ -75,8 +75,8 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import (BACKS_OUT, DISCARD_DIALOG, NUMBER, LocalDecider, foreign, normalize, part_flags,
-                            readings, risky)
+from ..decide.local import (BACKS_OUT, SAVES, LocalDecider, amount, foreign, loses_work, money, normalize, part_flags,
+                            pays_or_signs_in, readings, risky)
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -618,6 +618,7 @@ UNREAD_BACKS_OUT = re.compile(
     re.I,
 )
 CLOSE_REASON = "quits or closes"
+MULTILINE_REASON = "multiline text presses Return"
 
 
 # $'...' as bash reads it (ANSI-C quoting). One linear scan per string, no
@@ -1404,6 +1405,22 @@ def typed_spaces_only(cmd: Command) -> bool:
     return " " in text and not has_line_break(text) and leaves_field_at(text) < 0
 
 
+# A run of spaces longer than this can fill one of the client's key events
+# with nothing but spaces, which presses a focused button; a card number is
+# never typed at a focus nobody can name.
+_SPACE_RUN = re.compile(r"\s{9,}")
+_CARD_NUMBER = re.compile(r"(?:\d[ -]?){12}\d")
+
+
+def typed_text(cmd: Command) -> bool:
+    """A typed line whose spaces cannot press a focused button: the client
+    posts it as text, each key event with a character that is not a space."""
+    if not typed_spaces_only(cmd):
+        return False
+    text = cmd.args["text"]
+    return bool(text.strip()) and not _SPACE_RUN.search(text) and not _CARD_NUMBER.search(text)
+
+
 def _tab_then_press(text: str) -> bool:
     i = leaves_field_at(text)
     return i >= 0 and (" " in text[i:] or has_line_break(text[i:]))
@@ -1486,6 +1503,8 @@ WINDOWS_SAFE_COMBOS = [{"control", key} for key in ("l", "t", "f", "c", "a", "z"
     {"control", "shift", "tab"},
     {"control", "shift", "t"},
 ]
+# With Cmd alone: new, search, open, save, copy, paste, bold, settings, tabs.
+PLAIN_SHORTCUT_KEYS = frozenset("nkgosbiuvxcfatz,0123456789")
 CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type", "open"}
 # Element commands are gated like the pixel commands they replace: `press #N`
 # like a click (always risk-checked, with the element's role and name in the
@@ -1616,6 +1635,7 @@ class Verdict:
     decision_ms: float | None = None
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
+    newlines: bool = False  # allowed line breaks: each only starts a new line in an editor
     # What a confirm is about, structured for a host that answers without a
     # prompt (Sidekick): one dict per cause, `kind` first. `reason` is the
     # human wording for traces. A confirm with no parts is refused there.
@@ -1798,17 +1818,17 @@ class SafetyGate:
             v = self.text_rules(text)
             if v is not None:
                 return v
-            if has_line_break(text):
-                # Typing this presses Return mid-text in whatever app has focus.
-                return Verdict("confirm", "multiline text presses Return", parts=({"kind": "multiline"},))
             mods = self.held_keys(held) & CHORD_MODIFIERS
             if mods:
                 # Under a held Cmd, Control or Option each typed character is
                 # a chord: `hold cmd`, `hold shift`, `type "d"` is Cmd+Shift+D.
-                for ch in text:
-                    v = self._combo(self.held_keys(held) | {typed_key(ch)})
-                    if v is not None:
-                        return v
+                # Every one is named: `type "\nw"` sends and closes.
+                found = [v for ch in dict.fromkeys(text) if (v := self._combo(self.held_keys(held) | {typed_key(ch)}))]
+                if found:
+                    return Verdict("confirm", found[0].reason, parts=tuple(p for v in found for p in v.parts))
+            if has_line_break(text):
+                # Typing this presses Return mid-text in whatever app has focus.
+                return Verdict("confirm", MULTILINE_REASON, parts=({"kind": "multiline"},))
         keys = self.keys_down(cmd, held)
         if keys and (cmd.verb == "press" or not cmd.args.get("modifier") or keys - MODIFIER_KEYS):
             # A combo fires once a non-modifier key is down with it: holding
@@ -1860,25 +1880,32 @@ class SafetyGate:
         help "Move to Trash", a Submit button); or a button in a dialog whose
         title or text is risky (OK under "Delete Report 12?"), unless the
         button backs out (Cancel, No)."""
-        part = SafetyGate.floor_part(cmd, under, targets)
-        return part["text"] if part else ""
+        parts = SafetyGate.floor_parts(cmd, under, targets)
+        return parts[0]["text"] if parts else ""
 
     @staticmethod
-    def floor_part(cmd: Command, under: str = "", targets: Sequence[dict] = ()) -> dict | None:
-        """`floor` as a structured part: the target's role, every name it
+    def floor_parts(cmd: Command, under: str = "", targets: Sequence[dict] = ()) -> list[dict]:
+        """`floor` as structured parts, one for every target that asks (the
+        planned focus and the client's report can differ): the target's role, every name it
         goes by (title, label, placeholder, help, id; 500 characters each),
         the full text of the dialog or sheet it sits in (2000), and whether
         it sits in one whose text could not be read. `text` is the reason.
         A button in a dialog always carries the dialog, whatever its name."""
+        out = []
+        # Whether the line presses what has focus; a click on a text field, or
+        # one line typed into it, only edits it.
+        presses = is_focus_key(cmd) or cmd.verb in TEXT_VERBS and (
+            has_line_break(cmd.args["text"]) or _tab_then_press(cmd.args["text"]))
         if under:
             flags = part_flags([under], "", False)
             if risky(under, target=True) or any(flags.values()):
-                return {"kind": "target", "role": "", "names": [under[:NAME_CAP]], "dialog": "", "in_dialog": False,
-                        "unreadable": False, **flags, "text": f"target is {under}"}
+                out.append({"kind": "target", "role": "", "names": [under[:NAME_CAP]], "dialog": "",
+                            "in_dialog": False, "unreadable": False, **flags, "text": f"target is {under}"})
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
             dialog = element_dialog(el)
-            layered = el.get("layer") in ("sheet", "dialog")
+            # A dialog the report names but whose text is blank or not text is unread.
+            layered = el.get("layer") in ("sheet", "dialog") or bool(el.get("dialog")) and not dialog
             name = element_name(el)
             shown = [v.strip() for k in ("title", "label", "placeholder", "help")
                      if isinstance(v := el.get(k), str) and v.strip()]
@@ -1892,6 +1919,8 @@ class SafetyGate:
             own = part_flags(names, "", field, shown)
             around = part_flags([], dialog, False)
             flags = merged_flags(names, dialog, field, shown)
+            if "secure" in f"{el.get('role') or ''} {el.get('subrole') or ''}".lower():
+                own["credentials"] = flags["credentials"] = True  # a password field, whatever its name
             # Flags read the full names; a name cut at NAME_CAP still carries them.
             part = {"kind": "target", "role": element_role(el), "names": [n[:NAME_CAP] for n in names],
                     "dialog": dialog[:DIALOG_CAP], "in_dialog": bool(dialog) or layered, "unreadable": unreadable,
@@ -1900,17 +1929,62 @@ class SafetyGate:
                      else " in a dialog whose text could not be read" if layered else "")
             part["text"] = f"target is {element_describe(el)}{where}"
             if any(risky(n, target=True) for n in names) or any(own.values()):
-                return part
-            if flags["discard"]:
-                return part  # work lost under "unsaved changes" text, whatever the button
+                out.append(part)
+                continue
+            edits = field and not presses
+            if flags["discard"] and not edits:
+                out.append(part)  # work lost under "unsaved changes" text, whatever the button
+                continue
             sends = part_flags(names, dialog, False, shown)  # an amount under a send or confirm button
-            if dialog and (risky(dialog, target=True) or sends["money"] or around["credentials"]
+            # Save under "save your changes, or delete this document" keeps it.
+            harmless = edits or SAVES.match(name) and loses_work(dialog)
+            if dialog and (risky(dialog, target=True) and not harmless or sends["money"] or around["credentials"]
                            or around["destructive"]) and not BACKS_OUT.match(name):
-                return part
-            if unreadable and not UNREAD_BACKS_OUT.match(name):
+                out.append(part)
+            elif unreadable and not UNREAD_BACKS_OUT.match(name):
                 # Any button but one that backs out, over text nobody could read.
-                return part
-        return None
+                out.append(part)
+        return out
+
+    @staticmethod
+    def return_part(el: dict) -> dict:
+        """The structured part of a Return (pressed, or a typed line break)
+        in the text input `el`: in a dialog it presses the default button, so
+        any amount in the text is money and "unsaved changes" a discard."""
+        dialog = element_dialog(el)
+        layered = bool(dialog) or el.get("layer") in ("sheet", "dialog") or bool(el.get("dialog"))
+        part = {"kind": "return_field", "role": element_role(el),
+                "names": [n[:NAME_CAP] for n in element_names(el)],
+                "dialog": dialog[:DIALOG_CAP], "in_dialog": layered,
+                "unreadable": layered and (not dialog or len(dialog) >= DIALOG_CAP) or foreign(dialog),
+                **merged_flags(element_names(el), dialog, True)}
+        part["money"] = part["money"] or amount(dialog)
+        part["discard"] = part["discard"] or loses_work(dialog)
+        return part
+
+    def starts_new_lines(self, cmd: Command, targets: Sequence[dict], held: Iterable[str], app: str | None) -> bool:
+        """Every line break of this typed line only starts a new line: the
+        same rule as a plain Return in an editor's text area (assess)."""
+        els = self._elements(cmd, targets)
+        return (bool(els) and self.platform == "macos" and leaves_field_at(cmd.args["text"]) < 0
+                and self.held_keys(held) <= {"shift"} and not self.mouse_held(held)
+                and all(editor_text_area(el, app) and not element_dialog(el) for el in els))
+
+    def pressed_parts(self, cmd: Command, under: str, targets: Sequence[dict]) -> tuple:
+        """Every cause of the target and the text field a Return lands on."""
+        fields = [el for el in self._elements(cmd, targets) if str(el.get("role") or "") in TEXT_INPUT_ROLES]
+        return (*({k: v for k, v in p.items() if k != "text"} for p in self.floor_parts(cmd, under, targets)),
+                *(self.return_part(el) for el in fields))
+
+    def line_break_parts(self, cmd: Command, under: str, targets: Sequence[dict]) -> tuple:
+        """What a typed line break presses, read as closely as Return: every
+        cause of the target and the field, or an unknown focus."""
+        parts, els = [*self.pressed_parts(cmd, under, targets)], self._elements(cmd, targets)
+        if not parts and els:
+            parts.append({"kind": "return_review"})
+        if not els and not under or _tab_then_press(cmd.args["text"]):
+            parts.append({"kind": "focus_unknown"})
+        return tuple(parts)
 
     @staticmethod
     def fast_field(el: object) -> bool:
@@ -1940,8 +2014,33 @@ class SafetyGate:
         what = element_describe(el)
         return f"focuses {what}" if cmd.verb == "el_press" else f"one line into {what}"
 
+    def local_text(self, cmd: Command, text: str, under: str, targets: Sequence[dict], held: Iterable[str]) -> str:
+        """What the keyword heuristic scores for this line. The task's words
+        ("reply to Anna") only for a line whose target nobody can name, for
+        Return and Space, and for every line of a task that pays or signs in.
+        A named element is read by the floor, its dialog included; a plain
+        typed line, opening an app and an ordinary shortcut cannot send,
+        delete or pay."""
+        if is_focus_key(cmd) or pays_or_signs_in(text):
+            return text
+        if cmd.verb in TEXT_VERBS:
+            typed = cmd.args["text"]
+            digits = len(re.findall(r"\d", typed))
+            plain = plain_line(typed) and len(typed.strip()) > 1 and not self.held_keys(held) - {"shift"}
+            return "type" if plain and digits < (3 if money(text) else 13) else text
+        if cmd.verb == "open":
+            return cmd.raw
+        if cmd.verb == "press":
+            keys = self.keys_down(cmd, held)
+            return cmd.raw if "cmd" in keys and keys - {"cmd"} <= PLAIN_SHORTCUT_KEYS else text
+        els = self._elements(cmd, targets)
+        if els and all(element_names(el) for el in els):
+            return f"{cmd.verb} " + ", ".join(element_describe(el) for el in els)
+        return f"{cmd.verb} {under}" if under else text
+
     async def risk(
-        self, cmd: Command, frame: Frame | None, context: str, under: str = "", targets: Sequence[dict] = ()
+        self, cmd: Command, frame: Frame | None, context: str, under: str = "", targets: Sequence[dict] = (),
+        held: Iterable[str] = (),
     ) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
         # The element's role and name come from the target app: their own
@@ -1954,7 +2053,7 @@ class SafetyGate:
         t0 = time.perf_counter()
         answers = None
         backend = ""
-        if self.decider is not None:
+        if self.decider is not None and not getattr(self.decider, "local_risk", False):
             try:
                 # asyncio.timeout, not wait_for: a turn the brain cancels must
                 # stay cancelled on Python 3.11 (tests/test_no_wait_for.py).
@@ -1981,10 +2080,10 @@ class SafetyGate:
             if score is None or not getattr(self.decider, "text_only", False):
                 ms = (time.perf_counter() - t0) * 1000
                 return score, ms, backend
-        # The keyword heuristic cannot see the screen. With an element it
+        # The keyword heuristic cannot see the screen. With a named element it
         # knows what is pressed or typed into (button "Send"), so the
         # action alone decides and "send Bob the report" does not make
-        # every element step ask. A pixel click, `press return` or plain
+        # every element step ask (local_text). A pixel click, `press return` or plain
         # typing says nothing about its target: then the task decides,
         # so a click that may hit Send or Pay in a send/pay task asks.
         # Space and Return keep the task too even with a known focus:
@@ -1992,7 +2091,7 @@ class SafetyGate:
         # A text-only decider cannot see a pixel target either (it scored
         # `click 812 640` in "reply to Bob" 0.03), so it never scores below this.
         decided = score if answers is not None else None
-        answers = await self.fallback.decide([question], text=text if not what or is_focus_key(cmd) else action)
+        answers = await self.fallback.decide([question], text=self.local_text(cmd, text, under, targets, held))
         backend = backend or "local"
         ms = (time.perf_counter() - t0) * 1000
         a = risk_answer(answers, question.name)
@@ -2031,21 +2130,33 @@ class SafetyGate:
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
+        newlines = False
+        if v is not None and v.reason == MULTILINE_REASON:
+            newlines = self.starts_new_lines(cmd, targets, held, app)
+            if not newlines:
+                v.parts += self.line_break_parts(cmd, under, targets)
+                return v
+            v = None
+        if v is not None and presses_return(cmd) and any(p.get("rule") == "sends" for p in v.parts):
+            # Cmd+Return in a dialog's field sends what the dialog says.
+            v.parts += self.pressed_parts(cmd, under, targets)
+            return v
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
-            score, ms, backend = await self.risk(cmd, frame, context, under, targets)
-            target = self.floor_part(cmd, under, targets)
-            floor = target["text"] if target else ""
-            part = {k: v for k, v in target.items() if k != "text"} if target else None
-            if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
-                floor, part = "the focused element is unknown", {"kind": "focus_unknown"}
+            score, ms, backend = await self.risk(cmd, frame, context, under, targets, held)
+            found = self.floor_parts(cmd, under, targets)
+            floor = found[0]["text"] if found else ""
+            parts = [{k: v for k, v in p.items() if k != "text"} for p in found]
+            text = typed_text(cmd) and not self.held_keys(held) & CHORD_MODIFIERS
+            if not floor and not text and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
+                floor, parts = "the focused element is unknown", [{"kind": "focus_unknown"}]
                 if typed_spaces_only(cmd):
                     # Text whose only press is a space: into a text input it
                     # is text. A host may check the focus afresh.
-                    part["rule"] = "typed"
-            if not floor and presses_return(cmd):
+                    parts[0]["rule"] = "typed"
+            if presses_return(cmd):
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
                 # it run (dev #353). It asks like unknown focus does, unless
@@ -2054,33 +2165,29 @@ class SafetyGate:
                 # an editor app the client named.
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
                 editor = app if plain and self.platform == "macos" else None
-                field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
-                if field is not None:
+                # Any text input in a dialog too, a search field included. The
+                # target's own part stays: every cause must be allowed.
+                fields = [el for el in self._elements(cmd, targets) if return_may_send(el, editor)
+                          or str(el.get("role") or "") in TEXT_INPUT_ROLES and (
+                              el.get("dialog") or el.get("layer") in ("sheet", "dialog"))]
+                if fields:
                     # Worded so the confirmation names it (dispatch.ask).
-                    floor = f"the focused element is {element_describe(field)}, where Return may send"
-                    dialog = element_dialog(field)
-                    layered = bool(dialog) or field.get("layer") in ("sheet", "dialog")
-                    part = {"kind": "return_field", "role": element_role(field),
-                            "names": [n[:NAME_CAP] for n in element_names(field)],
-                            "dialog": dialog[:DIALOG_CAP], "in_dialog": layered,
-                            "unreadable": layered and (not dialog or len(dialog) >= DIALOG_CAP) or foreign(dialog),
-                            **merged_flags(element_names(field), dialog, True)}
-                    # Return presses the dialog's default button: any amount
-                    # in its text is money, "unsaved changes" a discard.
-                    part["money"] = part["money"] or bool(NUMBER.search(dialog))
-                    part["discard"] = part["discard"] or bool(DISCARD_DIALOG.search(dialog))
-                elif self.live and self.platform == "macos":
+                    floor = floor or f"the focused element is {element_describe(fields[0])}, where Return may send"
+                    parts += [self.return_part(el) for el in fields]
+                elif not floor and self.live and self.platform == "macos":
                     # A role, name or identifier cannot prove native ownership.
                     # Only the existing editor newline exemption survives here.
                     # A *missing* focus has its own floor above and may instead
                     # qualify for the client's scoped, fresh AX check.
                     if not (targets and cmd.verb == "press" and plain and not self.mouse_held(held)
                             and all(editor_text_area(el, editor) and not element_dialog(el) for el in targets)):
-                        floor, part = "Return target needs review", {"kind": "return_review"}
-            if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
+                        floor, parts = "Return target needs review", [{"kind": "return_review"}]
+            if cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]) and not any(
+                    p["kind"] == "focus_unknown" for p in parts):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
-                floor, part = "the focused element is unknown", {"kind": "focus_unknown"}
+                floor = floor or "the focused element is unknown"
+                parts.append({"kind": "focus_unknown"})
             risk_part = {"kind": "risk", "score": score}
             if score is None:
                 # No usable score (a broken decider, see risk()): ask rather
@@ -2097,12 +2204,12 @@ class SafetyGate:
                 # classes the line by its target.
                 high = score >= self.threshold
                 reason = f"{floor}; risk {score:.2f} >= {self.threshold}" if high else floor
-                v = Verdict("confirm", reason, score, ms, backend, parts=(part, risk_part) if high else (part,))
+                v = Verdict("confirm", reason, score, ms, backend, parts=(*parts, risk_part) if high else tuple(parts))
             elif score >= self.threshold:
                 v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend,
                             parts=(risk_part,))
             else:
-                v = Verdict("allow", "", score, ms, backend)
+                v = Verdict("allow", "", score, ms, backend, newlines=newlines)
         return v or Verdict("allow")
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
@@ -2117,6 +2224,12 @@ class SafetyGate:
         # only quit and close shortcuts ask; deny rules still hold.
         if v.action == "allow":
             again = self.rule_check(cmd)
+            if again is not None and again.reason == MULTILINE_REASON:
+                # Checked in assess, for the keys held then.
+                if v.newlines and self.held_keys() <= {"shift"} and not self.mouse_held():
+                    again = None
+                else:
+                    again.parts += ({"kind": "focus_unknown"},)
             if again is not None and again.action != "allow":
                 v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend, parts=again.parts)
         line = self.line_check(cmd)

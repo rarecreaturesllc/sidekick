@@ -20,6 +20,8 @@ VERIFIED = frozenset({"step_done"})
 
 
 class VerifyingDecider:
+    local_risk = True  # the risk question goes to `local`
+
     def __init__(self, local, verifier):
         self.local, self.verifier = local, verifier
         self.name = f"local+verify:{getattr(verifier, 'name', 'verifier')}"
