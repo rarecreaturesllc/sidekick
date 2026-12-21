@@ -522,6 +522,28 @@ private func check(_ ok: Bool, _ reason: String) throws {
       try check(executed == (uncertain ? [] : [.browser(.address)]) &&
         engine.record.steps[1].state == (uncertain ? .inconclusive : .verified), "Unexpected replay or grant mismatch")
     }
+    // The message names the step that failed, not only that something did.
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let gated = try LiveObjective(title: "Gated", original: "Check, then act", startsAt: now,
+      endsAt: now.addingTimeInterval(300), restrictions: [], applications: [safari], allowSystem: false,
+      steps: [.init(kind: .observeApp, text: "running", app: safari, seconds: 5),
+              .init(kind: .observeWindow, text: "Projects", app: safari, seconds: 5, dependsOn: [0]),
+              .init(kind: .action, text: "scroll down", app: safari, dependsOn: [1])]).validated(now: now)
+    var clock = now, acted = false
+    var services = isolatedServices(now)
+    services.now = { clock }
+    services.sleep = { clock.addTimeInterval($0) }
+    services.observe = { $0.kind == .observeApp }
+    services.execute = { _, _ in
+      acted = true
+      return LiveNativeResult(status: .verified, message: "", bundleID: safari, contextMS: 0, dispatchMS: 0, verifyMS: 0)
+    }
+    let engine = LiveObjectiveEngine(record: LiveLedger(gated, now: now), services: services, root: folder)
+    let message = try await engine.run()
+    try check(!acted && engine.record.steps.map(\.state) == [.verified, .blocked, .blocked] &&
+      engine.record.status == .incomplete && clock == now.addingTimeInterval(5) &&
+      message.contains("Step 2 · Condition has not been verified."), "Unclear partial result: " + message)
     print("Resume focus, waiting, priority, dependencies, exact app grants, compound progress and no replay passed.")
   }
 
