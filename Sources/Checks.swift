@@ -66,7 +66,7 @@ extension App {
     session.prepared = true
     session.inputReady = true
     for page in Page.allCases {
-      if page == .live || page == .diagnostics { continue } // ImageRenderer cannot render AppKit scroll views.
+      if page != .home && page != .companion { continue } // ImageRenderer cannot render AppKit scroll views.
       navigation.page = page
       let dashboard = Dashboard(
         session: session, history: sample, navigation: navigation, updates: nil, live: live
@@ -106,7 +106,7 @@ extension App {
     session.shortcut = false
     session.shortcutIssue = "Control–Option–Space is unavailable. Choose another shortcut."
     session.binding = .controlOptionSpace
-    for page in [Page.home, .settings] {
+    for page in [Page.home] {
       navigation.page = page
       let dashboard = Dashboard(
         session: session, history: sample, navigation: navigation, updates: nil, live: live)

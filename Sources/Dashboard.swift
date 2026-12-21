@@ -43,27 +43,16 @@ struct Dashboard: View {
       Group {
         switch navigation.page {
         case .home: Home(session: session)
-        case .live:
-          ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-              heading("Live settings")
-              LiveSettings(controller: live)
-            }.frame(width: 374, alignment: .leading).padding(.bottom, 26)
-          }
-        case .companion:
-          VStack(alignment: .leading, spacing: 18) {
-              heading("Companion")
-              CompanionFace().frame(width: 122, height: 122).frame(maxWidth: .infinity)
-              CompanionSettings()
-              Spacer(minLength: 0)
-            }.frame(width: 374, alignment: .leading).padding(.bottom, 26)
+        case .live: LiveSettings(controller: live)
+        case .companion: CompanionPage()
         case .insertion: InsertionPage(session: session)
         case .history: HistoryPage(history: history, session: session)
         case .diagnostics: DiagnosticsPage()
         case .settings:
           Preferences(session: session, updates: updates, quit: navigation.quit) { navigation.page = .history }
         }
-      }.frame(width: 430, height: 590).clipped()
+      }
+      .frame(width: Metrics.dashboard.width - Metrics.sidebar, height: Metrics.dashboard.height).clipped()
     }.foregroundStyle(scheme.text).background(scheme.canvas).tint(scheme.accent)
   }
 }
@@ -74,62 +63,76 @@ private struct Sidebar: View {
   let updates: SPUStandardUpdaterController?
   @State private var hovered: Page?
 
+  private static let groups: [[Page]] = [[.home, .live], [.companion, .insertion, .history], [.diagnostics, .settings]]
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 5) {
-        CompanionFace().frame(width: 36, height: 36)
-        Text("Sidekick").font(.system(size: 24, weight: .black, design: .rounded)).tracking(-1)
-      }.padding(.bottom, 18)
-      ForEach(Page.allCases, id: \.self) { page in
-        let selected = navigation.page == page
-        Button {
-          navigation.page = page
-        } label: {
-          HStack(spacing: 9) {
-            Image(systemName: page.icon).font(.system(size: 15, weight: .medium))
-              .frame(width: 20).accessibilityHidden(true)
-            Text(page.rawValue).font(.system(size: 14, weight: .semibold, design: .rounded))
-            Spacer()
-          }
-          .padding(10)
-          .background(
-            selected
-              ? scheme.selection
-              : (hovered == page ? scheme.text.opacity(0.06) : .clear),
-            in: RoundedRectangle(cornerRadius: 12)
-          ).contentShape(Rectangle())
-        }
-        .buttonStyle(Pressable())
-        .onHover { inside in
-          if inside { hovered = page } else if hovered == page { hovered = nil }
-        }
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: 9) {
+        CompanionFace().frame(width: 34, height: 34)
+        Text("Sidekick").font(.system(size: 21, weight: .heavy, design: .rounded)).tracking(-0.6)
+      }.padding(.leading, 8).padding(.bottom, 20)
+      ForEach(Self.groups, id: \.self) { group in
+        ForEach(group, id: \.self, content: row)
+        if group != Self.groups.last { Spacer().frame(height: 14) }
       }
       Spacer()
-      Button(action: navigation.setup) {
-        Label("Setup guide…", systemImage: "checklist")
-          .font(.system(size: 12, weight: .semibold))
-          .frame(height: 24).contentShape(Rectangle())
-      }.buttonStyle(Pressable())
-      Button {
-        updates?.checkForUpdates(nil)
-      } label: {
-        Label("Check for Updates…", systemImage: "arrow.triangle.2.circlepath")
-          .font(.system(size: 12, weight: .semibold))
-          .frame(height: 24).contentShape(Rectangle())
-      }.buttonStyle(Pressable()).disabled(updates == nil)
+      footer("Setup guide…", "checklist", action: navigation.setup)
+      footer("Check for Updates…", "arrow.triangle.2.circlepath") { updates?.checkForUpdates(nil) }
+        .disabled(updates == nil)
       if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-        Text("Version \(version)").font(.caption).foregroundStyle(scheme.detail)
+        Text("Version \(version)").font(.system(size: 11)).foregroundStyle(scheme.detail)
+          .padding(.leading, 10).padding(.top, 6)
       }
     }
-    .padding(.horizontal, 14).padding(.top, 48).padding(.bottom, 23)
-    .frame(width: 177).background(scheme.sidebar)
+    .padding(.horizontal, 12).padding(.top, 50).padding(.bottom, 20)
+    .frame(width: Metrics.sidebar).background(scheme.sidebar)
+    .overlay(alignment: .trailing) { Rectangle().fill(scheme.hairline).frame(width: 1) }
+  }
+
+  private func row(_ page: Page) -> some View {
+    let selected = navigation.page == page
+    let number = (Page.allCases.firstIndex(of: page) ?? 0) + 1
+    return Button { navigation.page = page } label: {
+      HStack(spacing: 10) {
+        Image(systemName: page.icon).font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(selected ? scheme.onAccent : scheme.highlight)
+          .frame(width: 22).accessibilityHidden(true)
+        Text(page.rawValue).font(.system(size: 14, weight: .semibold, design: .rounded))
+          .foregroundStyle(selected ? scheme.onAccent : scheme.text)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 9).frame(height: 36)
+      .background {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .fill(selected ? AnyShapeStyle(scheme.fill)
+                : AnyShapeStyle(scheme.text.opacity(hovered == page ? 0.06 : 0)))
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(Pressable())
+    .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
+    .help("\(page.rawValue) (⌘\(number))")
+    .onHover { inside in
+      if inside { hovered = page } else if hovered == page { hovered = nil }
+    }
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func footer(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 8) {
+        Image(systemName: symbol).frame(width: 18)
+        Text(title)
+      }
+      .font(.system(size: 12, weight: .medium)).foregroundStyle(scheme.detail)
+      .padding(.leading, 10).frame(height: 26).contentShape(Rectangle())
+    }.buttonStyle(Pressable())
   }
 }
 
 func heading(_ name: String) -> some View {
-  Text(name).font(.system(size: 29, weight: .bold, design: .rounded))
-    .padding(.top, 46).accessibilityAddTraits(.isHeader)
+  Text(name).font(.system(size: 28, weight: .bold, design: .rounded)).tracking(-0.4)
+    .accessibilityAddTraits(.isHeader)
 }
 
 struct Segments<Value: Hashable, Content: View>: View {
@@ -138,6 +141,8 @@ struct Segments<Value: Hashable, Content: View>: View {
   let selected: Value
   let choose: (Value) -> Void
   let content: (Value) -> Content
+  @Namespace private var choice
+  @Environment(\.accessibilityReduceMotion) private var reduced
 
   var body: some View {
     HStack(spacing: 3) {
@@ -147,17 +152,20 @@ struct Segments<Value: Hashable, Content: View>: View {
           if !picked { choose(option) }
         } label: {
           content(option)
-            .frame(maxWidth: .infinity).frame(height: 29)
+            .frame(maxWidth: .infinity).frame(height: 30)
             .foregroundStyle(picked ? scheme.onAccent : scheme.text)
-            .background(
-              picked ? scheme.accent : .clear,
-              in: RoundedRectangle(cornerRadius: 8)
-            ).contentShape(Rectangle())
+            .background {
+              if picked {
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(scheme.fill)
+                  .matchedGeometryEffect(id: "choice", in: choice)
+              }
+            }.contentShape(Rectangle())
         }.buttonStyle(Pressable()).accessibilityAddTraits(picked ? .isSelected : [])
       }
     }
     .font(.system(size: 13, weight: .semibold))
-    .padding(4).background(scheme.wash, in: RoundedRectangle(cornerRadius: 12))
+    .padding(3).background(scheme.wash, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .animation(reduced ? nil : .spring(duration: 0.24, bounce: 0.12), value: selected)
   }
 }
 
@@ -173,12 +181,13 @@ struct ShortcutPicker: View {
           session.chooseShortcut(shortcut)
         } label: {
           Text(shortcut.label).font(.system(size: 13, weight: .semibold, design: .rounded))
-            .frame(maxWidth: .infinity).frame(height: 31)
-            .foregroundStyle(selected ? scheme.onAccent : scheme.text)
+            .frame(maxWidth: .infinity).frame(height: 34)
+            .foregroundStyle(selected ? scheme.highlight : scheme.text)
             .background(
-              selected ? scheme.accent : scheme.raised, in: RoundedRectangle(cornerRadius: 9)
+              selected ? scheme.selection : scheme.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(scheme.hairline))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .strokeBorder(selected ? scheme.highlight : scheme.hairline, lineWidth: selected ? 1.5 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(Pressable()).help(shortcut.spokenName)
@@ -192,7 +201,6 @@ struct ShortcutPicker: View {
 }
 
 private struct Setting: View {
-  @InterfaceColors private var scheme
   let title: String
   let symbol: String
   @Binding var value: Bool
@@ -204,25 +212,8 @@ private struct Setting: View {
   }
 
   var body: some View {
-    Button {
-      value.toggle()
-    } label: {
-      HStack(spacing: 9) {
-        Image(systemName: symbol).font(.system(size: 14, weight: .medium))
-          .frame(width: 20).foregroundStyle(scheme.highlight)
-        Text(title).font(.system(size: 14, weight: .medium))
-        Spacer()
-        Capsule().fill(value ? scheme.accent : scheme.text.opacity(0.24)).frame(
-          width: 36, height: 21
-        )
-        .overlay(alignment: value ? .trailing : .leading) {
-          Circle().fill(value ? scheme.onAccent : .white).padding(3).shadow(
-            color: ink.opacity(0.12), radius: 1, y: 1)
-        }
-      }.frame(height: 31).contentShape(Rectangle())
-    }
-    .buttonStyle(Pressable())
-    .accessibilityRepresentation { Toggle(title, isOn: $value) }
+    Toggle(isOn: $value) { Text(title).font(.system(size: 14, weight: .medium)) }
+      .toggleStyle(SwitchStyle(symbol: symbol)).frame(minHeight: 42)
   }
 }
 
@@ -265,9 +256,10 @@ private struct Preferences: View {
   private var mode: GestureState.Mode { auto ? .auto : (hold ? .hold : .toggle) }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      heading("Settings")
-      section("Appearance")
+    PageScroll(title: "Settings") {
+      Button(action: quit) { Label("Quit Sidekick", systemImage: "power") }
+        .buttonStyle(QuietButton())
+    } content: {
       Segments(
         options: Appearance.allCases, selected: appearance,
         choose: { option in
@@ -276,70 +268,75 @@ private struct Preferences: View {
         }
       ) { option in
         Label(option.rawValue.capitalized, systemImage: option.icon)
-      }
-      section("Dictation shortcut")
-      ShortcutPicker(session: session).padding(.bottom, 8)
-      Segments(
-        options: [.toggle, .hold, .auto], selected: mode,
-        choose: { option in
-          hold = option == .hold
-          auto = option == .auto
-        }
-      ) { option in
-        Text(option.title).help(option.hint)
-      }
-      .disabled(session.busy)
-      .accessibilityElement(children: .contain).accessibilityLabel("Shortcut behavior")
-      Text(
-        session.shortcutIssue
-          ?? (submitOnReturn
-            ? "Return can send when the paper plane fills in."
-            : mode.hint)
-      )
-      .foregroundStyle(session.shortcutIssue == nil ? scheme.detail : scheme.critical)
-      .fixedSize(horizontal: false, vertical: true).padding(.top, 7).padding(.bottom, 6)
-      Setting("Submit on Return", symbol: "paperplane", $submitOnReturn)
-        .help(
-          "Return can send a message or start a new line in compatible apps. Browsers and the dictation shortcut only insert."
-        )
-        .disabled(session.busy)
-      Setting("Play sound on stop", symbol: "speaker.wave.2", $sounds)
-      Setting("Hide live text", symbol: "text.bubble", $compact)
-        .help("Skip live transcription and show only the timer and waveform while you speak.")
-      Setting("Show overlay at top", symbol: "rectangle.tophalf.inset.filled", $top)
-      section("App")
-      Setting(
-        "Open at login", symbol: "power",
-        Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
-      Setting("Show window on startup", symbol: "macwindow", $openWindow)
-      Setting(
-        "Check for updates automatically", symbol: "arrow.triangle.2.circlepath",
-        Binding(
-          get: { automatic },
-          set: { enabled in
-            updates?.updater.automaticallyChecksForUpdates = enabled
-            automatic = updates?.updater.automaticallyChecksForUpdates ?? false
-          }))
-      .disabled(updates == nil)
-      Spacer(minLength: 8)
-      HStack(spacing: 8) {
-        if login == .requiresApproval {
-          Button("Allow Sidekick in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
-        } else {
-          Button(action: openHistory) {
-            Label("Manage history", systemImage: "clock.arrow.circlepath")
+      }.accessibilityElement(children: .contain).accessibilityLabel("Appearance")
+      SectionTitle("Dictation shortcut")
+      Panel {
+        ShortcutPicker(session: session).padding(.bottom, 10)
+        Segments(
+          options: [.toggle, .hold, .auto], selected: mode,
+          choose: { option in
+            hold = option == .hold
+            auto = option == .auto
           }
+        ) { option in
+          Text(option.title).help(option.hint)
         }
-        Spacer(minLength: 0)
-        Button(action: quit) {
-          Label("Quit Sidekick", systemImage: "power")
-        }
-        .fixedSize()
+        .disabled(session.busy)
+        .accessibilityElement(children: .contain).accessibilityLabel("Shortcut behavior")
+        Text(
+          session.shortcutIssue
+            ?? (submitOnReturn
+              ? "Return can send when the paper plane fills in."
+              : mode.hint)
+        )
+        .font(.system(size: 13))
+        .foregroundStyle(session.shortcutIssue == nil ? scheme.detail : scheme.critical)
+        .fixedSize(horizontal: false, vertical: true).padding(.top, 10).padding(.leading, 2)
       }
-      .buttonStyle(Pressable()).fontWeight(.semibold)
-      .foregroundStyle(scheme.highlight).padding(.bottom, 18)
+      SectionTitle("Recording")
+      Panel(padding: 0) {
+        VStack(spacing: 0) {
+          Setting("Submit on Return", symbol: "paperplane", $submitOnReturn)
+            .help(
+              "Return can send a message or start a new line in compatible apps. Browsers and the dictation shortcut only insert."
+            )
+            .disabled(session.busy)
+          RowDivider(inset: 32)
+          Setting("Play sound on stop", symbol: "speaker.wave.2", $sounds)
+          RowDivider(inset: 32)
+          Setting("Hide live text", symbol: "text.bubble", $compact)
+            .help("Skip live transcription and show only the timer and waveform while you speak.")
+          RowDivider(inset: 32)
+          Setting("Show overlay at top", symbol: "rectangle.tophalf.inset.filled", $top)
+        }.padding(.horizontal, 16).padding(.vertical, 3)
+      }
+      SectionTitle("App")
+      Panel(padding: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+          Setting(
+            "Open at login", symbol: "power",
+            Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
+          if login == .requiresApproval {
+            Button("Allow Sidekick in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+              .buttonStyle(QuietButton()).padding(.leading, 32).padding(.bottom, 10)
+          }
+          RowDivider(inset: 32)
+          Setting("Show window on startup", symbol: "macwindow", $openWindow)
+          RowDivider(inset: 32)
+          Setting(
+            "Check for updates automatically", symbol: "arrow.triangle.2.circlepath",
+            Binding(
+              get: { automatic },
+              set: { enabled in
+                updates?.updater.automaticallyChecksForUpdates = enabled
+                automatic = updates?.updater.automaticallyChecksForUpdates ?? false
+              }))
+          .disabled(updates == nil)
+        }.padding(.horizontal, 16).padding(.vertical, 3)
+      }
+      Button(action: openHistory) { Label("Manage history", systemImage: "clock.arrow.circlepath") }
+        .buttonStyle(QuietButton()).padding(.top, 16)
     }
-    .padding(.horizontal, 28)
     .onAppear { refresh() }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
     { _ in refresh() }
@@ -370,14 +367,6 @@ private struct Preferences: View {
     } catch { loginError = error.localizedDescription }
     login = SMAppService.mainApp.status
   }
-
-  private func section(_ name: String) -> some View {
-    HStack {
-      Text(name.uppercased()).font(.system(size: 11, weight: .bold))
-        .tracking(1).foregroundStyle(scheme.detail).accessibilityAddTraits(.isHeader)
-      Rectangle().fill(scheme.hairline).frame(height: 1)
-    }.padding(.top, 14).padding(.bottom, 7)
-  }
 }
 
 private struct InsertionPage: View {
@@ -385,70 +374,47 @@ private struct InsertionPage: View {
   @ObservedObject var session: Session
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 17) {
-      heading("Text insertion")
-      ViewThatFits(in: .vertical) {
-        instructions.fixedSize(horizontal: false, vertical: true)
-        ScrollView { instructions }
+    PageScroll(title: "Text insertion") {
+      StatusChip(text: session.inputReady ? "Ready to type" : "Needs permission",
+                 symbol: session.inputReady ? "checkmark" : "keyboard",
+                 tint: session.inputReady ? scheme.good : scheme.critical)
+    } content: {
+      Panel {
+        Text(session.typingDescription).font(.system(size: 14)).lineSpacing(2)
+          .fixedSize(horizontal: false, vertical: true).padding(.bottom, 14)
+        if session.inputReady {
+          Button { session.stageSample() } label: {
+            Label("Try sample text", systemImage: "character.cursor.ibeam")
+          }.buttonStyle(PrimaryButton()).disabled(session.busy || session.phase == .retry)
+            .help("Choose a text field and insert “Hello from Sidekick.”")
+        } else {
+          Button("Allow typing") { session.enableTyping() }
+            .buttonStyle(PrimaryButton()).disabled(session.busy)
+        }
       }
-      Spacer(minLength: 0)
+      VStack(alignment: .leading, spacing: 20) {
+        detail(
+          "Direct to your cursor", symbol: "character.cursor.ibeam",
+          text:
+            "Sidekick inserts your words into a focused text field and leaves your clipboard alone. Password fields are off limits."
+        )
+        detail(
+          "If your text doesn’t appear", symbol: "arrow.clockwise",
+          text:
+            "Sidekick tries to reconnect. If the field stays empty, click it and choose Retry, or drag your words into the field using the six dots."
+        )
+      }.padding(.top, 24).padding(.horizontal, 4)
     }
-    .padding(.horizontal, 28).padding(.bottom, 18)
     .onAppear { session.refreshInput() }
   }
 
-  private var instructions: some View {
-    VStack(alignment: .leading, spacing: 19) {
-      VStack(alignment: .leading, spacing: 10) {
-        Label(
-          session.inputReady ? "Ready to type" : "Allow typing",
-          systemImage: session.inputReady ? "checkmark.circle.fill" : "keyboard"
-        ).font(.system(size: 17, weight: .bold, design: .rounded))
-        if session.inputReady {
-          Text(session.typingDescription)
-          Button {
-            session.stageSample()
-          } label: {
-            Label("Try sample text", systemImage: "character.cursor.ibeam")
-              .fontWeight(.semibold).foregroundStyle(scheme.onAccent)
-              .padding(.horizontal, 15).frame(height: 32)
-              .background(scheme.accent, in: Capsule()).contentShape(Capsule())
-          }.buttonStyle(Pressable()).disabled(session.busy || session.phase == .retry)
-            .help("Choose a text field and insert “Hello from Sidekick.”")
-        } else {
-          Text(session.typingDescription)
-          Button {
-            session.enableTyping()
-          } label: {
-            Text("Allow typing").fontWeight(.semibold).foregroundStyle(scheme.onAccent)
-              .padding(.horizontal, 15).frame(height: 32)
-              .background(scheme.accent, in: Capsule()).contentShape(Capsule())
-          }.buttonStyle(Pressable()).disabled(session.busy)
-        }
-      }
-      .fixedSize(horizontal: false, vertical: true)
-      .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-      .background(scheme.wash, in: RoundedRectangle(cornerRadius: 16))
-      detail(
-        "Direct to your cursor", symbol: "character.cursor.ibeam",
-        text:
-          "Sidekick inserts your words into a focused text field and leaves your clipboard alone. Password fields are off limits."
-      )
-      detail(
-        "If your text doesn’t appear", symbol: "arrow.clockwise",
-        text:
-          "Sidekick tries to reconnect. If the field stays empty, click it and choose Retry, or drag your words into the field using the six dots."
-      )
-    }.lineSpacing(2)
-  }
-
   private func detail(_ title: String, symbol: String, text: String) -> some View {
-    HStack(alignment: .top, spacing: 9) {
+    HStack(alignment: .top, spacing: 12) {
       Image(systemName: symbol).font(.system(size: 15, weight: .medium))
-        .foregroundStyle(scheme.highlight).frame(width: 20).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 5) {
+        .foregroundStyle(scheme.highlight).frame(width: 22).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.system(size: 14, weight: .semibold))
-        Text(text).foregroundStyle(scheme.detail)
+        Text(text).font(.system(size: 13)).foregroundStyle(scheme.detail).lineSpacing(2)
       }
     }
     .fixedSize(horizontal: false, vertical: true)

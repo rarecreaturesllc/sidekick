@@ -93,6 +93,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     UserDefaults.standard.register(defaults: ["top": true])
     // After a Sparkle update, keep uninstall and DMG reinstall able to verify this copy.
     DispatchQueue.global(qos: .utility).async { InstallReceipt.refresh() }
+    #if SIDEKICK_SHOTS
+    if let index = CommandLine.arguments.firstIndex(of: "--shots"), index + 1 < CommandLine.arguments.count {
+      let dir = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+      Task { await shots(dir); exit(0) }
+      return
+    }
+    #endif
     if CommandLine.arguments.contains("--render") {
       render()
       exit(0)
@@ -404,7 +411,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     guide.titleVisibility = .hidden
     guide.isReleasedWhenClosed = false
     guide.delegate = self
-    guide.setContentSize(NSSize(width: 690, height: 560))
+    guide.setContentSize(Metrics.setup)
     guide.center()
     setupWindow = guide
     if session.phase == .error { panel.orderOut(nil) }
