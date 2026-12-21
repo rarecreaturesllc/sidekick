@@ -1,12 +1,16 @@
 """Offline stdio MCP server and integration tests. No network or user config."""
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 def server(mode, marker):
@@ -21,6 +25,9 @@ def server(mode, marker):
     assert "PRIVATE_TEST_KEY" not in os.environ
     init = receive("initialize")
     if mode == "hang":
+        time.sleep(60)
+    if mode == "group":
+        Path(marker).write_text(str(os.getpid()))
         time.sleep(60)
     if mode == "overflow":
         print("x" * 300000, flush=True)
@@ -130,6 +137,54 @@ class MCP(unittest.TestCase):
     def test_timeout(self):
         self.configure("hang")
         self.assertIn("timed out", self.invoke(False, configID=self.inspect())["error"])
+
+    def test_cancelled_server_stops(self):
+        # Two signals in a row must not skip the cleanup.
+        self.configure("group")
+        request = json.dumps(dict(self.request, configID=self.inspect())) + "\n"
+        app = Path(__file__).with_name("sidekick-mcp.py")
+        process = subprocess.Popen([sys.executable, "-IB", str(app), str(self.config)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        process.stdin.write(request)
+        process.stdin.flush()
+        while not (self.marker.exists() and self.marker.read_text()):
+            time.sleep(0.02)
+        process.terminate()
+        process.terminate()
+        self.assertIn("Cancelled", json.loads(process.communicate(timeout=5)[0])["error"])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(self.marker.read_text()), 0)
+
+    def test_signal_during_spawn(self):
+        # A signal while the server starts waits until its process is known.
+        spec = importlib.util.spec_from_file_location("bridge", Path(__file__).with_name("sidekick-mcp.py"))
+        bridge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge)
+        started = []
+
+        class Spawn(subprocess.Popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                started.append(self)
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        config_id = self.inspect()
+        request = io.BytesIO((json.dumps(dict(self.request, configID=config_id)) + "\n").encode())
+        saved = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGALRM)
+        self.addCleanup(signal.signal, signal.SIGTERM, saved[0])
+        self.addCleanup(signal.signal, signal.SIGALRM, saved[1])
+        self.addCleanup(signal.alarm, 0)
+        with mock.patch.object(bridge.subprocess, "Popen", Spawn), \
+                mock.patch.object(bridge.sys, "stdin", mock.Mock(buffer=request)):
+            with self.assertRaisesRegex(bridge.Refused, "Cancelled"):
+                bridge.run(str(self.config))
+        self.addCleanup(started[0].stdin.close)
+        self.addCleanup(started[0].stdout.close)
+        self.assertEqual(started[0].returncode, -signal.SIGKILL)
+
+    def test_missing_config(self):
+        self.config.unlink()
+        self.assertIn("mcp.json", self.invoke(False, inspect=True)["error"])
 
 
 if __name__ == "__main__":

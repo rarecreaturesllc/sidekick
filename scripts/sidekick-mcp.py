@@ -28,7 +28,10 @@ def require(ok, reason="Invalid MCP response."):
 
 def read_config(path, alias, query):
     require(os.path.isabs(path), "Invalid MCP config path.")
-    fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        raise Refused("Create mcp.json in Application Support/Sidekick as a private file (chmod 600).") from None
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
@@ -128,11 +131,29 @@ class Client:
         return text if len(raw) <= 4000 else raw[:3997].decode("utf-8", "ignore") + "…"
 
 
-def interrupt(sig, _frame):
-    raise Refused("MCP request timed out." if sig == signal.SIGALRM else "Cancelled.")
+class Interruption:
+    """The time limit or a cancel, raised once so cleanup always finishes.
+
+    While the server is being spawned the signal is held: raising inside
+    Popen would lose the new process and leave it running.
+    """
+    def __init__(self):
+        self.held = False
+        self.reason = None
+
+    def __call__(self, sig, _frame):
+        if self.reason is None:
+            self.reason = "MCP request timed out." if sig == signal.SIGALRM else "Cancelled."
+            if not self.held:
+                raise Refused(self.reason)
+
+    def release(self):
+        self.held = False
+        require(self.reason is None, self.reason)
 
 
 def run(path):
+    interrupt = Interruption()
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGALRM, interrupt)
     signal.alarm(8)
@@ -145,12 +166,15 @@ def run(path):
     if data.get("inspect") is True:
         return {"command": argv[0], "tool": name, "configID": config_id}
     require(data.get("configID") == config_id, "Review the MCP configuration again.")
+    interrupt.held = True
     proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, cwd="/", start_new_session=True,
                             env={"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"})
     try:
+        interrupt.release()
         return {"text": Client(proc).query(name, key, query)}
     finally:
+        interrupt.held = True
         signal.alarm(0)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         try:

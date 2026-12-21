@@ -30,11 +30,19 @@ struct LiveMCP: Sendable {
     process.standardInput = input
     process.standardOutput = output
     process.standardError = FileHandle.nullDevice
+    // A bridge that exits before it reads must not end Sidekick with SIGPIPE.
+    guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw LiveFailure("MCP failed.") }
     var payload: [String: Any] = ["alias": alias, "query": query, "inspect": configID == nil]
     if let configID { payload["configID"] = configID }
     let data = try JSONSerialization.data(withJSONObject: payload) + Data([10])
     try Task.checkCancellation()
     try process.run()
+    // The bridge stops itself after eight seconds. This covers one that never got that far.
+    let watchdog = Task.detached {
+      do { try await Task.sleep(for: .seconds(10)) } catch { return }
+      if process.isRunning { process.terminate() }
+    }
+    defer { watchdog.cancel() }
     return try await withTaskCancellationHandler {
       let reply = try await Task.detached(priority: .userInitiated) {
         defer { if process.isRunning { process.terminate() } }
@@ -42,6 +50,7 @@ struct LiveMCP: Sendable {
         try input.fileHandleForWriting.close()
         let bytes = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        guard !bytes.isEmpty else { throw LiveFailure("The MCP lookup stopped before it answered.") }
         guard bytes.count <= 32768 else { throw LiveFailure("MCP response too large.") }
         let result = try JSONDecoder().decode(Reply.self, from: bytes)
         guard process.terminationStatus == 0, result.error == nil else {
