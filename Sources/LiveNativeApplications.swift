@@ -309,7 +309,7 @@ extension LiveNative {
     if web {
       // The browser took the page and the focus. He may switch away while
       // it loads: the visit is still judged by the browser's own window.
-      run.verified = try await Self.untilPage {
+      let page = try await Self.untilPage(moveOn: moreSteps) {
         try run.require(opened, front: false)
         return try await Self.background {
           guard let window = Target.focusedWindow(pid), Target.normal(window, pid: pid) else { return .none }
@@ -319,10 +319,14 @@ extension LiveNative {
           // without a look first. A cold launch has none, and its restored
           // windows may already show the site: only its front page counts then.
           guard baseline, Self.showsSite(resource, in: window, stale: prior?.page, anyPage: !cold),
-                let current = Target.focusedWindow(pid) else { return Self.pageLoading(window) ? .loading : .none }
+                let current = Target.focusedWindow(pid) else {
+            return Self.pageLoading(window) || (prior?.page == nil && Self.heading(to: resource, in: window)) ? .loading : .none
+          }
           return CFEqual(current.element, window.element) && Target.normal(current, pid: pid) ? .proved : .none
         }
       }
+      run.verified = page == .proved
+      if page == .loading { run.dispatchNote = LiveRouter.openingNote }
       return
     }
     run.verified = try await Self.until(650) {
@@ -350,17 +354,19 @@ extension LiveNative {
   static let pageWait = 1750
   static let pageLimit = 6000
 
-  static func untilPage(_ test: () async throws -> PageEvidence) async throws -> Bool {
+  /// `moveOn`: another step waits, so a page under way gets no more than `pageWait`.
+  static func untilPage(moveOn: Bool = false, _ test: () async throws -> PageEvidence) async throws -> PageEvidence {
     let settled = ContinuousClock.now + .milliseconds(pageWait)
-    var proved = false
+    var last = PageEvidence.none
     _ = try await until(pageLimit) {
-      switch try await test() {
-      case .proved: proved = true; return true
-      case .loading: return false
+      last = try await test()
+      switch last {
+      case .proved: return true
+      case .loading: return moveOn && ContinuousClock.now >= settled
       case .none: return ContinuousClock.now >= settled
       }
     }
-    return proved
+    return last
   }
 
   /// The app's focused window before an open request, and the page in it
@@ -505,12 +511,31 @@ extension LiveNative {
   /// or other text is not: both can name the song that is playing.
   nonisolated static func searchField(_ role: String, _ value: String?, holds query: String) -> Bool {
     ["AXTextField", "AXSearchField", "AXComboBox"].contains(role)
-      && value.map(LiveControlQuery.normalized) == LiveControlQuery.normalized(query)
+      && value.map(spotifyWords) == spotifyWords(query)
+  }
+  /// Spotify can show the words of its address as "Daft+Punk".
+  nonisolated private static func spotifyWords(_ text: String) -> String {
+    LiveControlQuery.normalized(text.replacingOccurrences(of: "+", with: " "))
   }
 
   enum SearchField { case holds, other, unreadable }
   nonisolated static func searchField(_ query: String, _ pid: pid_t) -> SearchField {
     guard let window = Target.focusedWindow(pid) else { return .unreadable }
+    return textField(in: window) { searchField($0, $1, holds: query) }
+  }
+
+  /// The browser's own address field already names the requested site: the
+  /// visit is under way. Never proof that it arrived.
+  nonisolated static func heading(to url: URL, in window: AXNode) -> Bool {
+    textField(in: window, pages: false) { _, value in namesSite(url, value) } == .holds
+  }
+  nonisolated static func namesSite(_ url: URL, _ value: String?) -> Bool {
+    guard let value, !value.isEmpty, value.utf8.count <= 2048 else { return false }
+    return reachedSite(url, (value.contains("://") ? value : "https://" + value) as CFString)
+  }
+
+  nonisolated private static func textField(in window: AXNode, pages: Bool = true,
+                                            holds: (String, String?) -> Bool) -> SearchField {
     var found = SearchField.unreadable
     let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXHiddenAttribute, kAXChildrenAttribute] as CFArray
     let deadline = ContinuousClock.now + .milliseconds(200)
@@ -522,9 +547,9 @@ extension LiveNative {
       guard let (role, values) = Target.roleAndValues(node.element, attributes), values[2] as? Bool != true,
         values[1] as? String != "AXSecureTextField" else { continue }
       if AXNode.textRoles.contains(role) || role == "AXSearchField" || role == "AXComboBox" {
-        if searchField(role, node.value, holds: query) { return .holds }
+        if holds(role, node.value) { return .holds }
         found = .other
-      } else if let children = values[3] as? [AXUIElement] {
+      } else if pages || role != "AXWebArea", let children = values[3] as? [AXUIElement] {
         pending.append(contentsOf: children.map(AXNode.init))
       }
     }

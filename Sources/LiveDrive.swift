@@ -520,7 +520,7 @@ extension LiveController {
     }
     var priorApp: NSRunningApplication?
     var verified = true
-    var searched: String?
+    var sentNote: String?
     if !actions[0].needsForeground && actions.dropFirst().contains(where: \.needsForeground) {
       guard await prepareDesktop(transitionLimitMS: 100, id: id) else {
         if operationID == id && !Task.isCancelled {
@@ -559,8 +559,8 @@ extension LiveController {
           return
         }
       }
-      // A search that was only sent: nothing that changes the app in front may build on it.
-      if searched != nil && action.needsForeground && action.descriptor.risk != .navigation {
+      // A search or visit that was only sent: nothing that changes the app in front may build on it.
+      if sentNote != nil && action.needsForeground && action.descriptor.risk != .navigation {
         completeTurn(id, outcome: "Unverified dependency", message: "Check the previous step before changing anything.")
         return
       }
@@ -652,7 +652,9 @@ extension LiveController {
         case .project, .conversation, .newConversation:
           result = await navigate(action, target: target, allowed: allowed)
         default:
+          native.moreSteps = index + 1 < actions.count || handOff != nil
           result = await native.execute(action, binding: binding, pasteGeneration: approvedPaste, allowed: allowed)
+          native.moreSteps = false
         }
         guard operationID == id else { return }
         driveInProgress = false
@@ -670,7 +672,7 @@ extension LiveController {
             suspected: failed)
       switch result.status {
       case .verified: break
-      case .dispatched: verified = verified && action.searchReport(result.message) != nil
+      case .dispatched: verified = verified && action.sentReport(result.message) != nil
       case .unsupported, .uncertain, .denied:
         let warning = typedCheckID == id && result.status == .uncertain
           ? "Local result uncertain. Check the app before trying again." : result.message
@@ -678,7 +680,7 @@ extension LiveController {
         return
       }
       priorApp = NSWorkspace.shared.frontmostApplication
-      searched = action.searchReport(result.message) ?? searched
+      sentNote = action.sentReport(result.message) ?? sentNote
       if index + 1 < actions.count, actions[index + 1].needsForeground,
          let expected = result.bundleID, expected != priorApp?.bundleIdentifier {
         completeTurn(id, outcome: "Target changed", message: "The active app changed. Check the destination.")
@@ -693,8 +695,8 @@ extension LiveController {
       return
     }
     let local = typedCheckID == id
-    // A sent search is not a failure: requests waiting behind it still run.
-    let sent = verified ? searched : nil
+    // A sent search or visit is not a failure: requests waiting behind it still run.
+    let sent = verified ? sentNote : nil
     let note = sent ?? (verified ? "Local action verified." : "Local result unverified. Check the app before trying again.")
     completeTurn(id, outcome: verified && sent == nil ? "Native verified" : "Dispatched without proof",
                  message: local || !verified || sent != nil ? note : "", success: verified, suspected: false,

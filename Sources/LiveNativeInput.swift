@@ -432,15 +432,20 @@ extension LiveNative {
           && field.value == query && (try? input.ready(field: true)) == true
       }
       // Proof: the same tab shows another page, for this address or these words.
-      run.verified = try await Self.untilPage {
+      let shown = try await Self.untilPage(moveOn: moreSteps) {
         try await Self.background {
-          guard (try? target.ready(sameDocument: false)) == true, Self.sameTab(originalTab, in: target.window) else { return .none }
+          // A new window can still be building its page: its address field already names the site.
+          let headed = { visiting.map { Self.heading(to: $0, in: target.window) } ?? false }
+          guard (try? target.ready(sameDocument: false)) == true, Self.sameTab(originalTab, in: target.window)
+          else { return headed() ? .loading : .none }
           guard let page = Self.pageAddress(in: target.window), prior.map({ !CFEqual($0.area.element, page.area.element) }) != false,
             visiting.map({ Self.reachedSite($0, page.address as CFString) }) ?? Self.searched(query, address: page.address)
-          else { return Self.pageLoading(target.window) ? .loading : .none }
+          else { return Self.pageLoading(target.window) || headed() ? .loading : .none }
           return .proved
         }
       }
+      run.verified = shown == .proved
+      if shown == .loading, visiting != nil { run.dispatchNote = LiveRouter.openingNote }
       if run.verified { try run.require(target.app) }
     } else { run.verified = true }
   }

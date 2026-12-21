@@ -372,11 +372,15 @@ extension LiveNative {
     precondition(playsAudio("", 0) == nil)
     precondition(!protectedApps.contains("com.apple.systempreferences"))
 
-    precondition(searchField("AXTextField", " Daft  punk", holds: "Daft Punk") && searchField("AXComboBox", "Radiohead", holds: "radiohead"))
+    precondition(searchField("AXTextField", " Daft  punk", holds: "Daft Punk") && searchField("AXSearchField", "Daft+Punk", holds: "Daft Punk")
+      && searchField("AXComboBox", "Radiohead", holds: "radiohead"))
     for (role, value) in [("AXStaticText", "Radiohead"), ("AXWindow", "Radiohead"), ("AXTextField", nil), ("AXTextField", ""),
                           ("AXTextField", "Radiohead Creep"), ("AXTextArea", "Radiohead")] as [(String, String?)] {
       precondition(!searchField(role, value, holds: "Radiohead"))
     }
+    let site = URL(string: "https://cnbc.com")!
+    for shown in ["cnbc.com", "www.cnbc.com/world/", "https://www.cnbc.com/"] { precondition(namesSite(site, shown), shown) }
+    for shown in [nil, "", "cnbc", "cnbc.com.example.org", "search cnbc.com", "hgtv.com"] { precondition(!namesSite(site, shown)) }
     let search = LiveAction.url(LiveRouter.spotifyURL("Radiohead")!)
     precondition(inSpotify(.openApp("Spotify"), before: false) && inSpotify(search, before: false))
     precondition(inSpotify(.media(.pause), before: true) && !inSpotify(.media(.pause), before: false))
