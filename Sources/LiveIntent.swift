@@ -609,6 +609,7 @@ enum LiveIntent {
       if act == "call", ["start", "place", "make", "join", "answer"].contains(command.verb), next.contains("call") {
         return true
       }
+      if act == "comment", ["add", "leave", "post", "make"].contains(command.verb), next.contains("comment") { return true }
       // "call it Groceries" names something.
       if act == "call", command.verb == "call", ["it", "this", "that"].contains(next.first ?? "") { return false }
       if act == "get", command.verb == "get", next.first != "it" { return false }
@@ -1002,6 +1003,9 @@ enum LiveIntent {
       "finish", "leave", "make", "place", "put", "start", "submit", "try"]
     static let settled: Set<String> = ["bet", "booking", "deposit", "membership", "offer", "order", "orders",
       "reservation", "subscription", "subscriptions", "tip", "transfer", "trial"]
+    static let labels: Set<String> = ["amount", "amounts", "column", "columns", "date", "dates", "field", "fields",
+      "file", "header", "label", "letter", "letters", "name", "names", "row", "rows", "sheet", "spreadsheet",
+      "tab", "template", "title", "total", "totals"]
     static let files: Set<String> = ["contact", "contacts", "data", "document", "documents", "file", "files",
       "folder", "folders", "music", "note", "notes", "photo", "photos", "picture", "pictures", "song", "songs",
       "video", "videos"]
@@ -1142,8 +1146,9 @@ enum LiveIntent {
         let word = w[j]
         if breaks.contains(word) || word == ":" {
           let n = skipLeads(w, j + 1)
-          if spoken, word != ":", j + 2 < w.count, speakers.contains(w[j + 1]),
-            !["want", "need", "would", "like"].contains(w[j + 2]) {
+          let k = word == "," && j + 1 < w.count && ["and", "but", "so"].contains(w[j + 1]) ? j + 2 : j + 1
+          if spoken, word != ":", k + 1 < w.count, speakers.contains(w[k]),
+            !["want", "need", "would", "like"].contains(w[k + 1]) {
             j += 1
             continue
           }
@@ -1283,7 +1288,8 @@ enum LiveIntent {
       }
       for (i, word) in c.enumerated() where Spoken.settles.contains(word) {
         let thing = Spoken.object(c, i + 1)
-        guard let last = thing.last, !Spoken.thingBefore.contains(last), !Spoken.notSold.contains(last) else { continue }
+        guard let last = thing.last, !Spoken.thingBefore.contains(last), !Spoken.notSold.contains(last),
+          !Spoken.labels.contains(last) else { continue }
         if thing.contains(where: Spoken.settled.contains) || thing.contains("plan")
           && (["cancel", "activate"].contains(word) || thing.contains(where: Spoken.paid.contains)) { return true }
       }

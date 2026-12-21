@@ -72,6 +72,9 @@ SETTLES = frozenset(
 SETTLED = frozenset(
     "order orders tip transfer deposit booking reservation subscription subscriptions membership trial bet "
     "offer".split())
+# "add the order date": about an order, not one.
+LABELS = frozenset("date dates amount amounts letter letters column columns row rows field fields sheet spreadsheet total "
+                   "totals template label header title name names tab file".split())
 FILES = frozenset(
     "photo photos picture pictures file files folder folders document documents note notes music song songs video "
     "videos contact contacts data".split())
@@ -240,8 +243,9 @@ def _clause(words: list[str], i: int) -> tuple[list[str], int]:
         w = words[j]
         if w in BREAKS or w == ":":
             n = _skip_leads(words, j + 1)
-            if spoken and w != ":" and words[j + 1:j + 2] and words[j + 1] in SPEAKERS and words[j + 2:j + 3] and (
-                    words[j + 2] not in ("want", "need", "would", "like")):
+            k = j + 2 if w == "," and words[j + 1:j + 2] in (["and"], ["but"], ["so"]) else j + 1
+            if spoken and w != ":" and words[k:k + 1] and words[k] in SPEAKERS and words[k + 1:k + 2] and (
+                    words[k + 1] not in ("want", "need", "would", "like")):
                 j += 1
                 continue
             if w == ":" and (writes or carries or verb in COLON):
@@ -361,7 +365,7 @@ def pays(request: str) -> bool:
                     return True
         for i, w in enumerate(c):
             thing = _object(c, i + 1) if w in SETTLES else []
-            if thing and thing[-1] not in THING_BEFORE | NOT_SOLD and (any(t in SETTLED for t in thing) or "plan" in thing and (
+            if thing and thing[-1] not in THING_BEFORE | NOT_SOLD | LABELS and (any(t in SETTLED for t in thing) or "plan" in thing and (
                     w in ("cancel", "activate") or any(t in PAID for t in thing))):
                 return True
         if _moves_number(c):

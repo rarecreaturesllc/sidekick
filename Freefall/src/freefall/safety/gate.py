@@ -1894,8 +1894,13 @@ class SafetyGate:
         ("Your Orders" for "go to my Amazon orders", the song "Price Tag"),
         with nothing else in its names that pays, sends or deletes."""
         name, names = element_name(el), element_names(el)
-        if (not request or element_role(el) not in TITLED_ROLES or el.get("dialog") or el.get("layer") in ("sheet", "dialog")
-                or not name or unnamed(request, name) is None):
+        if not request or not name or el.get("dialog") or el.get("layer") in ("sheet", "dialog"):
+            return False
+        # Format for "format the phone numbers": the text, never a disk.
+        if formats(request) and formats(normalize(name)):
+            left = [normalize(n).replace("format", " ") for n in names]
+            return not any(risky(n, target=True) or any(part_flags([n], "", False).values()) for n in left)
+        if element_role(el) not in TITLED_ROLES or unnamed(request, name) is None:
             return False
         verbs = {c[0] for c in clauses(request)}
         own = part_flags(names, "", False)
@@ -1955,9 +1960,6 @@ class SafetyGate:
             sells = not field and element_role(el) not in TITLED_ROLES - {"link"} and any(spends_money(n) for n in shown)
             around = part_flags([], dialog, False)
             flags = merged_flags(names, dialog, field, shown)
-            if own["destructive"] and not dialog and not layered and formats(request) and normalize(name).startswith("format"):
-                left = [normalize(n).replace("format", " ") for n in names]
-                own["destructive"] = flags["destructive"] = part_flags(left, "", False)["destructive"] or not formats(normalize(name))
             if "secure" in f"{el.get('role') or ''} {el.get('subrole') or ''}".lower():
                 own["credentials"] = flags["credentials"] = True  # a password field, whatever its name
             if sells:
