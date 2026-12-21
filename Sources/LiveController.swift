@@ -372,13 +372,19 @@ import SwiftUI
     }
   }
 
-  func rememberReply(_ text: String) {
+  /// A line heard from now on. A streamed answer registers each line as it
+  /// plays, so its guard ends soon after that line does.
+  func rememberReply(_ text: String) { rememberReply(text, from: nil) }
+
+  /// A line the planner's speaker plays after those already queued.
+  func rememberQueuedReply(_ text: String) { rememberReply(text, from: spokenReplies.last?.until) }
+
+  private func rememberReply(_ text: String, from start: TimeInterval?) {
     let now = ProcessInfo.processInfo.systemUptime
     spokenReplies.removeAll { $0.until <= now }
     let tokens = Self.replyTokens(text)
     guard !tokens.isEmpty else { return }
-    let start = spokenReplies.last?.until ?? now
-    let until = min(now + 45, start + 2 + Double(text.count) / 10)
+    let until = min(now + 45, max(now, start ?? now) + 2 + Double(text.count) / 10)
     if spokenReplies.count >= 8 { spokenReplies.removeFirst() }
     let key = text.utf8.count <= 512 ? Self.replyKey(LiveRouter.route(text)) : nil
     spokenReplies.append((tokens, key, until))
@@ -605,6 +611,13 @@ import SwiftUI
   }
 
   static func waitsForUser(_ code: String) -> Bool { code == "user_active" || code == "user_active_partial" }
+
+  /// The same line failed the same way too often to go on. Not for a line that
+  /// came too late for its screen: the planner looks again, since an earlier
+  /// step may have finished the task, and has its own limits.
+  static func endsTurn(failures count: Int, code: String) -> Bool {
+    count >= repeatedFailureLimit && code != "stale_target"
+  }
 
   static func repeatedFailureMessage(verb: String, code: String) -> String {
     "Stopped: " + failureReason(verb: verb, code: code) + ". Please try again."
@@ -918,6 +931,7 @@ import SwiftUI
       }
     } else {
       if builtIn {
+        models.refresh()  // its files can be deleted while Sidekick runs
         guard models.isReady else { blocked("Download a local model in Live settings"); return }
       }
       guard onRequestLive?() == true else { blocked("Could not switch to Live"); return }
@@ -1224,7 +1238,7 @@ import SwiftUI
     session.events.say = { [weak self] text in
       guard let self, self.generation == id, !self.guardrail.interruptionPending else { return }
       if self.speak {
-        self.rememberReply(text)
+        self.rememberQueuedReply(text)
       }
       self.answer = text
       self.status = text
@@ -1345,7 +1359,7 @@ import SwiftUI
         self.end(Self.protectedMessage(name), outcome: "Protected app")
         return
       }
-      if let streak = self.failureStreak, streak.count >= Self.repeatedFailureLimit {
+      if let streak = self.failureStreak, Self.endsTurn(failures: streak.count, code: streak.code) {
         // The planner would keep sending it until it ran out of turns.
         self.trace("Repeated failure", "\(streak.verb) failed \(streak.count) times · \(streak.code)", suspected: true)
         self.end(Self.repeatedFailureMessage(verb: streak.verb, code: streak.code), outcome: "Repeated failure")
@@ -1988,6 +2002,8 @@ import SwiftUI
     live.recordAction(WireCommand(cmdID: "f9", line: "click 21 30"), ExecOutcome(ok: true, via: "cgevent"))
     precondition(!live.actionFailed)
     checkPlannerEnding()
+    precondition(endsTurn(failures: 3, code: "ax_failed") && !endsTurn(failures: 2, code: "ax_failed"))
+    precondition(!endsTurn(failures: 9, code: "stale_target"))
     precondition(repeatedFailureMessage(verb: "open", code: "stale_target")
       == "Stopped: “open” kept failing because the screen changed or was not captured in time. Please try again.")
     precondition(plannerFailureOutcome("max_turns") == "Ran out of steps before finishing")
@@ -2728,6 +2744,16 @@ extension LiveController {
       precondition(test.draft.utf8.elementsEqual(manual.utf8))
     }
     test.onFailedTurn = nil
+    // A streamed answer's guard ends with its last line. Queued lines add up.
+    for queued in [false, true] {
+      let now = ProcessInfo.processInfo.systemUptime
+      for _ in 0..<5 {
+        let line = String(repeating: "word ", count: 20)
+        if queued { test.rememberQueuedReply(line) } else { test.rememberReply(line) }
+      }
+      precondition((test.spokenReplies.last!.until > now + 20) == queued)
+      test.spokenReplies.removeAll()
+    }
     // Echoes belong to capture, even if playback expires or starts during decode.
     for (phrase, fragment) in [("Open Notes", false), ("In blue.", true)] {
       for echo in [false, true] {

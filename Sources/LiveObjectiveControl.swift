@@ -497,7 +497,10 @@ extension LiveController {
         }
       case .previous, .comparison:
         guard let previous = sample.previous else {
-          throw LiveFailure("I don't have two recent views of the shared screen to compare.")
+          // The screen has not changed since sharing began, or only just did.
+          if view == .comparison { direct = "I haven't seen the screen change in the last few seconds." }
+          else { source += ", current view only, nothing earlier was kept" }
+          break
         }
         if view == .previous {
           image = previous.jpeg

@@ -270,7 +270,9 @@ extension LiveController {
   /// objective owns the request. A planner handoff happens only before input.
   func routeLive(_ value: String, route: LiveRoute, request selected: LiveObjectiveRequest?,
                  routeMS: Double, heardIn: pid_t? = nil, allowChatChoice: Bool = false) -> Bool {
-    let request = selected ?? LivePlanBuilder.detect(value, route: route)
+    // Only Drive with the built-in model and no app audio can run a detected plan.
+    let request = selected
+      ?? (mode == .drive && builtIn && !usesAudio ? LivePlanBuilder.detect(value, route: route) : nil)
     let id = UUID()
     operationID = id
     if let request {
