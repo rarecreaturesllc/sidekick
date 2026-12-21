@@ -91,9 +91,13 @@ enum LiveModel: String, CaseIterable {
   private var task: Task<Void, Never>?
   private var token = UUID()
   var changed: (() -> Void)?
-  var directory: URL {
+  @Published var specializePlans = UserDefaults.standard.bool(forKey: "liveSpecializePlans") {
+    didSet { UserDefaults.standard.set(specializePlans, forKey: "liveSpecializePlans") }
+  }
+  var directory: URL { location(selection) }
+  func location(_ model: LiveModel) -> URL {
     URL.applicationSupportDirectory.appending(path: "Sidekick/Models")
-      .appending(path: selection.files.repo).appending(path: selection.files.revision)
+      .appending(path: model.files.repo).appending(path: model.files.revision)
   }
   var available: [LiveModel] {
     guard let best = mac.recommendation else { return [] }
@@ -104,6 +108,15 @@ enum LiveModel: String, CaseIterable {
     selection = mac.recommendation ?? .small
     if let saved, available.contains(saved) { selection = saved }
     refresh()
+  }
+  // Look for larger verified local models only on an explicitly opted-in
+  // planning turn. Screen answers and direct commands never scan the disk.
+  func planningModel() -> LiveModel {
+    guard specializePlans else { return selection }
+    for model in available.prefix(while: { $0 != selection }) {
+      if model.files.isInstalled(at: location(model)) { return model }
+    }
+    return selection
   }
   func refresh() { isReady = mac.recommendation != nil && selection.files.isInstalled(at: directory) }
   func choose(_ value: LiveModel) {
@@ -191,6 +204,10 @@ struct LocalModelView: View {
         }.labelsHidden().accessibilityLabel("Local Live model").disabled(manager.busy)
           .frame(maxWidth: .infinity, alignment: .leading)
         Text(model.description).font(.callout).foregroundStyle(.secondary)
+        if model != best && manager.isReady {
+          Toggle("Use a larger installed model for complex objective plans", isOn: $manager.specializePlans)
+            .help("Switching models can add startup time. No extra downloads.")
+        }
         if manager.isReady {
           Label("Installed · Ready offline", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
         } else if manager.busy {

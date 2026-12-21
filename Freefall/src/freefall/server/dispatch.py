@@ -570,6 +570,7 @@ def _single_target(label: str) -> bool:
 class SessionBrain(Brain):
     _named_navigation = False
     _navigation_receipt = None
+    _pending_click = None
     _single_click = False
     _direct_choice = False
     recording: Recording | None = None
@@ -660,6 +661,17 @@ class SessionBrain(Brain):
         if context:
             el["dialog"] = context
         return el
+
+    async def _settle(self) -> bool:
+        no_response = await super()._settle()
+        # An acknowledged click on an unchanged screen may already have
+        # worked. Reuse the navigation guard for a replan near the same
+        # point. A changed screen can legitimately have a new Next button.
+        if no_response and self._pending_click is not None:
+            self._navigation_receipt = self._pending_click
+            self._log("action_check", outcome="replan", reason="no_visible_response")
+        self._pending_click = None
+        return no_response
 
     def _stop_after_click(self, receipt):
         receipt.extra["bounded_click_ack"] = True
@@ -776,12 +788,14 @@ class SessionBrain(Brain):
                 timing.extra["task_owner"] = active.id
         elif cmd.verb in MUTATING:
             self._turn_acks += 1
-            self._navigation_receipt = None
+            self._navigation_receipt = self._pending_click = None
+            if cmd.verb in ("click", "double") and s.sent_cmd_id == cmd_id and not self.cfg.dry_run:
+                self._pending_click = (timing, cmd.args["x"] / frame.width, cmd.args["y"] / frame.height)
             if single and s.sent_cmd_id == cmd_id:
                 if bounded:
                     self._stop_after_click(timing)
                 elif self._named_navigation and timing.extra.get("verdict") == "allow":
-                    self._navigation_receipt = (timing, cmd.args["x"] / frame.width, cmd.args["y"] / frame.height)
+                    self._navigation_receipt = self._pending_click
             self._recoveries = 0
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
@@ -885,7 +899,7 @@ class SessionBrain(Brain):
         self._single_click = routed and single_click_request(task)
         self._direct_choice = routed and direct_choice_request(task)
         self._named_navigation = routed and named_navigation(task)
-        self._navigation_receipt = None
+        self._navigation_receipt = self._pending_click = None
         result = await super().run(task)
         await self.report_updates()
         return result

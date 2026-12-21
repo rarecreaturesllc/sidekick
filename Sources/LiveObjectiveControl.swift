@@ -62,7 +62,7 @@ extension LiveController {
         if let direct { proposals = direct }
         else {
           let result = try await localGenerate(system: LivePlanBuilder.systemMessage, prompt: text,
-                                               maxTokens: 896, id: id)
+                                               maxTokens: 896, id: id, planning: true)
           proposals = try LivePlanBuilder.decode(result)
         }
         let plan = try await LivePlanBuilder.build(text, end: end, proposals: proposals, native: native,
@@ -437,12 +437,14 @@ extension LiveController {
   }
 
   func localGenerate(system: String, prompt: String, image: Data? = nil, maxTokens: Int,
-                     id: UUID, onPartial: (@MainActor (String) -> Void)? = nil) async throws -> String {
+                     id: UUID, planning: Bool = false, onPartial: (@MainActor (String) -> Void)? = nil) async throws -> String {
     guard operationID == id, builtIn, consent, models.isReady, !Task.isCancelled else { throw CancellationError() }
     performance.inferenceCalls += 1
     let start = LivePerformance.now()
     defer { performance.measure("localReasoning", LivePerformance.ms(start)) }
-    let result = try await reason.generate(directory: models.directory, system: system, prompt: prompt,
+    let selected = planning ? models.planningModel() : models.selection
+    trace("Local inference", (planning ? "Plan" : image == nil ? "Text" : "Vision") + " · " + selected.title)
+    let result = try await reason.generate(directory: models.location(selected), system: system, prompt: prompt,
                                            image: image, maxTokens: maxTokens, keepWarm: listening, onPartial: onPartial)
     guard operationID == id, consent, !Task.isCancelled else { throw CancellationError() }
     if let stats = reason.lastSample {
@@ -488,7 +490,7 @@ extension LiveController {
         let verified = target.isEmpty || pid == observation.boundPID ? pid : nil
         let read = await LiveVisualRead.inspect(value, image: image, pid: verified)
         guard allowed() else { throw unavailable }
-        if let detail = read.detail { image = detail; source += ", requested corner only" }
+        if let detail = read.detail { image = detail; source += ", requested region only" }
         if let answer = read.answer {
           guard front == NSWorkspace.shared.frontmostApplication else { throw unavailable }
           direct = answer
@@ -510,6 +512,7 @@ extension LiveController {
       trace("Screen evidence", source)
       let result: String
       if let direct {
+        trace("Local screen read", "Answered without model inference")
         result = direct
         performance.measure("visualRead", LivePerformance.ms(start))
       } else {

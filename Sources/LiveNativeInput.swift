@@ -264,6 +264,21 @@ extension LiveNative {
 
   enum Search { case web, page, finder }
 
+  enum SearchRoute { case shortcut, focused, preserve }
+
+  /// Reuse an already-bound search field. Never select a draft with a
+  /// shortcut, and never inspect a value until the field's role is proven.
+  nonisolated static func searchRoute(_ kind: Search, recognized: Bool,
+    value: @autoclosure () -> String?, selected: @autoclosure () -> NSRange?,
+    address: (String) -> Bool) -> SearchRoute {
+    guard recognized else { return .shortcut }
+    guard let text = value() else { return .preserve }
+    if text.isEmpty { return .focused }
+    guard kind == .web, selected() == NSRange(location: 0, length: text.utf16.count),
+      address(text) else { return .preserve }
+    return .focused
+  }
+
   /// Match only actual search roles and known chrome, not arbitrary editable
   /// controls on web pages. Never send a Return to a page, chat or terminal.
   nonisolated static func searchRole(_ kind: Search, _ field: AXNode) -> Bool {
@@ -348,17 +363,30 @@ extension LiveNative {
     let originalTab = try await Self.background {
       kind == .finder ? nil : Self.tabs(target.window)?.selected
     }
-    if let old = target.focus, try await Self.background({
-      guard Self.searchRole(kind, old), let value = old.value, !value.isEmpty else { return false }
-      guard kind == .web, Self.selection(old) == NSRange(location: 0, length: value.utf16.count) else { return true }
-      return !Self.showsAddress(value, in: target.window)
-    }) {
+    let route = try await Self.background { () -> SearchRoute in
+      guard let old = target.focus else { return .shortcut }
+      return Self.searchRoute(kind, recognized: Self.searchRole(kind, old),
+        value: old.value, selected: Self.selection(old), address: { Self.showsAddress($0, in: target.window) })
+    }
+    let field: AXNode
+    switch route {
+    case .preserve:
       throw Failure.denied("Keep the existing search or clear its field first")
+    case .focused:
+      guard let old = target.focus, try await Self.background({
+        guard old.pid == target.app.processIdentifier, let owner = Target.child(old, kAXWindowAttribute),
+          CFEqual(owner.element, target.window.element), Self.sameTab(originalTab, in: target.window)
+          else { return false }
+        return try target.ready(field: true)
+      }) else { throw Failure.denied("The search field changed") }
+      field = old
+    case .shortcut:
+      try await shortcut(kind == .web ? "l" : "f", .maskCommand, target, run) {
+        Self.sameTab(originalTab, in: target.window) && (try? target.ready()) == true
+      }
+      guard let found = try await searchField(kind, target) else { throw Failure.uncertain("Search field not found") }
+      field = found
     }
-    try await shortcut(kind == .web ? "l" : "f", .maskCommand, target, run) {
-      Self.sameTab(originalTab, in: target.window) && (try? target.ready()) == true
-    }
-    guard let field = try await searchField(kind, target) else { throw Failure.uncertain("Search field not found") }
     let input = try await Self.background {
       Target(app: target.app, id: target.id, root: target.root, window: target.window, focus: field,
         document: kind == .finder ? nil : target.document)
@@ -373,7 +401,12 @@ extension LiveNative {
       return field.set(kAXValueAttribute, query as CFString)
     }
     guard try await Self.until(450, test: {
-      try await Self.background { try input.check(field: true, sameDocument: kind != .finder); return field.value == query }
+      try await Self.background {
+        try input.check(field: true, sameDocument: kind != .finder)
+        guard Self.searchRole(kind, field), field.value == query,
+          Self.sameTab(originalTab, in: target.window) else { return false }
+        return try input.ready(field: true, sameDocument: kind != .finder)
+      }
     }) else { throw Failure.uncertain("Check the search field") }
     if kind == .web {
       try await shortcut("return", [], input, run, field: true) {

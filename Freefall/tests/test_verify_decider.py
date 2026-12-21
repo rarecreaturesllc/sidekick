@@ -11,6 +11,7 @@ from freefall.decide import get_decider
 from freefall.decide.local import LocalDecider
 from freefall.decide.structured import StructuredDecider
 from freefall.decide.verify import VerifyingDecider
+from freefall.types import Frame
 import test_sidekick_planner
 
 _Planner = test_sidekick_planner.PlannerTests
@@ -38,6 +39,16 @@ class VerifyDeciderTests(unittest.IsolatedAsyncioTestCase):
 
     async def run_done(self, reply, *, prefix='type "sample"\n'):
         f = self.fixture(prefix, 'done "Completed"\n', turns=3)
+        # The verifier needs evidence after the edit, not the initial frame.
+        execute = f.execute
+
+        async def update(cmd, frame):
+            result = await execute(cmd, frame)
+            if cmd.verb == "type":
+                f.s.ring.push(Frame(b"updated", 320, 180, frame.t + 1))
+            return result
+
+        f.execute = update
         provider = Verdict(reply)
         f.brain.decider = VerifyingDecider(LocalDecider(), StructuredDecider(provider))
         task = f.s.tasks.add("Change the preview", activate=True)
@@ -53,6 +64,7 @@ class VerifyDeciderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("done", states)
         self.assertNotIn("unverified", states)
         self.assertTrue(provider.images and provider.images[-1], "verifier must receive the newest frame")
+        self.assertEqual(provider.images[-1][-1].seq, 2)
 
     async def test_negative_or_malformed_verdict_never_reports_done(self):
         for reply in (verdict(0.05), "YES", "", '{"answers": []}'):

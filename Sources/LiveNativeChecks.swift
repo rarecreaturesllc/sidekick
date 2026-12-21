@@ -2,11 +2,37 @@ import AppKit
 import FreefallCore
 
 extension LiveNative {
+  static func checkSearchRouting() {
+    for kind in [Search.web, .page, .finder] {
+      func privateRead() -> String? { preconditionFailure("Read an unrelated field") }
+      func selectionRead() -> NSRange? { preconditionFailure("Read an unrelated selection") }
+      func addressRead(_ text: String) -> Bool { preconditionFailure("Read an unrelated page") }
+      precondition(searchRoute(kind, recognized: false, value: privateRead(), selected: selectionRead(),
+                               address: addressRead) == .shortcut)
+      precondition(searchRoute(kind, recognized: true, value: nil, selected: selectionRead(),
+                               address: addressRead) == .preserve)
+      precondition(searchRoute(kind, recognized: true, value: "", selected: selectionRead(),
+                               address: addressRead) == .focused)
+      let text = "example.org/😀"
+      for length in 0...text.utf16.count {
+        for matches in [false, true] {
+          let route = searchRoute(kind, recognized: true, value: text,
+            selected: NSRange(location: 0, length: length), address: { _ in
+              precondition(kind == .web && length == text.utf16.count)
+              return matches
+            })
+          precondition(route == (kind == .web && matches && length == text.utf16.count ? .focused : .preserve))
+        }
+      }
+    }
+  }
+
   /// CPU-only checks. No opening apps, reading fields, posting keys or changing devices.
   static func runOfflineChecks() {
     // A cold launch gets longer to take focus than an app already running.
     precondition(focusWait(cold: true, finishedLaunching: true) > 5000 && focusWait(cold: false, finishedLaunching: false) > 5000)
     precondition(focusWait(cold: false, finishedLaunching: true) == 1500)
+    checkSearchRouting()
     checkWriteBoundaries()
     checkEditorOwnership()
     checkWindowFolder()

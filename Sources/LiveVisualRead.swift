@@ -42,20 +42,59 @@ enum LiveVisualRead {
     }
   }
 
-  /// Only replace the whole image for a single explicit corner. Keep enough
-  /// surrounding content to make a cropped control intelligible.
-  static func corner(_ question: String, width: Int, height: Int) -> CGRect? {
-    guard width >= 320, height >= 200,
-          question.range(of: #"\b(?:compare|between|and|versus|whole|entire|all|both|other|outside)\b"#,
+  /// Select a single named region of the current masked frame. Never capture
+  /// again or consult a prior frame. Ambiguous comparisons need the full view.
+  private struct Region {
+    let prefix: String
+    let position: String
+
+    static func parse(_ question: String) -> Region? {
+      let text = question.replacingOccurrences(of: "-", with: " ")
+      guard let match = text.range(
+        of: #"\b(?:(?:top|upper|lower|bottom) (?:left|right)(?: corner)?|(?:top|bottom|left|right) (?:half|side|third|edge)|(?:top|bottom) bar|(?:left|right) sidebar|(?:center|centre|middle)(?: third)?)(?: of (?:my |the |this )?(?:screen|display|window))?$"#,
+        options: .regularExpression) else { return nil }
+      let prefix = String(text[..<match.lowerBound]).trimmingCharacters(in: .whitespaces)
+      guard prefix.range(of: #"\b(?:compare|between|and|or|versus|whole|entire|all|both|other|outside|except|upper|lower|top|bottom|left|right|center|centre|middle)\b"#,
                          options: .regularExpression) == nil else { return nil }
-    let words = question.split(whereSeparator: { !$0.isLetter })
-    let positions = zip(words, words.dropFirst()).filter {
-      ["top", "upper", "bottom", "lower"].contains($0) && ["left", "right"].contains($1)
+      let position = String(text[match]).components(separatedBy: " of ")[0]
+      // A bare "center" in a name such as Notification Center is not a region.
+      if ["center", "centre", "middle"].contains(position),
+         !["in the", "at the", "on the", "read the"].contains(where: { prefix == $0 || prefix.hasSuffix(" " + $0) }) {
+        return nil
+      }
+      return Region(prefix: prefix, position: position)
     }
-    guard positions.count == 1, let (vertical, horizontal) = positions.first else { return nil }
-    let w = (width * 3 + 4) / 5, h = (height * 3 + 4) / 5
-    return CGRect(x: horizontal == "left" ? 0 : width - w,
-                  y: ["top", "upper"].contains(vertical) ? 0 : height - h, width: w, height: h)
+
+    var wantsText: Bool {
+      prefix.range(of: #"^read(?: the)?(?: text (?:at|in|on|from)(?: the)?)?$"#,
+                   options: .regularExpression) != nil
+    }
+
+    func rect(width: Int, height: Int) -> CGRect? {
+      guard (320...25_000).contains(width), (200...25_000).contains(height),
+            width * height <= 25_000_000 else { return nil }
+      let words = position.split(separator: " ")
+      let left = words.contains("left"), right = words.contains("right")
+      let top = words.contains("top") || words.contains("upper")
+      let bottom = words.contains("lower") || words.contains("bottom")
+      let w: Int, h: Int
+      if (left || right) && (top || bottom) {
+        // Include a margin past the midpoint for controls spanning a quadrant.
+        w = (width * 3 + 4) / 5
+        h = (height * 3 + 4) / 5
+      } else {
+        let divisor = words.contains("third") || words.contains("sidebar") ? 3 :
+          words.contains("edge") || words.contains("bar") ? 5 : 2
+        w = top || bottom ? width : (width + divisor - 1) / divisor
+        h = left || right ? height : (height + divisor - 1) / divisor
+      }
+      return CGRect(x: left ? 0 : right ? width - w : (width - w) / 2,
+                    y: top ? 0 : bottom ? height - h : (height - h) / 2, width: w, height: h)
+    }
+  }
+
+  static func region(_ question: String, width: Int, height: Int) -> CGRect? {
+    Region.parse(question)?.rect(width: width, height: height)
   }
 
   /// The caller supplies a verified front-app identity for the current
@@ -108,14 +147,14 @@ enum LiveVisualRead {
     if kind == .app || kind == .button {
       return Result(answer: pid.flatMap { focusedAnswer(kind, pid: $0) })
     }
-    guard kind == .text || question.contains("left") || question.contains("right"),
+    let region = kind == .text ? nil : Region.parse(question)
+    guard kind == .text || region != nil,
           let source = CGImageSourceCreateWithData(image as CFData, nil),
           let frame = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return Result() }
     if kind == .text { return Result(answer: read(frame)) }
-    guard let rect = corner(question, width: frame.width, height: frame.height),
+    guard let region, let rect = region.rect(width: frame.width, height: frame.height),
           let crop = frame.cropping(to: rect) else { return Result() }
-    if question.range(of: #"^read (?:the )?(?:text (?:at|in|on) (?:the )?)?(?:upper|top|bottom|lower)[ -](?:left|right)(?: corner)?$"#,
-                      options: .regularExpression) != nil, let answer = read(crop) {
+    if region.wantsText, let answer = read(crop) {
       return Result(answer: answer)
     }
     let bytes = NSMutableData()

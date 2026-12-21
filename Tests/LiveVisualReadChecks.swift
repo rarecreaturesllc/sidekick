@@ -25,10 +25,30 @@ import AppKit
       precondition(Read.intent(Read.normalized(query)) == .model)
     }
     for query in ["left", "compare top right and bottom left", "top right or upper left", "bottom"] {
-      precondition(Read.corner(query, width: 1280, height: 720) == nil)
+      precondition(Read.region(query, width: 1280, height: 720) == nil)
     }
-    precondition(Read.corner("bottom-right", width: 1280, height: 720) == CGRect(x: 512, y: 288, width: 768, height: 432))
+    precondition(Read.region("bottom-right", width: 1280, height: 720) == CGRect(x: 512, y: 288, width: 768, height: 432))
+    for query in ["notification center", "left sidebar or right half", "all the top bar",
+                  "top left compared with bottom right", "left half except the top bar", "right click"] {
+      precondition(Read.region(query, width: 1280, height: 720) == nil)
+    }
+    precondition(Read.region("left half", width: Int.max, height: 720) == nil)
+    precondition(Read.region("right half", width: 1280, height: 0) == nil)
+    precondition(Read.region("right sidebar", width: 1280, height: 720) == CGRect(x: 853, y: 0, width: 427, height: 720))
+    precondition(Read.region("bottom bar", width: 1280, height: 720) == CGRect(x: 0, y: 576, width: 1280, height: 144))
+    precondition(Read.region("what's in the center of my screen", width: 1280, height: 720)
+      == CGRect(x: 320, y: 180, width: 640, height: 360))
     let jpeg = fixture()
+    for query in ["Read the left sidebar", "Read the text in the upper-left corner",
+                  "Read the text on the left half of the screen", "Read the top third"] {
+      let local = await Read.inspect(query, image: jpeg, pid: nil)
+      precondition(local.answer == "HELLO WORLD" && local.detail == nil, query)
+    }
+    let right = await Read.inspect("What's on the right half?", image: jpeg, pid: nil)
+    let rightImage = NSBitmapImageRep(data: right.detail!)!
+    precondition(rightImage.pixelsWide == 640 && rightImage.pixelsHigh == 720)
+    let empty = await Read.inspect("Read the text", image: right.detail!, pid: nil)
+    precondition(empty.answer == nil)
     for query in ["Which button is focused?", "What app is this?", "Explain this", "What changed?"] {
       let result = await Read.inspect(query, image: jpeg, pid: nil)
       precondition(result.answer == nil && result.detail == nil)

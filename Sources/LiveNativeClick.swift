@@ -549,7 +549,7 @@ extension LiveNative {
       }
       guard fresh.bounds == bounds, bounds.contains(location), window.contains(location)
       else { throw Failure.denied("The control moved") }
-      if query.focus { try checkPage(tab, in: target) }
+      try checkPage(tab, in: target)
       try target.check()
       try Task.checkCancellation()
       guard LivePointer.isAt(location) else { throw CancellationError() }
@@ -559,6 +559,24 @@ extension LiveNative {
 
   private nonisolated static func alreadyFocused(_ control: Control, query: LiveControlQuery,
     target: Target, tab: Tab?, browser: Bool) throws -> Bool {
+    // A focused search field needs no pointer movement or second focus
+    // event. Check the actual hit and owner, including for web content.
+    if query.focus, !query.emptyEditor, let field = target.focus,
+       CFEqual(field.element, control.node.element),
+       field.attr(kAXFocusedAttribute) as? Bool == true {
+      let point = try control.probe(in: target, focus: true)
+      try control.verifyVisible(at: point, in: target, focus: true)
+      try control.checkPage(tab, in: target)
+      try target.check(field: true)
+      guard let window = target.window.frame, field.role == control.role,
+        field.attr(kAXFocusedAttribute) as? Bool == true,
+        let fresh = Control.match(field, role: control.role, name: field.title, description: field.label,
+          inForm: false, web: control.web, origin: control.origin, query: query, window: window, observingFocus: true),
+        fresh.bounds == control.bounds
+      else { throw Failure.denied("The focused control changed") }
+      try target.check(field: true)
+      return true
+    }
     if query.emptyEditor, let field = target.focus, let window = target.window.frame,
        CFEqual(field.element, control.node.element),
        query.canConfirmFocus(sameField: field.attr(kAXFocusedAttribute) as? Bool == true,
@@ -608,7 +626,7 @@ extension LiveNative {
     }
     let browser = Self.browsers.contains(target.id)
     let tab = try await Self.background {
-      browser && query.focus ? Self.tabs(target.window)?.selected : nil
+      browser ? Self.tabs(target.window)?.selected : nil
     }
     let (control, windowWasAtSource, location) = try await Self.background { () throws -> (Control, Bool, CGPoint?) in
       try target.check()
@@ -676,6 +694,7 @@ extension LiveNative {
         guard try target.ready(sameDocument: false) else { return false }
         if control.destination != nil {
           guard try control.reachedDestination(in: target, windowWasAtSource: windowWasAtSource) else { return false }
+          guard Self.sameTab(tab, in: target.window) else { return false }
           return try target.ready(sameDocument: false)
         }
         if let before = control.expanded {
@@ -683,6 +702,7 @@ extension LiveNative {
             control.node.attr(kAXHiddenAttribute) as? Bool != true,
             Target.child(control.node, kAXWindowAttribute).map({ CFEqual($0.element, target.window.element) }) != false
           else { return false }
+          try control.checkPage(tab, in: target)
           return try target.ready()
         }
         return false

@@ -5,6 +5,10 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # CI runs the native fixtures without packaging, speech synthesis or input registration.
 run_checks() {
+    python3 -IB scripts/test-sidekick-mcp.py
+    python3 -IB Tests/LiveModelProperties.py
+    swiftc -swift-version 5 -parse-as-library Sources/Live{Grammar,Route,NativeCatalog,Queue,Objective,PlanBuilder,VisualRead}.swift Tests/LivePlanChecks.swift -o "$work/check-plan"
+    "$work/check-plan"
     ./scripts/check-webkit.sh
     ./scripts/check-model-download.sh
     swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
@@ -38,6 +42,9 @@ codesign --verify --strict --deep "$app"
 "$app/Contents/Resources/brain/python/bin/python3" -IB -m unittest discover -s Freefall/tests -p test_instant_sidekick.py
 HF_HUB_OFFLINE=1 "$app/Contents/Resources/brain/python/bin/python3" -IB scripts/test-mlx.py
 cmp scripts/mlx-dictation.py "$app/Contents/Resources/mlx-dictation.py"
+cmp scripts/sidekick-mcp.py "$app/Contents/Resources/sidekick-mcp.py"
+swiftc -swift-version 5 -parse-as-library Sources/Live{Grammar,Route,NativeCatalog,Queue,Objective,MCP}.swift Tests/LiveMCPChecks.swift -o "$work/check-mcp"
+"$work/check-mcp" "$app/Contents/Resources"
 cmp scripts/live-reason.py "$app/Contents/Resources/live-reason.py"
 HF_HUB_OFFLINE=1 "$app/Contents/Resources/brain/python/bin/python3" -IB scripts/test-mlx-dictation.py
 "$app/Contents/MacOS/Sidekick" --check-input

@@ -621,7 +621,7 @@ extension LiveController {
         ? " · " + LiveFiles.safe(result.message, max: 140) : ""
       let timing = [result.contextMS, result.dispatchMS, result.verifyMS]
         .map { String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), $0) }.joined(separator: "/")
-      trace("Native result", "\(action.descriptor.id) · \(result.status.rawValue) · \(Int(LivePerformance.ms(began))) ms · stages \(timing)" + detail,
+      trace("Native result", "Step \(index + 1)/\(actions.count) · \(action.descriptor.id) · \(result.status.rawValue) · \(Int(LivePerformance.ms(began))) ms · stages \(timing)" + detail,
             suspected: failed)
       switch result.status {
       case .verified: break
@@ -826,6 +826,46 @@ extension LiveAction {
     case .rename: return "Renaming item · say stop or press Esc"
     case .newFolder: return "Creating folder · say stop or press Esc"
     default: return nil
+    }
+  }
+}
+
+extension LiveController {
+  func runMCP(_ request: LiveMCP, id: UUID) async {
+    func ready() -> Bool { validDrive(id) && builtIn && !listening && !sharing && !usesAudio && !connected }
+    let config = URL.applicationSupportDirectory.appending(path: "Sidekick/mcp.json")
+    do {
+      guard ready(), guardrail.start(), let resources = Bundle.main.resourceURL else {
+        throw LiveFailure("Check Live permissions and stop sharing first.")
+      }
+      let inspection = try await request.invoke(resources: resources, config: config)
+      guard ready(), let command = inspection.command, let tool = inspection.tool,
+        let binding = inspection.configID, LiveFiles.reviewable(command), LiveFiles.reviewable(tool)
+      else { throw LiveFailure("Could not verify the configured tool.") }
+      let detail = """
+        Run trusted local software as your user. Only approve a server you trust.
+        Server  \(command)
+        Tool  \(tool)
+        Alias  \(request.alias)
+        Query  \(request.query)
+        """
+      guard await review(title: "Allow this MCP lookup?", detail: detail, accept: "Allow once", id: id),
+            ready() else {
+        completeTurn(id, outcome: "MCP declined", message: "Cancelled", suspected: false)
+        return
+      }
+      status = "Looking up"
+      let reply = try await request.invoke(configID: binding, resources: resources, config: config)
+      guard ready(), let text = reply.text, LiveFiles.reviewable(text, multiline: true) else {
+        throw LiveFailure("No usable result from the tool.")
+      }
+      // Result is display-only. No speech, follow-up context, diagnostic text or planner.
+      completeTurn(id, outcome: "MCP lookup", message: "", success: true, quiet: true)
+      if !working { status = "MCP · " + text }
+    } catch {
+      guard operationID == id else { return }
+      completeTurn(id, outcome: "MCP stopped",
+        message: (error as? LiveFailure)?.localizedDescription ?? "Check your MCP configuration.")
     }
   }
 }

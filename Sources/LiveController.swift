@@ -645,6 +645,33 @@ import SwiftUI
   /// an absent speech ID nor a queued turn proves a typed user action.
   func sendFromSettings(_ text: String, localOnly: Bool = false) {
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.lowercased().hasPrefix("/mcp") {
+      guard !active, !listening, !checkingFromSettings, queue.isEmpty else { return }
+      guard !localOnly, let lookup = LiveMCP(value) else {
+        status = "Use Send with /mcp alias followed by an optional query."
+        return
+      }
+      guard consent, builtIn, mode == .drive, !usesAudio, !sharing, !demo,
+            !guardrail.interruptionPending, idleForTypedCheck?() == true,
+            NSApp.modalWindow == nil, !InjectedInput.shared.posting,
+            !InjectedInput.isOurs(NSApp.currentEvent?.cgEvent) else {
+        status = "Use On this Mac and Drive with app audio off. Stop listening first."
+        return
+      }
+      let id = UUID()
+      operationID = id
+      typedCheckID = id
+      localDraft = text
+      currentRequestSpoken = false
+      actionFailed = false
+      turnStarted = LivePerformance.now()
+      turnID = diagnostics.begin("MCP")
+      working = true
+      answer = ""
+      status = "Checking tool"
+      execution = Task { [weak self] in await self?.runMCP(lookup, id: id) }
+      return
+    }
     if localOnly {
       guard !active, !listening, !checkingFromSettings, queue.isEmpty else { return }
       guard let action = Self.localAction(value) else {
@@ -711,6 +738,10 @@ import SwiftUI
     guard !value.isEmpty else { return }
     let log = diagnostics
     let requestID = diagnosticID ?? log.begin("Live")
+    if value.lowercased().hasPrefix("/mcp") {
+      log.finish(requestID, "MCP requires explicit Settings submission")
+      return
+    }
     var route: LiveRoute = localAction.map { .actions([$0]) }
       ?? (settingsCheck != nil ? .planner : LiveRouter.route(value, finalSpeech: fromSpeech && capturedReplies?.isEmpty == true))
     let safetyControl = route.isSafetyControl
@@ -1911,6 +1942,11 @@ import SwiftUI
     checkPlannerApprovals()
     checkFrameCounters()
     checkBrainLifetime()
+    precondition(LiveMCP("/mcp weather New York")?.query == "New York")
+    precondition(LiveMCP("/mcp clock")?.query == "")
+    for invalid in ["/mcp", "/mcp ../foo", "/mcp tool\nrun", "/mcp tool " + String(repeating: "x", count: 2049)] {
+      precondition(LiveMCP(invalid) == nil)
+    }
     checkBrainAnswers()
     let name = UUID().uuidString
     let dir = URL.temporaryDirectory.appending(path: name)

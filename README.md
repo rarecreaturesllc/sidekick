@@ -63,6 +63,37 @@ Switch to **Live** and approve screen control when prompted. Sidekick listens co
 
 Right-click Orb or Pip to open Settings or switch characters. Hover to reveal the Live controls.
 
+### Screen details and checked steps
+
+Try “Read the left sidebar” or “What’s in the center of my screen?” Sidekick crops a region from the current masked frame. For literal text, local OCR gets the first attempt. Regions are geometric estimates, so a sidebar may extend beyond the crop.
+
+In **On this Mac** with **Drive** and app audio off, try “Verify Safari is running then verify within 12 seconds Safari window title contains Projects then scroll down”. Review the plan before starting. Each step waits for its prerequisite. Checks default to 30 seconds. You can also check a file with “Verify file /absolute/path/to/report.pdf”. Use only paths you want Sidekick to monitor.
+
+Direct plans skip inference. To use a larger model for complex objective plans, select a smaller model and enable **Use a larger installed model for complex objective plans**. Sidekick picks the largest compatible model already installed. Model switching may add startup time. Screen answers continue using the selected model.
+
+Diagnostics records step numbers, outcomes, timing and the inference path. If an approved edit or submission has no visible confirmation, check the app before trying again. For ordinary navigation, the planner can look for a different target.
+
+### Optional MCP lookups
+
+Only configure software you trust. The server runs as your user and may access files or the network. The server reports its own read-only status. Sidekick cannot enforce that claim.
+
+Create a private file at `~/Library/Application Support/Sidekick/mcp.json` with permissions `0600`. Replace the example path and tool with a local MCP stdio server you have installed.
+
+```json
+{
+  "weather": {
+    "command": "/absolute/path/to/weather-server",
+    "args": [],
+    "tool": "forecast",
+    "queryKey": "city"
+  }
+}
+```
+
+With **On this Mac**, **Drive** and Live permissions enabled, stop listening and turn off app audio. Type `/mcp weather San Francisco` in Live settings and choose **Send**. Inspect the server, tool and query before approving. For a tool that takes no arguments, omit `queryKey` and type only `/mcp alias`.
+
+The bridge sends one literal string or no arguments. It requires a tool marked read-only, rejects a destructive flag, limits each request to eight seconds and displays up to 4,000 bytes of text. The result stays out of the planner. No tools are configured by default.
+
 ## Uninstall
 
 Use Peel or open the embedded **Uninstall Sidekick.app**. End any live session, finish or discard the current draft, and pause downloads first. The confirmation defaults to Cancel. On confirmation, Sidekick turns off its input source and login item, quits, resets its preferences, and moves both app components and Sidekick-owned data to the Trash. This includes local history, model downloads and partials, planner data, logs, caches, and the installation receipts. Empty the Trash when ready to reclaim disk space.

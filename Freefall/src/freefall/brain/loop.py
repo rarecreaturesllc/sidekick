@@ -299,6 +299,18 @@ def chord_keys(keys: list[str]) -> set[str]:
     return out - {"fn", "globe"}
 
 
+def needs_receipt(cmd: Command, reviewed: bool, held: set[str]) -> bool:
+    """A posted action that could duplicate an edit, submission or approved effect."""
+    if reviewed or cmd.verb in ("type", "el_type", "drag"):
+        return True
+    if cmd.verb != "press":
+        return False
+    keys = chord_keys([*held, *cmd.args.get("keys", [])])
+    return bool(keys & {"return", "enter", "delete", "forwarddelete", "backspace"}) or (
+        bool(keys & {"cmd", "control"}) and bool(keys & {"v", "x", "w", "q", "s", "z"})
+    )
+
+
 def private_drive_shortcut(cmd: Command, platform: str | None = None) -> bool:
     """True for a `press` Private Drive refuses: a system-wide shortcut, or
     on macOS a screenshot chord."""
@@ -532,6 +544,8 @@ class Brain:
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
+        self._turn_needs_receipt = False
+        self._last_needs_receipt = False
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
@@ -1437,6 +1451,7 @@ class Brain:
         mouse = cmd.verb in ("hold", "release") and cmd.args.get("key") == "mouse"
         hold_at = self._hold_points.pop(id(cmd), None) if mouse and cmd.verb == "hold" else None
         held = set(self.gate.held)  # restored if a stop skips this line after finalize
+        reviewed = False
         if mouse and cmd.verb == "hold" and hold_at is None:
             # With no known point, a refused release could not move back to
             # where the button went down: refuse the hold instead.
@@ -1446,7 +1461,9 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            verdict = await self._finalize(cmd, await assessment)
+            assessed = await assessment
+            reviewed = assessed.action == "confirm"  # finalize changes the verdict in place
+            verdict = await self._finalize(cmd, assessed)
         timing.extra["verdict"] = verdict.action
         if verdict.fast:
             timing.extra["risk_backend"] = verdict.backend
@@ -1499,6 +1516,7 @@ class Brain:
             self._log("fast_path_fallback", line=cmd.raw)
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, **(plan or {}))
+            reviewed = reviewed or again.action == "confirm"
             verdict = await self._finalize(cmd, again)
             timing.extra["verdict"] = verdict.action
             timing.extra["risk_backend"] = verdict.backend
@@ -1537,6 +1555,8 @@ class Brain:
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
+                self._last_needs_receipt = needs_receipt(cmd, reviewed, held)
+                self._turn_needs_receipt |= self._last_needs_receipt
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
@@ -2185,9 +2205,19 @@ class Brain:
             return False
         return rect[2] * rect[3] < self.cfg.replan_min_area * f.width * f.height
 
+    def _hold_uncertain(self, result: RunResult) -> bool:
+        """No response or a failed check cannot prove a posted edit failed."""
+        if self.cfg.dry_run or not self._turn_needs_receipt:
+            return False
+        result.status = "unverified"
+        result.summary = self._done_summary or ""
+        result.error = "An action may already have taken effect. Check the result before repeating it."
+        self._log("action_check", outcome="held", reason="uncertain_effect")
+        return True
+
     async def _settle(self) -> bool:
         """Wait (bounded) until the screen shows a reaction to our last action.
-        True when a click or a Return since the last settle changed nothing on
+        True when a click or an action requiring evidence changed nothing on
         screen (public #624): the model is told, and a done written after it
         is not taken as done.
 
@@ -2199,24 +2229,23 @@ class Brain:
             changed = await self.ring.wait_change_after(
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
+            # A frame already in the ring before dispatch is never a receipt,
+            # even when its timestamp is ahead of the local session clock.
+            if (changed is not None and self._last_mutating_cmd is not None
+                    and self._seq_at_mutation is not None and changed.seq <= self._seq_at_mutation):
+                changed = None
             if changed is not None:
                 await self._quiet(changed)
             moved = self._moved_since_mutation(self._last_posted_client_t)
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
-                if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
+                if self._last_needs_receipt or cmd.verb in ("click", "double", "el_press"):
                     no_change = True
-                    self.feedback.append(
-                        f"No visible screen change after {cmd.as_written}. "
-                        "In web browsers or background mode, Return may not submit the form: "
-                        "try clicking the Search or Submit button or focusing the field first."
-                    )
-                elif cmd.verb in ("click", "double", "el_press"):
-                    no_change = True
-                    self.feedback.append(
-                        f"No visible screen change after {cmd.as_written}. "
-                        "Verify the target position or try a different control."
-                    )
+                    if not self._turn_needs_receipt:
+                        self.feedback.append(
+                            "No visible response to the last click. Inspect the target, check focus and "
+                            "look for an alternate control. Do not repeat the same click."
+                        )
             self._last_mutating_cmd = None
         return no_change
 
@@ -2493,6 +2522,7 @@ class Brain:
                 else:
                     self._hold = asyncio.Event()
             self._turn_mutated = self._turn_yielded = False
+            self._turn_needs_receipt = False
             self._turn_acks = 0
             self._inspected = self._showed = self._refused_turn = False
             self._turn_strokes = self._stroke_points = 0
@@ -2617,11 +2647,13 @@ class Brain:
                 if (self.cfg.verify_done or acted) and await self._settle():
                     # The done turn's own action changed nothing on screen
                     # (public #624): that is not done, whatever the summary says.
+                    if self._hold_uncertain(result):
+                        break
                     self.print("done refused: the last action changed nothing on screen")
                     self._log("done_check", ok=False, reason="no visible change after the last action")
                     self.feedback.append(
-                        "You wrote done, but your last action changed nothing on screen, so it did not take "
-                        "effect. If the task was already complete before it, reply with done alone; "
+                        "The last action has no visible confirmation. If the task is already complete, "
+                        "reply with done alone; "
                         "otherwise try another way."
                     )
                     if self._after_repeat(changes0, result):
@@ -2645,6 +2677,8 @@ class Brain:
                     )
                     break
                 if p is not None and p < self.cfg.done_threshold:
+                    if self._hold_uncertain(result):
+                        break
                     # Verification already waited for the screen. Count this
                     # attempt before a retry, including a skipped last turn.
                     if not self.cfg.dry_run and self._after_repeat(changes0, result):
@@ -2667,7 +2701,8 @@ class Brain:
                 result.status, result.summary = "done", summary
                 break
             # Let the screen react before the next observation.
-            await self._settle()
+            if await self._settle() and self._hold_uncertain(result):
+                break
             if self._after_repeat(changes0, result):
                 break
         result.turns = turn
