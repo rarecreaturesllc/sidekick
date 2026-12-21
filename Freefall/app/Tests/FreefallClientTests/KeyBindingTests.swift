@@ -10,11 +10,19 @@ import Testing
 /// was in front for their frame, for their approval, and (for destructive
 /// keys) the app the request names.
 extension SampleStallTests {
+    /// Which app gets the keys, not how fresh the frame is: on a busy Mac the
+    /// 150 ms of `fixture()` passes between a frame and its command.
+    func keyFixture() throws -> Fixture {
+        let f = try fixture()
+        f.s.freshFor = 60
+        return f
+    }
+
     static let finder = FrontApp(pid: 100, bundle: "com.apple.finder", name: "Finder")
     static let zed = FrontApp(pid: 200, bundle: "dev.zed.Zed", name: "Zed")
 
     @Test func aKeyIsRefusedWhenAnotherAppCameForwardAfterItsFrame() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         let front = Box(Self.finder)
         f.s.frontApp = { front.value }
@@ -41,7 +49,7 @@ extension SampleStallTests {
     }
 
     @Test func anApprovalForOneAppNeverReleasesAKeyIntoAnother() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         let front = Box(Self.zed)
         f.s.frontApp = { front.value }
@@ -57,7 +65,7 @@ extension SampleStallTests {
     }
 
     @Test func aDestructiveKeyWaitsForTheAppTheRequestNames() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         let front = Box(Self.zed)
         f.s.frontApp = { front.value }
@@ -82,7 +90,7 @@ extension SampleStallTests {
     /// The front app changes after three chunks of a `type`: it stops there,
     /// and since text already went in the error stands (never a replayable stale).
     @Test func typingStopsWhereAnotherAppCameForward() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         let typed = { f.poster.log.filter { $0.0.kind == .unicode }.count }
         f.s.frontApp = { typed() >= 3 ? Self.zed : Self.finder }
@@ -97,10 +105,42 @@ extension SampleStallTests {
         #expect(c1?.observed?["detail"] == .string(ClientSession.frontChanged))
     }
 
+    /// The next pieces of a long `type` go nowhere once the person switched
+    /// apps, even while AppKit still names the old app in front.
+    @Test func typingStopsWhenOnlyAccessibilitySeesTheSwitch() async throws {
+        let f = try keyFixture()
+        defer { f.s.close() }
+        let typed = { f.poster.log.filter { $0.0.kind == .unicode }.count }
+        f.s.frontApp = { Self.finder }
+        f.s.focusedPID = { typed() >= 2 ? Self.zed.pid : Self.finder.pid }
+        f.frame(1, changed: [0, 0, 400, 250])
+        f.deliver("c1", "type \"" + String(repeating: "abcdefghij", count: 10) + "\"", frame: 1)
+        #expect(await waitFor(f, "c1")?.ok == false)
+        #expect(typed() == 2 && f.note("c1").hasPrefix("front_changed:focus"), "\(f.note("c1"))")
+    }
+
+    /// On some Macs Accessibility never names the app with focus: an open
+    /// that worked is not reported as failed there. A named other app is.
+    @Test func anOpenCountsWhenAccessibilityNamesNoApp() {
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
+        ex.focusSilence = 0.05
+        ex.resolveOpen = { _ in .app(path: "/Applications/Fixture.app") }
+        ex.performOpen = { _, _ in nil }
+        ex.runningPID = { _ in 200 }
+        ex.liveFrontPID = { nil }
+        ex.frontmostPID = { 200 }
+        #expect(ex.open("Fixture").ok)
+        ex.frontmostPID = { 100 }
+        #expect(ex.open("Fixture").error == "open_not_active")
+        ex.frontmostPID = { 200 }
+        ex.liveFrontPID = { 100 }
+        #expect(ex.open("Fixture").error == "open_not_active")
+    }
+
     /// Plain keys and text follow an open to the app it brought forward;
     /// a close key planned on the same frame is stale until a new frame.
     @Test func plainKeysFollowAnOpenToTheAppItBroughtForward() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         let front = Box(Self.finder)
         let opened = Box<pid_t?>(Self.zed.pid)
@@ -155,7 +195,7 @@ extension SampleStallTests {
 
     /// A key whose frame has no record (none named, never seen, or evicted) is refused.
     @Test func aKeyWithoutAFrameRecordIsRefused() throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.frame(1, changed: [0, 0, 400, 250])
         let press = Command.press(keys: ["a"])
@@ -170,7 +210,7 @@ extension SampleStallTests {
 
     /// `hold cmd` then `press w` is cmd+w: it waits for the app the request names.
     @Test func aHeldCmdMakesALaterWAClose() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.s.frontApp = { Self.zed }
         f.s.requestApp = RequestApp(name: "Finder", bundles: ["com.apple.finder"])
@@ -189,7 +229,7 @@ extension SampleStallTests {
     /// A refused key after `hold cmd`, then the task ends (Live's end calls
     /// userStop): cmd is let go, nothing stays held.
     @Test func aRefusedLineThenTheEndReleasesAHeldModifier() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.s.frontApp = { Self.zed }
         f.s.requestApp = RequestApp(name: "Finder", bundles: ["com.apple.finder"])
@@ -208,7 +248,7 @@ extension SampleStallTests {
 
     /// A request that names two apps: a destructive key may go to either.
     @Test func aDestructiveKeyMayGoToAnyAppTheRequestNames() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         let front = Box(Self.finder)
         f.s.frontApp = { front.value }
@@ -236,7 +276,7 @@ extension SampleStallTests {
     /// over is still focused with no sheet; the approval is dropped when the
     /// command finishes.
     @Test func anApprovedCloseKeyPostsOnlyInTheWindowItWasApprovedIn() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.s.frontApp = { Self.finder }
         let still = Box(true)
@@ -266,7 +306,7 @@ extension SampleStallTests {
 
     /// Accessibility that gives no focus answer is asked once per command, not before every key.
     @Test func accessibilityThatDoesNotAnswerIsAskedOncePerCommand() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         let asked = Box(0)
         f.s.focusedPID = { asked.value += 1; return nil }
@@ -300,7 +340,7 @@ extension SampleStallTests {
 
     /// Each frame names the app in front when it went out (Private mode: only the target).
     @Test func eachFrameNamesTheAppInFront() throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         let frame = CapturedFrame(jpeg: Data(), seq: 1, ts: 0, width: 400, height: 250, display: SampleStallTests.display,
                                   changedRect: [], cropped: false, windows: nil, captured: 0)
@@ -313,7 +353,7 @@ extension SampleStallTests {
 /// the window focused for their frame, with or without an approval.
 extension SampleStallTests {
     @Test func aCloseKeyNeedsAFocusAnswerAndPlainKeysDoNot() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.s.frontApp = { Self.finder }
         f.s.focusedPID = { nil }
@@ -331,7 +371,7 @@ extension SampleStallTests {
     /// Quit and close post only as exactly cmd+q and cmd+w: every other
     /// variant is refused before any binding, held modifiers included.
     @Test func onlyExactQuitAndCloseChordsPost() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.s.frontApp = { Self.finder }
         f.frame(1, changed: [0, 0, 400, 250])
@@ -351,7 +391,7 @@ extension SampleStallTests {
     /// Delete posts with cmd only as exactly cmd+delete: every other cmd
     /// delete chord is refused before any binding.
     @Test func onlyExactCmdDeletePosts() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.s.frontApp = { Self.finder }
         f.frame(1, changed: [0, 0, 400, 250])
@@ -371,7 +411,7 @@ extension SampleStallTests {
     /// No approval needed: the window focused when the frame went out is the
     /// one a close or delete key may act on.
     @Test func aCloseKeyActsOnlyInTheWindowFocusedForItsFrame() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.s.frontApp = { Self.finder }
         let still = Box(true)
@@ -399,7 +439,7 @@ extension SampleStallTests {
     /// The app recorded with a frame is read when it goes out: an app that
     /// came forward around its capture makes that record doubtful.
     @Test func keysOnAFrameCapturedAroundAnAppSwitchAreRefused() async throws {
-        let f = try fixture()
+        let f = try keyFixture()
         defer { f.s.close() }
         f.s.frontApp = { Self.finder }
         f.s.noteActivation(at: f.s.clock.now())

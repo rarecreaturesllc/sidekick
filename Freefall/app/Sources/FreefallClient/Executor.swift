@@ -246,7 +246,12 @@ public final class Executor {
     /// The app with focus, read live from Accessibility (not AppKit's
     /// cached frontmost app, which lags off the main thread): an `open` in
     /// Drive is done only once the app it opened has it.
-    public var liveFrontPID: () -> pid_t? = { FocusedApp.systemWide() }
+    /// Waits at most 0.1 s, so an app that does not answer cannot hold this
+    /// queue (and Stop with it).
+    public var liveFrontPID: () -> pid_t? = { FrontApp.focusedPID() }
+    /// How long `open` hears nothing from Accessibility before the frontmost
+    /// app decides: on some Macs that read fails every time (public #1217).
+    var focusSilence = 0.3
     /// Private mode: the process instance capture is bound to (the app the
     /// user shares). The session sets it; nil falls back to the target app
     /// by name, taken once per command.
@@ -1011,11 +1016,18 @@ public final class Executor {
         if mode == .drive, case .app(let path) = target {
             // Already running behind another app: the workspace call returns
             // and AppKit may still call it active from before. Wait for the
-            // focus itself; unknown counts as not there.
+            // focus itself; while Accessibility names no app at all, the
+            // frontmost app counts after `focusSilence`.
             guard let pid = runningPID(path) else { return fail("open_not_active") }
-            let deadline = clock.now() + 2
-            while liveFrontPID() != pid {
-                guard clock.now() < deadline else { return fail("open_not_active") }
+            let start = clock.now()
+            var answered = false
+            while true {
+                let focused = liveFrontPID()
+                if focused == pid { break }
+                if focused != nil { answered = true }
+                let waited = clock.now() - start
+                if !answered, waited >= focusSilence, frontmostPID() == pid { break }
+                guard waited < 2 else { return fail("open_not_active") }
                 usleep(20_000)
             }
         }
