@@ -12,7 +12,7 @@ from PIL import Image
 from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import STOPPED_BEFORE_SEND, Brain
+from ..brain.loop import STOPPED_BEFORE_SEND, UNCERTAIN_EFFECT, Brain
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, POINTER, Command, describe_command, parse_line
 from ..elements import _clean_text
@@ -411,7 +411,8 @@ class WireSink(Executor):
             return ExecResult(
                 cmd,
                 error=(reply or {}).get("error") or "no acknowledgement",
-                detail=detail if detail in CLIENT_DETAILS else None,
+                detail=PARTLY_POSTED if (reply or {}).get("error") == "stale_target" and _number(reply.get("at"))
+                else detail if detail in CLIENT_DETAILS else None,
             )
         if cmd.verb in MUTATING:
             acked = s.clock.now()
@@ -466,8 +467,18 @@ RECOVERY_HINTS = {
 }
 # observed.detail codes a client refusal may carry (ExecResult.detail).
 CLIENT_DETAILS = {"front_changed"}
+# A stale_target the client reports with a post time: its input had started
+# (a drag, or text) when the screen changed, so it may have partly happened.
+PARTLY_POSTED = "partly_posted"
 # Refusals the planner can recover from in Drive too: the client posted nothing.
 DRIVE_RECOVERABLE = {"wrong_app"}
+# Failures that only say a line missed its target or could not be confirmed.
+# What ran before may still have finished the task, so the screen is judged
+# (Brain._judge_unfinished). Every other code is a refusal and stands.
+MISSED = {
+    "target_changed", "off_target_element", "ax_focus_failed", "insertion_unverified", "replacement_unverified",
+    "selection_unverified", "no acknowledgement",
+}
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
@@ -487,6 +498,10 @@ def recoverable(error, mode):
     if mode not in ("background", "dry-run") and code not in DRIVE_RECOVERABLE:
         return None
     return RECOVERY_HINTS.get(code)
+
+
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def client_to_session(at, frame):
@@ -673,7 +688,10 @@ class SessionBrain(Brain):
         self._pending_click = None
         return no_response
 
-    def _stop_after_click(self, receipt):
+    def _stop_after_click(self, receipt, bounded=False):
+        # A direct click request ends on its receipt at once, with no model
+        # call; a click stopped as a likely replay is judged first.
+        self._judge_exit = not bounded
         receipt.extra["bounded_click_ack"] = True
         self._unverified_exit = "click sent. Check the result before repeating it."
         self.interrupt("single click acknowledged")
@@ -710,6 +728,7 @@ class SessionBrain(Brain):
             if retry:
                 self._stop_after_click(retry)
             else:
+                self._judge_exit = False
                 self._unverified_exit = "expected a single left click. Check the target before continuing."
                 self.interrupt("unexpected action for a single click")
             return
@@ -769,6 +788,14 @@ class SessionBrain(Brain):
                     self._turn_yielded = self._turn_acks == 0
                 elif error == USER_ACTIVE_PARTIAL:
                     self.feedback.append(USER_ACTIVE_PARTIAL_NOTE)
+                    if cmd.verb in ("type", "el_type"):
+                        self._turn_inserts.add(cmd.as_written)
+                elif timing.extra.get("detail") == PARTLY_POSTED:
+                    # Never planned again: the same drag or text could land twice.
+                    self._unverified_exit = UNCERTAIN_EFFECT
+                    self._acted = True
+                else:
+                    self._stale_turn = True
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
@@ -777,6 +804,11 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
+                self._line_failed = (
+                    str(error).split(":")[0] in MISSED
+                    and timing.extra.get("verdict") != "deny"
+                    and not self.killswitch.stopped
+                )
                 self.killswitch.trigger("command failed or denied")
         elif cmd.verb == "note":
             await s.publish_tasks()
@@ -793,7 +825,7 @@ class SessionBrain(Brain):
                 self._pending_click = (timing, cmd.args["x"] / frame.width, cmd.args["y"] / frame.height)
             if single and s.sent_cmd_id == cmd_id:
                 if bounded:
-                    self._stop_after_click(timing)
+                    self._stop_after_click(timing, bounded=True)
                 elif self._named_navigation and timing.extra.get("verdict") == "allow":
                     self._navigation_receipt = self._pending_click
             self._recoveries = 0
