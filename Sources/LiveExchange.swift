@@ -23,8 +23,16 @@ struct LiveExchange {
   enum View { case current, previous, comparison }
   static func view(_ question: String) -> View {
     let text = question.lowercased()
-    if text.range(of: #"\b(what (?:just |has |has just )?changed|what.s changed|what just (?:appeared|popped up|disappeared)|compare (?:this |it )?(?:to|with) (?:the )?(?:last|previous)|before and after)\b"#, options: .regularExpression) != nil { return .comparison }
-    if text.range(of: #"\b(?:a (?:moment|second|few seconds) ago|previous (?:screen|frame)|just before|what was that (?:error|message|popup|dialog))\b"#, options: .regularExpression) != nil { return .previous }
+    func has(_ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+    // "What changed in version 2" and "compare this to the previous quarter"
+    // ask about the content of one screen, not about two moments.
+    if has(#"\bwhat (?:has )?just (?:changed|appeared|popped up|disappeared)\b"#) ||
+       has(#"\bwhat(?: has|.s)? changed(?: (?:here|(?:just )?now|on (?:my|the|this) (?:screen|display|page|window)))?\W*$"#) ||
+       has(#"\bcompare (?:this |it )?(?:to|with) (?:the )?(?:last|previous)(?: (?:one|screen|frame|view))?\W*$"#) ||
+       has(#"\bbefore and after\b.*\bscreen\b|\bscreen\b.*\bbefore and after\b"#) { return .comparison }
+    if has(#"\b(?:a (?:moment|second|few seconds) ago|what was that (?:error|message|popup|dialog))\b"#) ||
+       has(#"\bjust before(?: (?:this|that|now))?\W*$"#) ||
+       (has(#"\bprevious (?:screen|frame)\b"#) && !has(#"\b(?:how|go|get|back|return)\b"#)) { return .previous }
     return .current
   }
 
@@ -65,6 +73,13 @@ struct LiveExchange {
     precondition(view("What does this mean?") == .current)
     precondition(view("What just changed?") == .comparison)
     precondition(view("What was that error a second ago?") == .previous)
+    for text in ["What changed?", "What’s changed on my screen?", "What has just popped up?",
+                 "Compare this with the previous screen."] { precondition(view(text) == .comparison, text) }
+    for text in ["What changed in version 3.1?", "Compare this to the previous quarter", "Explain the before and after photos",
+                 "How do I go back to the previous screen?", "What does it say just before the price?"] {
+      precondition(view(text) == .current, text)
+    }
+    precondition(view("What was on the previous screen?") == .previous)
   }
 }
 

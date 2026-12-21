@@ -176,3 +176,101 @@ with TemporaryDirectory() as temp:
     run(["xcrun", "swiftc", "-j", "2", "-swift-version", "5", "-parse-as-library",
          "-enable-bare-slash-regex", *files, probe, "-o", "probe"], cwd=temp, check=True, timeout=120)
     run(["./probe"], cwd=temp, check=True, timeout=30)
+
+# Barge-in over a spoken answer, and an answer that outlives a pointer move to
+# another display. Production files with inert capture, screens and playback.
+observation = "\n".join(line for line in (src / "LiveObservation.swift").read_text().splitlines()
+                        if not line.startswith("import Freefall"))
+answers = observation + r"""
+struct CapturedFrame { var captured: Double? = 0 }
+final class ObservationHistory: @unchecked Sendable {
+  private(set) var epoch = UUID()
+  func invalidate(at: Double) { epoch = UUID() }
+  func record(_ frame: CapturedFrame) {}
+  func sample(at: Double) -> (current: CapturedFrame, previous: CapturedFrame?, epoch: UUID)? { nil }
+}
+struct SessionClock: Sendable { func now() -> Double { 9 }; func ms(since: Double) -> Double { 0 } }
+struct CaptureOptions {
+  enum Mode { case screen, app }
+  var excludedBundles = Set<String>(), maxFPS = 0.0, maxEdge = 0, adaptive = false, heartbeat = 0.0
+  var jpegQuality = 0.0, mode = Mode.screen, displayID: UInt32?, targetApp = "", targetWait = 0.0
+}
+final class ScreenCapturer: @unchecked Sendable {
+  static var last: ScreenCapturer?
+  let options: CaptureOptions
+  var onGap: (() -> Void)?, onError: ((String) -> Void)?
+  init(options: CaptureOptions, clock: SessionClock, frame: @escaping (CapturedFrame) -> Void) {
+    self.options = options
+    Self.last = self
+  }
+  func start() async throws {}
+  func stop() {}
+  func interact(refresh: Bool = false) {}
+}
+struct ProcessIdentity: Equatable { let pid: pid_t; static func of(_ pid: pid_t) -> Self? { Self(pid: pid) } }
+enum Apps { static func find(_ name: String) -> NSRunningApplication? { nil } }
+enum Displays {
+  struct Display { let id: UInt32 }
+  static var pointer: UInt32 = 1
+  static func containing(_ id: UInt32) -> Display? { Display(id: id) }
+}
+var secure = false, shared = true
+func CGPreflightScreenCaptureAccess() -> Bool { shared }
+func AXIsProcessTrusted() -> Bool { true }
+func IsSecureEventInputEnabled() -> Bool { secure }
+
+@MainActor final class LiveController {
+  let answerSpeech = LiveAnswerSpeech()
+  var speak = true, operationID = UUID(), stopped = 0, replies = [[Int]]()
+  func isSpokenReply(_ text: String) -> Bool { false }
+  func activeSpokenReplies() -> [[Int]] { replies }
+  func stopPlannerSpeech() { stopped += 1 }
+}
+
+@main @MainActor enum Answers {
+  static func main() {
+    LiveAnswerSpeech.check()
+    let live = LiveController()
+    live.replies = [["version", "3", "1", "is", "available"].map(\.hashValue)]
+    live.interruptAnswer(for: "version three")
+    precondition(live.stopped == 0, "The answer interrupted itself")
+    live.interruptAnswer(for: "wait")
+    live.interruptAnswer(for: "version three stop")
+    precondition(live.stopped == 2)
+
+    let screen = LiveObservation()
+    screen.start(target: "")
+    let answering = screen.epoch
+    precondition(screen.valid(answering))
+    Displays.pointer = 2
+    screen.interact()  // a voice onset after the pointer moved
+    precondition(ScreenCapturer.last!.options.displayID == 2 && screen.epoch != answering)
+    precondition(screen.valid(answering), "Moving the pointer lost the answer")
+    Displays.pointer = 1
+    screen.interact()
+    precondition(screen.valid(answering))
+    secure = true
+    precondition(!screen.valid(answering))
+    secure = false
+    shared = false
+    precondition(!screen.valid(answering))
+    shared = true
+    let current = screen.epoch
+    ScreenCapturer.last!.onGap!()
+    precondition(!screen.valid(current), "A capture gap kept its picture")
+    screen.stop()
+    screen.start(target: "")
+    precondition(!screen.valid(answering) && screen.valid(screen.epoch))
+    screen.stop()
+    print("PASS Live answer barge-in and display changes")
+  }
+}
+"""
+
+with TemporaryDirectory() as temp:
+    probe = Path(temp) / "Answers.swift"
+    probe.write_text(answers)
+    files = [src / (name + ".swift") for name in ("LiveRoute", "LiveGrammar", "LiveNativeCatalog", "LiveAnswerSpeech")]
+    run(["xcrun", "swiftc", "-j", "2", "-swift-version", "5", "-parse-as-library",
+         "-enable-bare-slash-regex", *files, probe, "-o", "answers"], cwd=temp, check=True, timeout=120)
+    run(["./answers"], cwd=temp, check=True, timeout=30)

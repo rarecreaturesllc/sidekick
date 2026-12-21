@@ -11,6 +11,9 @@ import FreefallCore
   private var clock = SessionClock()
   private var targetName = ""
   private var bound: ProcessIdentity?
+  /// Epochs that ended only because capture followed the pointer to another
+  /// display. An answer already under way about one of them still stands.
+  private var moved = Set<UUID>()
   private var monitor: Task<Void, Never>?
   var onStop: (() -> Void)?
   var active: Bool { source != nil }
@@ -88,16 +91,17 @@ import FreefallCore
   func interact() {
     if let source, targetName.isEmpty, let display = Displays.containing(Displays.pointer),
        display.id != source.options.displayID {
+      let earlier = moved.union([epoch])
       stop()
       start(target: "")
-      if !active { onStop?() }
+      if active { moved = earlier } else { onStop?() }
       return
     }
     source?.interact()
   }
 
   func valid(_ expected: UUID) -> Bool {
-    active && permitted && !IsSecureEventInputEnabled() && expected == epoch
+    active && permitted && !IsSecureEventInputEnabled() && (expected == epoch || moved.contains(expected))
   }
 
   func sample(target: String) async -> (current: CapturedFrame, previous: CapturedFrame?, epoch: UUID)? {
@@ -130,6 +134,7 @@ import FreefallCore
     source?.stop()
     source = nil
     history = ObservationHistory()
+    moved = []
     bound = nil
     targetName = ""
   }

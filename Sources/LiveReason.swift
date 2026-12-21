@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ImageIO
 import Synchronization
 
 /// One local, tool-free MLX worker at a time. The host validates all proposed
@@ -63,6 +64,24 @@ import Synchronization
     DispatchQueue.global(qos: .userInitiated).async { try? worker.start() }
   }
 
+  /// The model takes at most 1280x960. Shrink once here: both Python paths
+  /// pass a picture that already fits through without decoding it again.
+  nonisolated static func fitted(_ image: Data) -> Data {
+    guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+          let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let w = info[kCGImagePropertyPixelWidth] as? Double, let h = info[kCGImagePropertyPixelHeight] as? Double,
+          w * h <= 25_000_000, w > 1280 || h > 960 else { return image }
+    let edge = Int(max(w, h) * min(1280 / w, 960 / h))
+    let bytes = NSMutableData()
+    guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge] as CFDictionary),
+          let output = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil) else { return image }
+    CGImageDestinationAddImage(output, small, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+    return CGImageDestinationFinalize(output) ? bytes as Data : image
+  }
+
+  /// A streamed answer that hits its token limit returns what was already
+  /// shown, marked as cut short. Without `onPartial` it throws `truncated`.
   func generate(directory: URL, system: String, prompt: String, image: Data? = nil,
     maxTokens: Int = 256, keepWarm: Bool = false, onPartial: (@MainActor (String) -> Void)? = nil) async throws -> String {
     try Task.checkCancellation()
@@ -73,6 +92,7 @@ import Synchronization
     Self.idle?.cancel()
     lastSample = nil
     answeredByBrain = false
+    var written = ""
     if let brain {
       // One copy of the model: an idle worker goes before the brain is asked.
       if Self.worker != nil { Self.release() }
@@ -80,11 +100,13 @@ import Synchronization
       // the latest and drain before publishing the final answer.
       let (updates, sink) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
       let emit: @Sendable (String) -> Void = { text in sink.yield(text) }
-      let question = Question(directory: directory, system: system, prompt: prompt, image: image,
-        maxTokens: maxTokens, partial: onPartial == nil ? nil : emit)
+      let partial = onPartial == nil ? nil : emit
       let call = Task {
         defer { sink.finish() }
-        return try await brain(question)
+        let small = if let image { await Task.detached(priority: .userInitiated) { Self.fitted(image) }.value } else { image }
+        try Task.checkCancellation()
+        return try await brain(Question(directory: directory, system: system, prompt: prompt, image: small,
+          maxTokens: maxTokens, partial: partial))
       }
       Self.asking = call
       Self.owner = id
@@ -92,6 +114,7 @@ import Synchronization
         let (text, stats) = try await withTaskCancellationHandler {
           for await preview in updates {
             guard !Task.isCancelled, !call.isCancelled, Self.asking == call else { break }
+            written = preview
             onPartial?(preview)
           }
           return try await call.value
@@ -106,7 +129,13 @@ import Synchronization
         if Self.asking == call { Self.asking = nil }
         // The brain's model goes before the worker loads its own.
         releaseBrain?()
+        written = ""
         try Task.checkCancellation()
+      } catch Failure.truncated where Self.asking == call && !call.isCancelled && !written.isEmpty {
+        Self.asking = nil
+        try Task.checkCancellation()
+        answeredByBrain = true
+        return written + " …"
       } catch {
         if Self.asking == call { Self.asking = nil }
         if call.isCancelled { throw CancellationError() }
@@ -122,9 +151,15 @@ import Synchronization
     do {
       let request = ReasonWorker.Request(system: system, prompt: prompt, image: image,
         maxTokens: maxTokens, stream: onPartial != nil)
-      let (text, stats) = try await current.generate(request) { partial in
-        guard !Task.isCancelled, Self.worker === current else { return }
-        onPartial?(partial)
+      var text: String, stats: Sample?
+      do {
+        (text, stats) = try await current.generate(request) { partial in
+          guard !Task.isCancelled, Self.worker === current else { return }
+          written = partial
+          onPartial?(partial)
+        }
+      } catch Failure.truncated where !written.isEmpty {
+        (text, stats) = (written + " …", nil)
       }
       try Task.checkCancellation()
       guard Self.worker === current else { throw CancellationError() }
@@ -336,7 +371,8 @@ private final class ReasonWorker: Sendable {
     try start()
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.withoutEscapingSlashes]
-    var payload = try encoder.encode(request)
+    var payload = try encoder.encode(Request(system: request.system, prompt: request.prompt,
+      image: request.image.map(LiveReason.fitted), maxTokens: request.maxTokens, stream: request.stream))
     payload.append(10)
     let decoder = JSONDecoder()
     var preview = ""
