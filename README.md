@@ -12,7 +12,9 @@ On-device dictation and a screen assistant in one app, for Apple silicon and mac
 
 </div>
 
-<!-- demo -->
+[![Sidekick opens a site, answers a question about it, scrolls, searches Spotify, plays and pauses music, then quits Spotify](docs/media/demo.webp)](docs/media/demo.mp4)
+
+<sub>Sidekick 0.2.41 on an M6 Mac with the smallest local model, Gemma 4 E2B. Each time shown is how long that request took. The clip runs at normal speed. Requests were entered as text for the recording, and private parts of the screen are blurred. [Watch the video](docs/media/demo.mp4).</sub>
 
 ## Two ways to use it
 
@@ -20,7 +22,11 @@ On-device dictation and a screen assistant in one app, for Apple silicon and mac
 
 **Live.** Say what you want done: “Go to cnbc.com”, “Open a new tab”, “Search Spotify for Radiohead”, “What does this button say?” Live keeps listening while it works, and you can keep using your Mac.
 
-<!-- screens -->
+| Ask about what is on screen | Control your apps |
+|---|---|
+| ![Sidekick answers a question about a web page in a small bubble](docs/media/answer.jpg) | ![Sidekick searches for an artist in Spotify](docs/media/spotify.jpg) |
+
+![The Live page with a finished answer, and the Companion page with Orb, Pip and four colors](docs/media/pages.png)
 
 ## Your screen and voice stay on your Mac
 
