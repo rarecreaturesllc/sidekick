@@ -150,6 +150,8 @@ struct Clock {
 /// What a finished planner task is called, from the real failure tracking.
 final class Turn {
   // @ending
+  static let repeatedFailureLimit = 3
+  // @limits
 
   struct Parsed { let isGuideSafe: Bool }
   struct Command { let line: String }
@@ -186,6 +188,11 @@ final class Turn {
     failed.record("click 1 1"); failed.record("click 2 2", "ax_failed"); failed.record("say hi")
     precondition(failed.ending(false) == .unfinished && failed.ending(false, click: true) == .unfinished)
     precondition(Turn().ending(false) == .unfinished)
+    // A line too late for its screen never ends the turn before the planner judges it.
+    for count in 1..<9 {
+      precondition(endsTurn(failures: count, code: "ax_failed") == (count >= 3))
+      precondition(!endsTurn(failures: count, code: "stale_target"))
+    }
   }
 }
 
