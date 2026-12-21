@@ -175,21 +175,23 @@ extension LiveNative {
     let target = try await front(run, waitForWindow: true)
     guard Self.browsers.contains(target.id) else { throw Failure.denied("Focus your browser first") }
     let before: LiveTabStrip<Tab>?
+    var single = false
     switch op {
     case .newTab, .closeTab, .nextTab, .previousTab:
-      let prior = try await Self.background {
-        var stage = "Tab bar unavailable"
-        let strip = Self.tabs(target.window) { stage = $0 }
-        return (strip, stage)
-      }
-      before = prior.0
-      run.dispatchNote = before == nil ? prior.1 : "Tab transition not confirmed"
+      let prior = try await Self.background { Self.tabBar(target.window) }
+      before = prior.strip
+      // A missing bar is taken for a single tab only when a second read agrees.
+      single = prior.hidden ? try await Self.background { Self.tabBar(target.window).hidden } : false
+      run.dispatchNote = before == nil && !single ? prior.stage : "Tab transition not confirmed"
     case .address, .find:
       before = try await Self.background { Self.tabs(target.window) }
     default: before = nil
     }
     // Command-W may close a window when the last tab is selected.
     if op == .closeTab {
+      guard !single, before?.tabs.count != 1 else {
+        throw Failure.denied("I see only one tab in this window. Say “close this window” to close it")
+      }
       guard let before, before.tabs.count > 1,
         run.initialBinding.map({ $0.selectedTab == before.selected }) != false
       else { throw Failure.denied("Keep another tab open and the same tab selected") }
@@ -226,17 +228,23 @@ extension LiveNative {
       }) else { throw Failure.uncertain("The browser field changed") }
       try run.require(target.app)
       run.verified = true
-    } else if let before, op == .newTab || before.tabs.count > 1 {
+    } else if (op == .newTab && single) || before.map({ op == .newTab || $0.tabs.count > 1 }) == true {
       // Safari's tab bar updates its accessibility tree after the close or
       // open animation: 350 ms missed a closed tab (0.2.38). Bounded, and it
       // returns as soon as the transition shows.
+      let wasSingle = single
+      var gone = 0
       run.verified = try await Self.until(Self.tabTransitionWait) {
-        try await Self.background {
-          try target.check(sameDocument: false)
-          guard let after = Self.tabs(target.window) else { return false }
-          try target.check(sameDocument: false)
-          return before.confirms(op, after: after)
+        let (confirmed, hidden) = try await Self.background { () throws -> (Bool, Bool) in
+          guard try target.ready(sameDocument: false) else { return (false, false) }
+          let after = Self.tabBar(target.window)
+          guard try target.ready(sameDocument: false) else { return (false, false) }
+          return (LiveTabStrip.confirms(op, before: before, after: after.strip, hidden: after.hidden || wasSingle),
+                  after.hidden)
         }
+        // A bar that is gone must stay gone: one reading can fall mid-animation.
+        gone = confirmed && hidden ? gone + 1 : 0
+        return confirmed && (!hidden || gone > 1)
       }
     } else if let page {
       // Proof: the same tab shows another document (a new web area) at
@@ -342,9 +350,18 @@ extension LiveNative {
     return clean.range(of: #"^[a-z][a-z0-9+.-]*\s*:"#, options: [.regularExpression, .caseInsensitive]) == nil
   }
 
-  func search(_ kind: Search, _ query: String, _ run: Run) async throws {
-    guard !query.isEmpty, query.utf16.count <= 512, query.rangeOfCharacter(from: .controlCharacters) == nil,
-      kind != .web || Self.plainWebQuery(query)
+  /// The address holds the search: some engine's page for these words.
+  nonisolated static func searched(_ query: String, address: String) -> Bool {
+    func words(_ text: String) -> String { LiveControlQuery.normalized(text.replacingOccurrences(of: "+", with: " ")) }
+    let wanted = words(query)
+    return !wanted.isEmpty && URLComponents(string: address)?.queryItems?.contains { words($0.value ?? "") == wanted } == true
+  }
+
+  /// `visiting`: the query is this checked web address, for a blank tab.
+  func search(_ kind: Search, _ query: String, _ run: Run, visiting: URL? = nil) async throws {
+    guard !query.isEmpty, query.utf16.count <= (visiting == nil ? 512 : 2048),
+      query.rangeOfCharacter(from: .controlCharacters) == nil,
+      kind != .web || Self.plainWebQuery(query) || visiting?.absoluteString == query
     else { throw Failure.denied("Use a plain search phrase") }
     var expected = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
     if kind == .finder && expected != Self.finderID {
@@ -409,10 +426,22 @@ extension LiveNative {
       }
     }) else { throw Failure.uncertain("Check the search field") }
     if kind == .web {
+      let prior = try await Self.background { Self.pageAddress(in: target.window) }
       try await shortcut("return", [], input, run, field: true) {
         Self.searchRole(.web, field) && Self.sameTab(originalTab, in: target.window)
           && field.value == query && (try? input.ready(field: true)) == true
       }
+      // Proof: the same tab shows another page, for this address or these words.
+      run.verified = try await Self.untilPage {
+        try await Self.background {
+          guard (try? target.ready(sameDocument: false)) == true, Self.sameTab(originalTab, in: target.window) else { return .none }
+          guard let page = Self.pageAddress(in: target.window), prior.map({ !CFEqual($0.area.element, page.area.element) }) != false,
+            visiting.map({ Self.reachedSite($0, page.address as CFString) }) ?? Self.searched(query, address: page.address)
+          else { return Self.pageLoading(target.window) ? .loading : .none }
+          return .proved
+        }
+      }
+      if run.verified { try run.require(target.app) }
     } else { run.verified = true }
   }
 

@@ -36,6 +36,7 @@ extension LiveNative {
     checkWriteBoundaries()
     checkEditorOwnership()
     checkWindowFolder()
+    checkVisibleResults()
     for current in [0, 1, 23, Int.max] {
       for approval: Int? in [nil, 0, 1, 23, Int.max] {
         for op in LiveAction.Edit.allCases {
@@ -315,6 +316,61 @@ extension LiveNative {
       precondition(result.status == .denied && result.message == LiveGuard.stoppedForUser)
     } catch { preconditionFailure("\(error)") }
     print("Native Live targeting, geometry, keyboard, settings, scope and no-replay checks passed")
+  }
+
+  /// What counts as proof that a window closed, a tab opened, the desktop
+  /// showed, a search ran or playback changed.
+  private static func checkVisibleResults() {
+    // A window the app no longer lists is closed, whatever the press replied.
+    // No answer from the app is never proof.
+    precondition(closed(listed: false, minimized: nil) && closed(listed: false, minimized: false))
+    precondition(!closed(listed: true, minimized: false) && !closed(listed: nil, minimized: nil))
+    precondition(!closed(listed: false, minimized: true))
+
+    // Safari's tab bar comes with the second tab and goes with the second to last.
+    typealias Strip = LiveTabStrip<Int>
+    let two = Strip([1, 2], selected: 2)!, three = Strip([1, 2, 3], selected: 3)!
+    precondition(Strip.confirms(.newTab, before: nil, after: two, hidden: true))
+    precondition(!Strip.confirms(.newTab, before: nil, after: two, hidden: false))
+    precondition(!Strip.confirms(.newTab, before: nil, after: Strip([1, 2], selected: 1)!, hidden: true))
+    precondition(!Strip.confirms(.newTab, before: nil, after: three, hidden: true))
+    precondition(!Strip.confirms(.newTab, before: nil, after: nil, hidden: true))
+    precondition(Strip.confirms(.closeTab, before: two, after: nil, hidden: true))
+    precondition(!Strip.confirms(.closeTab, before: two, after: nil, hidden: false))
+    precondition(!Strip.confirms(.closeTab, before: three, after: nil, hidden: true))
+    precondition(Strip.confirms(.closeTab, before: three, after: Strip([1, 2], selected: 1)!, hidden: false))
+    precondition(!Strip.confirms(.nextTab, before: two, after: nil, hidden: true))
+
+    let display = CGRect(x: 0, y: 0, width: 1512, height: 982), beside = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+    func window(_ frame: CGRect, pid: pid_t = 7, layer: Int = 0, alpha: Double = 1) -> ScreenWindow {
+      ScreenWindow(pid: pid, layer: layer, alpha: alpha, bounds: frame)
+    }
+    let page = CGRect(x: 100, y: 60, width: 900, height: 700)
+    precondition(covering([window(page)], displays: [display], me: 1) == 1)
+    precondition(covering([window(page.offsetBy(dx: -1200, dy: 0))], displays: [display, beside], me: 1) == 1)
+    for hidden in [window(page, pid: 1), window(page, layer: 25), window(page, alpha: 0),
+                   window(page.offsetBy(dx: 1405, dy: 0)), window(page.offsetBy(dx: 0, dy: -752)), window(.zero)] {
+      precondition(covering([hidden], displays: [display], me: 1) == 0)
+    }
+    precondition(covering([window(page), window(page, pid: 8)], displays: [display], only: 8, me: 1) == 1)
+    precondition(covering([window(page)], displays: [display], only: 8, me: 1) == 0)
+    precondition(uncovered(before: 1, after: 0) && uncovered(before: 6, after: 1))
+    precondition(!uncovered(before: 1, after: 1) && !uncovered(before: 6, after: 5))
+
+    precondition(searched("Daft Punk", address: "https://www.google.com/search?client=safari&q=daft+punk&ie=UTF-8"))
+    precondition(searched("a+b café", address: "https://duckduckgo.com/?q=a%2Bb%20caf%C3%A9"))
+    for other in ["https://www.google.com/", "https://www.google.com/search?q=daft", "https://example.org/daft+punk", ""] {
+      precondition(!searched("Daft Punk", address: other), other)
+    }
+
+    precondition(playbackChanged(.pause, before: true, now: false) && playbackChanged(.play, before: false, now: true))
+    for (op, before, now) in [(LiveAction.Media.pause, true, true), (.pause, false, false), (.pause, false, true),
+                              (.pause, nil, false), (.pause, true, nil), (.play, true, false), (.next, false, true)]
+      as [(LiveAction.Media, Bool?, Bool?)] {
+      precondition(!playbackChanged(op, before: before, now: now))
+    }
+    precondition(playsAudio("", 0) == nil)
+    precondition(!protectedApps.contains("com.apple.systempreferences"))
   }
 
   private static func checkHistoricalProperties() {

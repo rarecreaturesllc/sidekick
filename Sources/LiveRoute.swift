@@ -234,7 +234,7 @@ extension LiveAction {
     case .openFolder: return make("folder.open", false, .navigation, .workspace, .folder, .fileIdentity, ["open <folder>"])
     case .settings: return make("settings.open", false, .navigation, .workspace, .pane, .dispatchOnly, ["open <pane> settings"])
     case .window(let op):
-      let proof: D.Evidence = op == .desktop || op == .showAllWindows ? .dispatchOnly : .windowState
+      let proof: D.Evidence = op == .showAllWindows ? .dispatchOnly : .windowState
       return make("window." + op.rawValue, true, op.risk, .accessibility, .none, proof, op.phrases)
     case .browser(let op):
       let proof: D.Evidence = op == .address || op == .find ? .focusedField : .dispatchOnly
