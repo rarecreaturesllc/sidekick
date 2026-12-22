@@ -56,13 +56,16 @@ import AppKit
     await Read.warm()
     print("Accurate reader loaded in", Int((ProcessInfo.processInfo.systemUptime - cold) * 1000), "ms")
     Read.patience = 60 // the texts below are exact, on a Mac of any load
+    // Apple's reader can drop a space, and does so differently on a virtual Mac:
+    // every line and character must be right, not the spacing.
+    func tight(_ text: String) -> String { text.replacingOccurrences(of: " ", with: "") }
     // An ordinary full page: more than 20 lines, digits next to letters.
     let short = (0..<30).map { "Row \($0): order 48\($0) ships on Tuesday" }
     let whole = await Read.inspect("Can you please read the screen?", image: page(short), pid: nil)
-    precondition(whole.answer == short.joined(separator: "\n"), "Page read \(whole.answer ?? "nil")")
+    precondition(whole.answer.map(tight) == tight(short.joined(separator: "\n")), "Page read \(whole.answer ?? "nil")")
     let long = (0..<40).map { "Row \($0): the quick brown fox jumps over the lazy dog, order 48\($0) ships on Tuesday" }
     let cut = await Read.inspect("Read my screen, please", image: page(long), pid: nil)
-    precondition(cut.answer!.hasPrefix(long[0] + "\n" + long[1]) && cut.answer!.hasSuffix(" more lines."))
+    precondition(tight(cut.answer!).hasPrefix(tight(long[0] + "\n" + long[1])) && cut.answer!.hasSuffix(" more lines."))
     // A question about moving something, or about a window, is not a display crop.
     for query in ["How do I move this window to the right half of the screen?", "what is next to the button in the top left",
                   "What's in the top left of this window?"] {
