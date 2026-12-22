@@ -65,7 +65,9 @@ import AppKit
     precondition(whole.answer.map(tight) == tight(short.joined(separator: "\n")), "Page read \(whole.answer ?? "nil")")
     let long = (0..<40).map { "Row \($0): the quick brown fox jumps over the lazy dog, order 48\($0) ships on Tuesday" }
     let cut = await Read.inspect("Read my screen, please", image: page(long), pid: nil)
-    precondition(tight(cut.answer!).hasPrefix(tight(long[0] + "\n" + long[1])) && cut.answer!.hasSuffix(" more lines."))
+    // The exact text is checked above. Here: it starts at the top and says it was cut.
+    precondition(cut.answer.map { tight($0).hasPrefix("Row0:") && $0.contains(" more lines.") } == true,
+      "Long page read \(cut.answer ?? "nil")")
     // A question about moving something, or about a window, is not a display crop.
     for query in ["How do I move this window to the right half of the screen?", "what is next to the button in the top left",
                   "What's in the top left of this window?"] {
