@@ -105,6 +105,26 @@ import FreefallCore
 
   weak var reviewShown: NSAlert?
 
+  /// Read-only: an app's menu bar titles, and the playback menu's items with their state.
+  func probeMenu(_ bundle: String) {
+    func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
+      var v: AnyObject?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
+    func title(_ e: AXUIElement) -> String { (attr(e, kAXTitleAttribute) as? String) ?? "?" }
+    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else {
+      emit("probe-menu", "\(bundle) running=false"); return
+    }
+    let ax = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 1.5)
+    guard let bar = attr(ax, kAXMenuBarAttribute) else { emit("probe-menu", "\(bundle) no menu bar answered"); return }
+    let menus = kids(bar as! AXUIElement)
+    let items = menus.filter { ["Playback", "Controls"].contains(title($0)) }.flatMap(kids).flatMap(kids)
+      .map { "\(title($0))=\((attr($0, kAXEnabledAttribute) as? Bool) == true ? "on" : "off")" }
+    emit("probe-menu", "\(bundle) menus=[\(menus.map(title).joined(separator: ", "))] playback=[\(items.joined(separator: ", "))]")
+  }
+
   /// Read-only Accessibility facts about one running app, for independent checks:
   /// window count, focused window title and document URL, tab count.
   func probe(_ bundle: String) {
@@ -326,6 +346,7 @@ import FreefallCore
       }
       click()
     case "probe": probe(rest)
+    case "probe-menu": probeMenu(rest)
     case "mode":
       // "dryRun" simulates: the planner plans and nothing is posted to any app.
       guard let mode = InputMode(rawValue: rest) else { emit("error", "unknown mode"); return }
