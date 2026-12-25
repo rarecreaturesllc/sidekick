@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import io
 import json
 import os
@@ -25,8 +26,19 @@ _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sidekick-mlx")
 _cached = None
 
 
+def private_cache():
+    """Keep Metal's compiled shaders in Sidekick's own folder, the only cache a
+    confined model may use (model-sandbox.sb). Call before MLX is imported."""
+    if name := os.environ.pop("SIDEKICK_MODEL_CACHE", None):
+        try:
+            ctypes.CDLL(None)._set_user_dir_suffix(name.encode())
+        except AttributeError:
+            pass  # not in this macOS: starts are slower, nothing else changes
+
+
 def _model(path):
     global _cached
+    private_cache()
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
     from mlx_vlm import load
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import ctypes
 import io
 import json
 import os
@@ -17,6 +18,16 @@ MAX_LINE = 9 * 1024 * 1024
 MAX_IMAGE = 6 * 1024 * 1024
 MAX_PROMPT = 32 * 1024
 MAX_ANSWER = 32 * 1024
+
+
+def private_cache():
+    """Keep Metal's compiled shaders in Sidekick's own folder, the only cache a
+    confined model may use (model-sandbox.sb). Call before MLX is imported."""
+    if name := os.environ.pop("SIDEKICK_MODEL_CACHE", None):
+        try:
+            ctypes.CDLL(None)._set_user_dir_suffix(name.encode())
+        except AttributeError:
+            pass  # not in this macOS: starts are slower, nothing else changes
 
 
 def image_frame(encoded):
@@ -116,6 +127,7 @@ def watch_parent(parent):
 
 
 if __name__ == "__main__":
+    private_cache()
     threading.Thread(target=watch_parent, args=(os.getppid(),), daemon=True).start()
     # Native MLX imports and dependencies never share the JSON pipe.
     with os.fdopen(os.dup(1), "w", encoding="utf-8") as pipe:

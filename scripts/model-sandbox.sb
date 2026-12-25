@@ -9,47 +9,57 @@
 (deny network*)
 (if (equal? (param "SERVER") "1")
     (begin
+        ; Here "localhost" means every address of this Mac, so other computers
+        ; are refused by where they connect from.
         (allow network-bind network-inbound (local ip "localhost:*"))
+        (deny network-inbound (require-all (remote ip "*:*") (require-not (remote ip "localhost:*"))))
         (allow network-bind network-inbound (local unix-socket (subpath (param "STATE"))))))
 
 ; Programs: only the bundled Python, never a child process.
 (deny process-fork)
 (deny process-exec*)
 (allow process-exec* (subpath (param "RUNTIME")))
-(deny signal (target others))
+; (target others) lets signals through to programs outside the sandbox.
+(deny signal)
+(allow signal (target self))
 (deny job-creation)
 
-; Reading: nothing of the user's except what the model needs.
+; Reading: nothing of the user's except what the model needs. Name the same
+; operations to allow a path again: (allow file-read*) does not undo this.
 (deny file-read-data file-read-xattr
     (subpath "/Users") (subpath "/Volumes") (subpath "/Network")
     (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/Library/Keychains"))
 (allow file-read-data file-read-xattr
     (subpath (param "RUNTIME")) (literal (param "SCRIPT")) (subpath (param "MODEL"))
-    (subpath (param "DATA")) (subpath (param "CACHE")) (subpath (param "STATE"))
+    (subpath (param "DATA")) (subpath (param "CACHE"))
     (literal (param "CONFIG")) (subpath (param "AUDIO")))
 
 ; Writing: the planner's own folders.
 (deny file-write*)
 (allow file-write*
-    (subpath (param "DATA")) (subpath (param "CACHE")) (subpath (param "STATE"))
+    (subpath (param "DATA")) (subpath (param "CACHE"))
     (literal "/dev/null") (literal "/dev/dtracehelper"))
+; ~/.freefall also holds a separate Freefall's notes: only the planner's socket and lock.
+(allow file-read-data file-read-xattr file-write*
+    (literal (param "STATE")) (literal (string-append (param "STATE") "/acting.lock"))
+    (require-all (subpath (param "STATE")) (regex #"/control-[0-9]+\.sock$")))
 
-; Metal keeps compiled shaders in a per-process cache folder.
-(allow file-read* file-write*
-    (regex #"^/private/var/folders/[^/]+/[^/]+/C/[^/]+/com\.apple\.metal(fe)?(/|$)"))
-(allow file-write-create (regex #"^/private/var/folders/[^/]+/[^/]+/C/[^/]+$"))
+; Metal keeps compiled shaders here. The folder is the model's own, so it cannot
+; change shaders another program runs. Without it every start compiles them again.
+(allow file-read-data file-read-xattr file-write* (subpath (param "SHADERS")))
 
-; Input, screen, clipboard, other apps, keychain and downloads made elsewhere.
+; Input, microphone, camera, settings and other apps.
 (deny hid-control)
+(deny iokit-open (iokit-user-client-class "IOHIDParamUserClient"))
+(deny device-microphone device-camera)
+; App settings go through a system service, so the file rules miss them.
+(deny user-preference-read user-preference-write)
 (deny appleevent-send)
 (deny lsopen)
-(deny mach-lookup
-    (global-name "com.apple.pasteboard.1")
-    (global-name "com.apple.coreservices.appleevents")
-    (global-name "com.apple.coreservices.launchservicesd")
-    (global-name "com.apple.windowserver.active")
-    (global-name "com.apple.replayd")
-    (global-name "com.apple.securityd.xpc")
-    (global-name "com.apple.SecurityServer")
-    (global-name "com.apple.nsurlsessiond")
-    (global-name "com.apple.dnssd.service"))
+; System services: only the shader compiler and the one that names the cache
+; folder. That leaves out the clipboard, windows, Accessibility, keychain,
+; Spotlight, contacts, calendars and downloads made elsewhere.
+(deny mach-lookup)
+(allow mach-lookup
+    (xpc-service-name "com.apple.MTLCompilerService")
+    (global-name "com.apple.bsd.dirhelper"))

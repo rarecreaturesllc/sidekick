@@ -1104,6 +1104,7 @@ import SwiftUI
         let cache = URL(fileURLWithPath: process.baseEnvironment["HF_HOME"]!)
         let state = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".freefall")
         let audio = audioFolder
+        process.baseEnvironment[ModelSandbox.cacheVariable] = ModelSandbox.cacheName
         process.confine = { command in
           for folder in [data, cache, state] {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
@@ -1112,7 +1113,10 @@ import SwiftUI
           guard let limited = ModelSandbox.command(resources: resources, model: model, executable: command.executable,
             arguments: command.arguments, server: true, data: data, cache: cache, state: state, config: config,
             audio: audio) else { return nil }
-          return BrainLaunch.Command(executable: limited.executable, arguments: limited.arguments, bundled: command.bundled)
+          var confined = command
+          confined.executable = limited.executable
+          confined.arguments = limited.arguments
+          return confined
         }
       }
     }

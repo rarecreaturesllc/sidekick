@@ -257,6 +257,8 @@ public final class BrainProcess {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: cmd.executable)
         p.arguments = cmd.arguments
+        // The app's own folder may be one a confined brain cannot read.
+        if confine != nil { p.currentDirectoryURL = URL(fileURLWithPath: "/") }
         let token = BrainLaunch.newOwnerToken()
         p.environment = BrainLaunch.childEnvironment(base: baseEnvironment, keys: keys, ownerToken: token)
         let log = logURL

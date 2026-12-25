@@ -103,6 +103,32 @@ import Testing
         #expect(!b.running)
     }
 
+    @Test func brainThatCannotBeConfinedNeverStarts() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("freefall-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Stands in for Python and leaves a file when it runs.
+        let marker = folder.appendingPathComponent("ran")
+        let python = folder.appendingPathComponent("python")
+        try "#!/bin/sh\npwd > '\(marker.path)'\n".write(to: python, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: python.path)
+        let b = BrainProcess()
+        b.install = BrainLaunch.Install(python: python.path)
+        b.bundlePath = "/nonexistent/app/build/Freefall.app"
+        b.logURL = scratchLog("confine")
+        b.startTimeout = 5
+        var asked = 0
+        b.confine = { _ in asked += 1; return nil }
+        #expect(b.start(host: "127.0.0.1", port: freePort(), providerSpec: "fake:demo", keys: [:])
+            == .failed("Could not limit what the local model can access, so it was not started."))
+        #expect(asked == 1 && b.process == nil && b.lastCommand == nil && !b.running)
+        #expect(!FileManager.default.fileExists(atPath: marker.path), "the brain ran without its limits")
+        // The same brain does run once confine returns a command, from a folder it may read.
+        b.confine = { $0 }
+        _ = b.start(host: "127.0.0.1", port: freePort(), providerSpec: "fake:demo", keys: [:])
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "/\n")
+    }
+
     @Test func userRunBrainGetsNoKeys() {
         let b = BrainProcess()
         b.isFreefallBrain = { _, _ in true }  // a Freefall brain someone else started

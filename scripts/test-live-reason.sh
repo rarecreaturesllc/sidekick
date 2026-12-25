@@ -12,6 +12,8 @@ case "$mode" in
     ln -s /usr/bin/python3 "$work/brain/python/bin/python3"
     # The scripted worker starts a helper to test cleanup, which the real profile forbids.
     echo '(version 1)(allow default)' > "$work/model-sandbox.sb"
+    # Its pipes are checked too, but it never starts.
+    touch "$work/mlx-dictation.py"
     cat > "$work/live-reason.py" <<'PY'
 import json, os, subprocess, sys, time
 from pathlib import Path

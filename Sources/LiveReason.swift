@@ -200,6 +200,12 @@ import Synchronization
 /// sandbox-exec replaces itself with the command, so its pid is the model's.
 enum ModelSandbox {
   static let launcher = "/usr/bin/sandbox-exec"
+  /// A confined Python resolves its folder at import, so it needs one it may read.
+  static let folder = URL(fileURLWithPath: "/")
+  /// The model processes' own folder in the user's cache folder. They switch
+  /// to it when they start (private_cache), so Metal keeps its shaders there.
+  static let cacheVariable = "SIDEKICK_MODEL_CACHE"
+  static let cacheName = "com.rarecreaturesllc.inputmethod.sidekick.model"
 
   /// The command that runs `executable` confined, or nil when the profile or
   /// a needed path is missing. A caller must then start nothing.
@@ -210,8 +216,8 @@ enum ModelSandbox {
     let profile = resources.appending(path: "model-sandbox.sb")
     guard FileManager.default.isExecutableFile(atPath: launcher),
       let profilePath = canonical(profile), let runtime = canonical(resources.appending(path: "brain")),
-      let modelPath = canonical(model) else { return nil }
-    var values = ["RUNTIME": runtime, "MODEL": modelPath, "SERVER": server ? "1" : "0"]
+      let modelPath = canonical(model), let shaders = shaderFolder() else { return nil }
+    var values = ["RUNTIME": runtime, "MODEL": modelPath, "SERVER": server ? "1" : "0", "SHADERS": shaders]
     // An unused path gets a place that never exists.
     for (name, url) in [("SCRIPT", script), ("DATA", data), ("CACHE", cache), ("STATE", state),
                         ("CONFIG", config), ("AUDIO", audio)] {
@@ -221,6 +227,16 @@ enum ModelSandbox {
     }
     let parameters = values.sorted { $0.key < $1.key }.flatMap { ["-D", "\($0.key)=\($0.value)"] }
     return (launcher, ["-f", profilePath] + parameters + [executable] + arguments)
+  }
+
+  private static func shaderFolder() -> String? {
+    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+    let length = confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, buffer.count)
+    guard length > 0, length <= buffer.count else { return nil }
+    let folder = URL(fileURLWithPath: String(cString: buffer)).appending(path: cacheName)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                             attributes: [.posixPermissions: 0o700])
+    return canonical(folder)
   }
 
   /// The path the kernel checks: links followed, /private kept.
@@ -246,12 +262,14 @@ struct OfflineModelPipe: Sendable {
       arguments: ["-IB", program.path, directory.path], script: program) else { throw failure }
     child.executableURL = URL(fileURLWithPath: command.executable)
     child.arguments = command.arguments
+    child.currentDirectoryURL = ModelSandbox.folder
     var env = ProcessInfo.processInfo.environment.filter {
       ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
     }
     env["HF_HUB_OFFLINE"] = "1"
     env["TRANSFORMERS_OFFLINE"] = "1"
     env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    env[ModelSandbox.cacheVariable] = ModelSandbox.cacheName
     child.environment = env
     child.standardInput = input
     child.standardOutput = output

@@ -220,10 +220,13 @@ import ImageIO
   // Drive both production pipe configurations without starting either worker.
   static func checkPipes(_ root: URL) throws {
     enum Fixture: Error { case rejected, expired }
-    let offline = ["HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"]
+    let offline = ["HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
+      ModelSandbox.cacheVariable: ModelSandbox.cacheName]
     let expected = ProcessInfo.processInfo.environment.filter {
       ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
     }.merging(offline) { _, flag in flag }
+    try require(ModelSandbox.command(resources: root.appending(path: "brain"), model: root,
+      executable: "/usr/bin/true", arguments: []) == nil, "A worker without a profile got a command")
     for (script, limit) in [("mlx-dictation.py", 65_536), ("live-reason.py", 131_072)] {
       // Expire before and after each poll on both a ready write and a
       // ready read. No sleeping or timing assumptions about the scheduler.
@@ -247,8 +250,17 @@ import ImageIO
         let pipe = try OfflineModelPipe(script: script, directory: root, failure: Fixture.rejected)
         let child = pipe.child
         try require(child.environment == expected, "Unexpected inherited variable or offline flag")
-        try require(child.executableURL?.path == root.appending(path: "brain/python/bin/python3").path &&
-          child.arguments == ["-IB", root.appending(path: script).path, root.path], "Unexpected worker command")
+        // The profile, then the worker: nothing may start Python directly.
+        let arguments = child.arguments ?? []
+        guard let real = realpath(root.path, nil) else { throw Failure(description: "No fixture folder") }
+        let model = String(cString: real)
+        free(real)
+        try require(child.executableURL?.path == ModelSandbox.launcher && child.currentDirectoryURL?.path == "/" &&
+          arguments.first == "-f" && arguments.dropFirst().first?.hasSuffix("/model-sandbox.sb") == true &&
+          arguments.contains("MODEL=" + model) && arguments.contains("SERVER=0") &&
+          arguments.contains(where: { $0.hasPrefix("SHADERS=/private/") && $0.hasSuffix("/" + ModelSandbox.cacheName) }) &&
+          arguments.suffix(4) == [root.appending(path: "brain/python/bin/python3").path, "-IB",
+                                  root.appending(path: script).path, root.path], "Unexpected worker command")
         guard let input = child.standardInput as? Pipe, let output = child.standardOutput as? Pipe,
           child.standardError is FileHandle else { throw Failure(description: "Missing worker pipes") }
         let writer = input.fileHandleForWriting.fileDescriptor
