@@ -336,6 +336,20 @@ extension LiveNative {
     precondition(closed(listed: false, minimized: nil) && closed(listed: false, minimized: false))
     precondition(!closed(listed: true, minimized: false) && !closed(listed: nil, minimized: nil))
     precondition(!closed(listed: false, minimized: true))
+    // An app that quit with its last window has closed it. One that doesn't
+    // answer (listed nil), or shows a save question (listed), has not quit.
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    child.arguments = ["30"]
+    try! child.run()
+    precondition(!exited(child.processIdentifier) && !exited(1) && !exited(0) && !exited(-1))
+    child.terminate()
+    child.waitUntilExit()
+    precondition(exited(child.processIdentifier))
+    precondition(closed(exited: true, listed: nil, minimized: nil) && !closed(exited: false, listed: nil, minimized: nil))
+    precondition(!closed(exited: false, listed: true, minimized: false))
+    precondition(Set([noControl(readable: false, listed: false), noControl(readable: true, listed: true),
+                      noControl(readable: true, listed: false)]).count == 3)
 
     // Safari's tab bar comes with the second tab and goes with the second to last.
     typealias Strip = LiveTabStrip<Int>
@@ -372,6 +386,12 @@ extension LiveNative {
     precondition(wentUp(from: folder, to: URL(fileURLWithPath: "/nowhere/projects")))
     for now in [folder, URL(fileURLWithPath: "/nowhere"), nil] { precondition(!wentUp(from: folder, to: now)) }
     precondition(!wentUp(from: URL(fileURLWithPath: "/"), to: URL(fileURLWithPath: "/")))
+    let up = URL(fileURLWithPath: "/nowhere/projects")
+    precondition(wentUp(title: "app", to: up, title: "projects", selected: folder))
+    precondition(!wentUp(title: "app", to: up, title: "app", selected: folder))
+    precondition(!wentUp(title: "app", to: up, title: "projects", selected: up.appending(path: "other")))
+    precondition(!wentUp(title: "app", to: nil, title: "projects", selected: folder))
+    precondition(!wentUp(title: "app", to: up, title: "projects", selected: nil) && !wentUp(title: "", to: up, title: "projects", selected: folder))
 
     let display = CGRect(x: 0, y: 0, width: 1512, height: 982), beside = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
     func window(_ frame: CGRect, pid: pid_t = 7, layer: Int = 0, alpha: Double = 1) -> ScreenWindow {

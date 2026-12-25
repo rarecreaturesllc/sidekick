@@ -70,6 +70,7 @@ HF_HUB_OFFLINE=1 "$app/Contents/Resources/brain/python/bin/python3" -IB scripts/
 say -v Samantha -o "$work/fixture.aiff" 'Please schedule the meeting for Tuesday morning at ten. [[slnc 1400]] Remember to bring your laptop and your notes. [[slnc 1200]] Thank you for your help.'
 "$app/Contents/MacOS/Sidekick" --test-audio "$work/fixture.aiff"
 "$app/Contents/MacOS/Sidekick" --test-live
+./scripts/test-planner-start.sh "$app"
 ./scripts/test-live-engine.sh --focus-only
 # Exercise the same conversation driver against isolated AppKit controls.
 # This test never opens a real chat or controls the user's desktop.

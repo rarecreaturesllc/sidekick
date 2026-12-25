@@ -377,9 +377,10 @@ extension LiveNative {
       // Safari can time out answering the press while it closes several
       // tabs: only the window itself tells whether it closed.
       try await perform(on: target, run) { _ = close.perform(kAXPressAction); return true }
+      let pid = target.app.processIdentifier
       let closed = try await Self.until(2000) {
         try await Self.background {
-          Self.closed(listed: Self.listed(w, in: target.root), minimized: w.attr(kAXMinimizedAttribute) as? Bool)
+          Self.closed(exited: Self.exited(pid), listed: Self.listed(w, in: target.root), minimized: w.attr(kAXMinimizedAttribute) as? Bool)
         }
       }
       guard closed else {
@@ -403,7 +404,13 @@ extension LiveNative {
     }
   }
 
-  nonisolated static func closed(listed: Bool?, minimized: Bool?) -> Bool { listed == false && minimized != true }
+  /// The process is gone, and every window with it: some apps quit with their
+  /// last one. An app that only fails to answer is still there.
+  nonisolated static func exited(_ pid: pid_t) -> Bool { pid > 0 && kill(pid, 0) == -1 && errno == ESRCH }
+
+  nonisolated static func closed(exited: Bool = false, listed: Bool?, minimized: Bool?) -> Bool {
+    exited || (listed == false && minimized != true)
+  }
 
   /// One on-screen window as the window server reports it (no titles).
   struct ScreenWindow {

@@ -290,6 +290,13 @@ extension LiveNative {
     }
   }
 
+  /// An empty folder gives Finder no path to read. Going up selects the
+  /// folder it left, in a window with another title.
+  nonisolated static func wentUp(title before: String, to folder: URL?, title now: String, selected: URL?) -> Bool {
+    guard let folder, let selected, !before.isEmpty, before != now else { return false }
+    return selected.lastPathComponent == before && selected.deletingLastPathComponent().path == folder.path
+  }
+
   nonisolated static func wentUp(from before: URL, to now: URL?) -> Bool {
     let old = before.resolvingSymlinksInPath().path
     guard let now, old != "/" else { return false }
@@ -302,9 +309,10 @@ extension LiveNative {
       try await Self.background({ !focus.isText }) else { throw Failure.denied("Focus a Finder window first") }
     switch op {
     case .enclosingFolder:
-      let before = try await Self.background { Self.folderOfWindow(target.window, selected: Self.selectedFile(target)) }
+      let (before, title) = try await Self.background {
+        (Self.folderOfWindow(target.window, selected: Self.selectedFile(target)), target.window.title)
+      }
       try await shortcut("up", .maskCommand, target, run, field: true)
-      guard let before else { return }
       run.verified = try await Self.until(850) {
         try run.require(target.app)
         return try await Self.background {
@@ -312,7 +320,9 @@ extension LiveNative {
             Target.normal(window, pid: target.app.processIdentifier) else { return false }
           let now = Target(app: target.app, id: target.id, root: target.root, window: window,
                            focus: Target.child(target.root, kAXFocusedUIElementAttribute))
-          return Self.wentUp(from: before, to: Self.folderOfWindow(window, selected: Self.selectedFile(now)))
+          let selected = Self.selectedFile(now), folder = Self.folderOfWindow(window, selected: selected)
+          guard let before else { return Self.wentUp(title: title, to: folder, title: window.title, selected: selected) }
+          return Self.wentUp(from: before, to: folder)
         }
       }
     case .newFolder:

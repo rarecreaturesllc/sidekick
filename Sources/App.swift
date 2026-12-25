@@ -94,6 +94,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return
     }
     if CommandLine.arguments.contains("--test-live") { LiveController.runOfflineChecks() }
+    if CommandLine.arguments.contains("--test-planner") { LiveController.runPlannerCheck() }
     UserDefaults.standard.register(defaults: ["top": true])
     // After a Sparkle update, keep uninstall and DMG reinstall able to verify this copy.
     DispatchQueue.global(qos: .utility).async { InstallReceipt.refresh() }

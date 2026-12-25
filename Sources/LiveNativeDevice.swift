@@ -140,7 +140,10 @@ extension LiveNative {
         run.verified = true
         return
       }
-      throw Failure.unsupported("No unambiguous playback control found")
+      let reason = try await Self.background {
+        Self.noControl(readable: !items.isEmpty, listed: items.contains { names.union(opposite).contains($0.title) })
+      }
+      throw Failure.unsupported(reason)
     }
     guard let button = desired else { return }
     let bundle = player.bundleIdentifier ?? ""
@@ -207,6 +210,13 @@ extension LiveNative {
     }
     let states = owned.compactMap { number($0, kAudioProcessPropertyIsRunningOutput) }
     return states.isEmpty ? nil : states.contains { $0 != 0 }
+  }
+
+  /// Why no playback control could be used, so a report can tell these apart.
+  nonisolated static func noControl(readable: Bool, listed: Bool) -> String {
+    !readable ? "The player’s playback menu wasn’t found. Nothing was pressed"
+      : listed ? "The player’s controls are switched off. Choose something to play first"
+      : "No unambiguous playback control found"
   }
 
   nonisolated static func menu(_ pid: pid_t, names: Set<String>) -> [AXNode] {

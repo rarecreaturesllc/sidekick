@@ -1095,6 +1095,9 @@ import SwiftUI
       process.baseEnvironment = process.baseEnvironment.filter {
         ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
       }
+      // The planner keeps its control socket in ~/.freefall and is confined to
+      // the one in this app's home, which a test copy moves without changing HOME.
+      process.baseEnvironment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
       if mode == .drive && !demo { process.baseEnvironment["SIDEKICK_ROUTED"] = "1" }
       process.baseEnvironment["FREEFALL_DATA_DIR"] = URL.applicationSupportDirectory.appending(path: "Sidekick/Planner").path
       process.baseEnvironment["HF_HOME"] = URL.cachesDirectory.appending(path: "com.rarecreaturesllc.inputmethod.sidekick/HuggingFace").path
@@ -2047,6 +2050,72 @@ import SwiftUI
                                        streak: ("click", "ax_failed", 1))
       == "Stopped before finishing: “click” failed because it was refused (ax_failed). Please try again.")
     print("Planner ending checks passed")
+  }
+
+  /// Starts the packaged planner exactly as Live does, confined and with the
+  /// built-in model's settings, and proves it is ours. With the model
+  /// installed it also finishes one simulated turn on a blank picture.
+  /// Captures no screen and posts no input (scripts/test-planner-start.sh).
+  static func runPlannerCheck() -> Never {
+    let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    func finish(_ message: String, _ code: Int32) -> Never {
+      print(message)
+      try? FileManager.default.removeItem(at: dir)
+      exit(code)
+    }
+    let live = LiveController(diagnostics: Diagnostics(directory: dir, defaults: UserDefaults(suiteName: dir.lastPathComponent)!))
+    live.plannerLogs = dir.appendingPathComponent("Logs")
+    // The test copy's layout: a private home that HOME does not name.
+    let home = NSHomeDirectory()
+    guard home != ProcessInfo.processInfo.environment["HOME"] else { finish("Planner check: needs a private home", 1) }
+    guard live.builtIn, let (process, url, args) = live.prepareBrain(), process.confine != nil else {
+      finish("Planner check: no confined built-in planner", 1)
+    }
+    func stop(_ message: String, _ code: Int32) -> Never {
+      let log = (try? String(contentsOf: live.plannerLogs.appendingPathComponent("planner.log"), encoding: .utf8)) ?? ""
+      process.stop()  // before the home folder goes
+      live.stopBrain()
+      finish(code == 0 ? message : message + "\n" + log.suffix(3000), code)
+    }
+    var outcome: BrainProcess.Outcome?
+    live.ensureBrain(process, url, args) { outcome = $0 }
+    func wait(_ seconds: Double, _ done: () -> Bool) {
+      let deadline = Date().addingTimeInterval(seconds)
+      while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+    }
+    wait(60) { outcome != nil }
+    guard case .started? = outcome, let owner = live.brainOwner(process, url) else {
+      stop("Planner did not start: \(outcome.map { "\($0)" } ?? "no answer")", 1)
+    }
+    var config = SessionConfig()
+    (config.brainURL, config.ownerToken, config.mode) = (owner.url, owner.token, .dryRun)
+    (config.sendsMicrophone, config.captureEnabled, config.blankFrames, config.inputTap) = (false, false, true, false)
+    let session = ClientSession(config: config)
+    var connected = false, active = false, ended: String?, code: String?
+    session.events.connected = { _ in connected = true }
+    session.events.disconnected = { ended = "disconnected: \($0)" }
+    session.events.error = { code = $0.code }
+    session.events.task = {
+      if $0.state == "active" { active = true } else if active { ended = $0.state }
+    }
+    session.start()
+    wait(30) { connected || ended != nil }
+    // The control socket opens after the port, in the folder the profile allows.
+    func control() -> Bool {
+      (try? FileManager.default.contentsOfDirectory(atPath: home + "/.freefall"))?.contains { $0.hasPrefix("control-") } == true
+    }
+    wait(10) { control() || !process.running }
+    wait(1) { !process.running }
+    guard connected, control(), process.running else { stop("Planner stopped after it started", 1) }
+    guard live.models.isReady else { stop("Packaged planner started. TURN NOT TESTED: no model", 0) }
+    session.sendText("Say hello")
+    wait(120) { ended != nil }
+    session.close()
+    // A failed turn also ends "stopped". On a picture that never changes, only "not verified" is no failure.
+    guard ended == "done" || (ended == "stopped" && code == "unverified") else {
+      stop("Planner turn failed: \(ended ?? "no answer") \(code ?? "")", 1)
+    }
+    stop("Packaged planner started and finished a turn (\(ended!))", 0)
   }
 
   static func runOfflineChecks() -> Never {
