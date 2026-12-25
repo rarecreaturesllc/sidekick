@@ -320,7 +320,7 @@ public final class ClientSession {
     private var frontAt: [UInt32: FrontApp] = [:]
     /// The process an `open` planned on a frame brought forward: that frame's
     /// later plain keys and text go to it instead. Under dispatchLock.
-    private var openedOn: [UInt32: pid_t] = [:]
+    private var openedOn: [UInt32: FrontApp] = [:]
     /// Frames an open, click, double, drag, `press #N` or `focus #N` planned
     /// on them has run on: their close, quit and delete keys are stale (the
     /// step may have changed what such a key acts on). Under dispatchLock.
@@ -329,18 +329,30 @@ public final class ClientSession {
     /// window it was approved in is still focused (close, quit and delete
     /// keys). Dropped when the command finishes. Under dispatchLock.
     var approvedFront: [String: FrontApp] = [:]
-    private var approvedWindow: [String: () -> Bool] = [:]
+    private var approvedWindow: [String: () -> Bool?] = [:]
     /// The window focused in the front app when each frame went out: a check
-    /// that it is still focused with no sheet. Close, quit and delete keys
-    /// planned on a frame post only while it is; a frame whose window was not
-    /// read refuses them. Read off the main thread. Under dispatchLock.
-    private var windowAt: [UInt32: () -> Bool] = [:]
+    /// that it is still focused with no sheet (nil: the app cannot say). Keys
+    /// planned on a frame post only while it is; when it was not or cannot be
+    /// read, close, quit and delete keys are refused and plain ones go on.
+    /// Read off the main thread. Under dispatchLock.
+    private var windowAt: [UInt32: () -> Bool?] = [:]
+    /// The same for a window that showed a sheet then, for plain keys and
+    /// text only: they go on while it still does. Under dispatchLock.
+    private var sheetAt: [UInt32: () -> Bool?] = [:]
+    /// The windows on screen when each frame went out: a click, drag, scroll
+    /// or press planned on it posts only while the same ones are at its
+    /// points; a frame with none read refuses it. Under dispatchLock.
+    private var shownAt: [UInt32: Executor.WindowList] = [:]
     /// Where each frame's keys would go, read with `windowAt`. Under dispatchLock.
     private var keyTargetAt: [UInt32: KeyTarget] = [:]
     /// A read that came back this long after its frame went out may show a
     /// later focus than the frame does.
     static let keyTargetAge = 1.0
     let windowReads = DispatchQueue(label: "freefall.frame-window", qos: .userInitiated)
+    /// The window `hold mouse` last pressed on. Used on the executor queue only.
+    private var pressedOn: Executor.DriveWindow?
+    /// Apart from `windowReads`, so a slow app never makes a window list late.
+    let listReads = DispatchQueue(label: "freefall.frame-windows", qos: .userInitiated)
     /// When each frame went out (session clock). Under dispatchLock.
     private var sentAt: [UInt32: Double] = [:]
     /// When another app last came to the front (session clock; the last few).
@@ -364,9 +376,13 @@ public final class ClientSession {
     /// Replaced in tests.
     public var frontApp: () -> FrontApp? = FrontApp.current
     public var focusedPID: () -> pid_t? = { FrontApp.focusedPID() }
+    var processOf: (pid_t) -> ProcessIdentity? = ProcessIdentity.of
     /// The front app's focused window at approval: a check that it is still
     /// focused with no sheet, or nil. Replaced in tests.
-    public var focusedWindow: (pid_t) -> (() -> Bool)? = FrontApp.focusedWindow
+    public var focusedWindow: (pid_t) -> (() -> Bool?)? = FrontApp.focusedWindow
+
+    /// The same for a focused window that shows a sheet. Replaced in tests.
+    var sheetWindow: (pid_t) -> (() -> Bool?)? = { FrontApp.focusedWindow(pid: $0, sheet: true) }
 
     /// Where the front app's keys go now. Replaced in tests.
     public var keyTarget: (pid_t) -> KeyTarget? = KeyTarget.read
@@ -1035,9 +1051,52 @@ public final class ClientSession {
         let front = config.captureEnabled ? frontApp() : nil
         send(EventType.mediaFrameMeta, frameMeta(f, front: front))
         remember(f, front: .some(front))
+        readWindows(f.seq)
         readWindow(f.seq, front: front)
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
+    }
+
+    /// Reads the windows on screen for frame `seq` off the main thread.
+    func readWindows(_ seq: UInt32) {
+        guard config.captureEnabled, config.mode == .drive else { return }
+        let read = executor.shownWindows
+        listReads.async { [weak self] in
+            let list = read()
+            guard let self else { return }
+            self.dispatchLock.withLock {
+                guard let list, let sent = self.sentAt[seq], self.clock.now() - sent <= Self.keyTargetAge else { return }
+                self.shownAt[seq] = list
+                if self.shownAt.count > 64, let oldest = self.shownAt.keys.min() { self.shownAt[oldest] = nil }
+            }
+        }
+    }
+
+    /// Why `windows` (now at `points`) are not where input planned on frame
+    /// `seq` may land, or nil: `window_changed` when the frame showed others
+    /// there, `own_window` when one of our own panels was over a point then
+    /// and still is (looking again would not help).
+    func landingProblem(_ seq: UInt32?, _ points: [CGPoint], _ windows: [Executor.DriveWindow?]) -> String? {
+        guard config.captureEnabled, !points.isEmpty else { return nil }
+        guard let shown = dispatchLock.withLock({ seq.flatMap { shownAt[$0] } }) else { return "window_changed" }
+        let then = points.map(shown.at)
+        guard then == windows else { return "window_changed" }
+        return then.contains(nil) ? Self.ownWindow : nil
+    }
+
+    /// `landingProblem` for a `move` with the button held on `pressed`: that
+    /// window may have followed the pointer, so it is left out on both sides.
+    /// Where the frame showed it, it must still be there.
+    func dropProblem(_ seq: UInt32?, _ points: [CGPoint], pressed: Executor.DriveWindow?, now: Executor.WindowList?) -> String? {
+        let now = now?.withoutDragImages()
+        let why = landingProblem(seq, points, points.map { now?.at($0) })
+        guard why == "window_changed", let pressed, let now, let rest = now.without(pressed),
+              let shown = dispatchLock.withLock({ seq.flatMap { shownAt[$0] } }), let then = shown.without(pressed),
+              points.allSatisfy({ p in
+                  then.at(p) == rest.at(p)
+                      && (shown.at(p)?.isSame(as: pressed) != true || now.at(p)?.isSame(as: pressed) == true)
+              }) else { return why }
+        return nil
     }
 
     /// Reads the front app's focused window for frame `seq` off the main
@@ -1045,12 +1104,15 @@ public final class ClientSession {
     /// there, never here). Keys run seconds later, after the model's turn.
     func readWindow(_ seq: UInt32, front: FrontApp?) {
         guard config.captureEnabled, let pid = front?.pid else { return }
-        let read = focusedWindow, readTarget = keyTarget
+        let read = focusedWindow, readSheet = sheetWindow, readTarget = keyTarget
         windowReads.async { [weak self] in
             let window = read(pid)
+            let sheet = window == nil ? readSheet(pid) : nil
             guard let self else { return }
             self.dispatchLock.withLock {
-                self.windowAt[seq] = window ?? { false }
+                self.windowAt[seq] = window
+                self.sheetAt[seq] = sheet
+                if self.sheetAt.count > 64, let oldest = self.sheetAt.keys.min() { self.sheetAt[oldest] = nil }
                 if self.windowAt.count > 64, let oldest = self.windowAt.keys.min() { self.windowAt[oldest] = nil }
             }
             guard self.config.mode == .drive, let target = readTarget(pid) else { return }
@@ -1872,6 +1934,9 @@ public final class ClientSession {
         /// Accessibility gave no focus answer in time once: not asked again
         /// for the rest of the command.
         var focusGaveUp = false
+        /// Accessibility could not name the window for plain keys once: the
+        /// rest of the command goes on without it.
+        var windowGaveUp = false
         var bound: pid_t?
         var front: pid_t?
         /// The last focus answer: a pid, none, or - (not asked).
@@ -1885,6 +1950,9 @@ public final class ClientSession {
     ///   plain keys and text, to the app an `open` planned on the same frame
     ///   brought forward. Accessibility must not name another process with
     ///   keyboard focus (`front_changed:focus`).
+    /// - Except after that open, they go only to the window focused for their
+    ///   frame, with a sheet only if it had one (`front_changed:window`). An app that cannot
+    ///   name its window still gets plain keys and text.
     /// - Close, quit and delete keys are stale once an open, click, double,
     ///   drag, `press #N` or `focus #N` planned on their frame has run
     ///   (`front_changed:moved`), and after an approval only post while the
@@ -1905,7 +1973,7 @@ public final class ClientSession {
         // Delete only as exactly cmd+delete (or plain delete keys).
         if command.deleteVariant(held: held) { return (Self.deleteVariant, "delete_variant") }
         let seq = cmd.frame_seq
-        let (bound, opened, moved, approved, window, named, frameWindow, activated) = dispatchLock.withLock {
+        let (bound, opened, moved, approved, window, named, frameWindow, sheetWindow, activated) = dispatchLock.withLock {
             // An app came forward around the frame's capture: the app recorded
             // when it went out may not be the one the frame shows.
             let activated = seq.map { s in
@@ -1914,17 +1982,18 @@ public final class ClientSession {
             } ?? false
             return (seq.flatMap { frontAt[$0] }, seq.flatMap { openedOn[$0] }, seq.map { movedOn.contains($0) } ?? false,
                     approvedFront[cmd.cmd_id], approvedWindow[cmd.cmd_id], _requestApp, seq.flatMap { windowAt[$0] },
+                    seq.flatMap { sheetAt[$0] },
                     activated)
         }
         let front = frontApp()
         notes?.front = front?.pid
         if keys {
-            let target = closes ? bound?.pid : (opened ?? bound?.pid)
-            notes?.bound = target
+            let target = closes ? bound : (opened ?? bound)
+            notes?.bound = target?.pid
             if closes && moved { return ("stale_target", "front_changed:moved") }
             // An open rebinds plain keys to the app it brought forward, after the frame.
             if activated && !(opened != nil && !closes) { return ("stale_target", "front_changed:activation") }
-            guard let front, let target, front.pid == target else {
+            guard let front, let target, front.sameProcess(as: target) else {
                 return ("stale_target", bound == nil ? "front_changed:no_frame" : "front_changed")
             }
             var focusKnown = false
@@ -1943,17 +2012,26 @@ public final class ClientSession {
             if closes && !focusKnown { return ("stale_target", "front_changed:focus_unknown") }
         }
         guard let front else { return ("stale_target", "front_changed") }
-        if let approved, approved.pid != front.pid { return ("stale_target", "front_changed:approval") }
+        if let approved, !approved.sameProcess(as: front) { return ("stale_target", "front_changed:approval") }
         // Close, quit and delete keys act on a window: the one focused for
         // their frame (and, if one was given, at approval) with no sheet.
         if closes, frameWindow?() != true { return ("stale_target", "front_changed:window") }
         if closes, approved != nil, window?() != true { return ("stale_target", "front_changed:window") }
+        if keys, !closes, opened == nil, notes?.windowGaveUp != true {
+            switch (frameWindow ?? sheetWindow)?() {
+            case true?: break
+            case false?: return ("stale_target", "front_changed:window")
+            case nil: notes?.windowGaveUp = true
+            }
+        }
         if destructive, let named, !named.accepts(front) { return (Self.wrongApp, "wrong_app") }
         return nil
     }
 
     /// The error for a quit or close chord other than exactly cmd+q or cmd+w.
     public static let closeVariant = "close_variant"
+    /// The planner's refusal when one of our own panels covers the target.
+    public static let ownWindow = "own_window"
     /// The error for a delete chord with cmd other than exactly cmd+delete.
     public static let deleteVariant = "delete_variant"
 
@@ -1979,6 +2057,13 @@ public final class ClientSession {
         var out = ExecOutcome(ok: false, error: "stale_target", via: "none")
         out.diagnostic = (why ?? "stale") + " · " + frameAges(cmd.frame_seq)
         if why?.hasPrefix(Self.frontChanged) == true { out.observed["detail"] = Self.frontChanged }
+        return out
+    }
+
+    /// The outcome for a `landingProblem`.
+    func landingOutcome(_ cmd: WireCommand, _ why: String?) -> ExecOutcome {
+        var out = staleOutcome(cmd, why)
+        if why == Self.ownWindow { out.error = why }
         return out
     }
 
@@ -2255,6 +2340,15 @@ public final class ClientSession {
         dispatchInput(cmd, command, backend: backend, mapping: mapping, ticket: ticket, entry: entry)
     }
 
+    /// Where a command lands (Quartz global): its element's centre, or its own points.
+    private static func points(_ command: Command, mapping: Mapping?, entry: ElementEntry<AXNode>?) -> [CGPoint] {
+        if let c = entry?.snapshot.center { return [CGPoint(x: c.x, y: c.y)] }
+        guard let mapping else { return [] }
+        var shot: [(x: Int, y: Int)] = command.point.map { [$0] } ?? []
+        if case .drag(_, _, let x2, let y2) = command { shot.append((x2, y2)) }
+        return shot.map { let g = mapping.toGlobal(Double($0.x), Double($0.y)); return CGPoint(x: g.x, y: g.y) }
+    }
+
     private func dispatchInput(_ cmd: WireCommand, _ command: Command, backend: Executor,
                                mapping: Mapping?, ticket: UUID, entry: ElementEntry<AXNode>? = nil,
                                verifyReturn: (() -> Bool)? = nil, since: Double? = nil) {
@@ -2272,13 +2366,7 @@ public final class ClientSession {
             return
         }
         if events.protectedTarget != nil, Self.drivesInput(command) {
-            var points: [CGPoint] = entry?.snapshot.center.map { [CGPoint(x: $0.x, y: $0.y)] } ?? []
-            if points.isEmpty, let m = mapping {
-                var shot: [(x: Int, y: Int)] = command.point.map { [$0] } ?? []
-                if case .drag(_, _, let x2, let y2) = command { shot.append((x2, y2)) }
-                points = shot.map { let g = m.toGlobal(Double($0.x), Double($0.y)); return CGPoint(x: g.x, y: g.y) }
-            }
-            if let out = protectedOutcome(command, points: points) {
+            if let out = protectedOutcome(command, points: Self.points(command, mapping: mapping, entry: entry)) {
                 finish(cmd, out)
                 return
             }
@@ -2365,6 +2453,34 @@ public final class ClientSession {
                 return part(why == nil, "guard:" + (why ?? ""))
             }
             let stillLive = { part(live(), inTime() ? "guard:user_active" : "guard:deadline") }
+            // Every press, drag and scroll lands on the window its frame
+            // showed there. Not an Accessibility-only element line, which
+            // never uses the pointer; `target` was checked before the pointer moved.
+            var landing: [CGPoint] = []
+            if backend.mode == .drive, self.config.captureEnabled, target == nil, cmd.ax_only != true {
+                switch command {
+                case .click, .double, .drag, .scroll, .pressElement, .typeElement, .focusElement:
+                    landing = Self.points(command, mapping: mapping, entry: entry)
+                case .move where backend.held.button != nil:  // the drop end of a drag by hand
+                    landing = Self.points(command, mapping: mapping, entry: nil)
+                case .holdMouse:
+                    let p = backend.pointerLocation()
+                    landing = [CGPoint(x: p.x, y: p.y)]
+                default: break
+                }
+            }
+            func onFrame() -> Bool {
+                guard !landing.isEmpty else { return true }
+                if case .move = command {
+                    let why = self.dropProblem(cmd.frame_seq, landing, pressed: self.pressedOn, now: backend.shownWindows())
+                    return part(why == nil, why ?? "")
+                }
+                let windows = backend.windowsNow(landing)
+                if case .holdMouse = command { self.pressedOn = windows.first ?? nil }
+                let why = self.landingProblem(cmd.frame_seq, landing, windows)
+                return part(why == nil, why ?? "")
+            }
+            let before = backend.postedCount
             if let verifyReturn {
                 backend.approachGuard = {
                     part(backend.held.isEmpty, "guard:keys_held") && part(verifyReturn(), "guard:return_target")
@@ -2379,9 +2495,13 @@ public final class ClientSession {
                     return (checkStart ? stillAt(pinned) : part(backend.sameWindows(pinned), "guard:window_changed"))
                         && frameValid() && stillLive()
                 }
+            } else if target == nil, entry != nil, !landing.isEmpty {
+                // Accessibility calls come before a click at the element's
+                // centre; text after that click has its own focus checks.
+                backend.approachGuard = { (backend.postedCount > before || onFrame()) && stillLive() }
             } else if target != nil || command.point != nil {
                 backend.approachGuard = {
-                    (target.map(stillAt) ?? true) && frameValid() && stillLive()
+                    (target.map(stillAt) ?? onFrame()) && frameValid() && stillLive()
                 }
             }
             // Keys and text go only to the app they were planned for: checked
@@ -2407,11 +2527,14 @@ public final class ClientSession {
             }
             defer { backend.approachGuard = nil; backend.screenGuard = nil }
             var out: ExecOutcome
-            let before = backend.postedCount
             let verdict = self.frameVerdict(cmd.frame_seq, command, mapping, id: cmd.cmd_id)
             let ages = self.frameAges(cmd.frame_seq)
             if verdict.check != .valid {
                 out = self.staleOutcome(cmd, verdict.why)
+            } else if !onFrame() {
+                // Nothing posted. A drag by hand ends where it began.
+                if backend.held.button != nil { backend.releaseAll() }
+                out = self.landingOutcome(cmd, notes.approach)
             } else if let target, let refused = self.protectedOutcome(command, points: target.points) {
                 // The pointer flew here after dispatchInput's check: a protected
                 // window may have come under it meanwhile. Nothing posted.
@@ -2451,7 +2574,8 @@ public final class ClientSession {
                 let keys = "bound \(bound) front \(front) ax \(notes.ax) · posted \(posted)"
                 out.diagnostic = (out.diagnostic ?? ages) + " · " + keys
                 let result = out.ok ? "ok" : (out.error ?? "failed") + (notes.key.map { " (\($0))" } ?? "")
-                self.events.log("keys \(cmd.cmd_id): \(keys) · \(ages) · \(result)")
+                let unnamed = notes.windowGaveUp ? " · window unnamed" : ""
+                self.events.log("keys \(cmd.cmd_id): \(keys)\(unnamed) · \(ages) · \(result)")
             }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
@@ -2477,6 +2601,14 @@ public final class ClientSession {
         work.async { [weak self] in
             guard let self, self.generation == ticket else { return }
             let target = backend.driveTarget(command, mapping: mapping, entry: entry)
+            let points = target?.points ?? Self.points(command, mapping: mapping, entry: entry)
+            if let why = self.landingProblem(cmd.frame_seq, points, target?.windows ?? backend.windowsNow(points)) {
+                DispatchQueue.main.async {
+                    guard self.generation == ticket else { return }
+                    self.finish(cmd, self.landingOutcome(cmd, why))
+                }
+                return
+            }
             Task { @MainActor in
                 func authorized() -> Bool {
                     guard self.generation == ticket, !self.yielded(cmd.cmd_id), !Task.isCancelled, !self.takeoverPending,
@@ -2570,11 +2702,15 @@ public final class ClientSession {
             // its close, quit and delete keys are stale, and its plain keys
             // and text follow an open to the process it brought forward
             // (when that is unknown they stay bound to the frame's app).
+            var opened: FrontApp?
+            if out.ok, case .open = command, let pid = out.openedPID {
+                opened = FrontApp(pid: pid, bundle: nil, process: processOf(pid))
+            }
             dispatchLock.withLock {
                 movedOn.insert(seq)
                 if movedOn.count > 64, let oldest = movedOn.min() { movedOn.remove(oldest) }
-                if out.ok, case .open = command, let pid = out.openedPID {
-                    openedOn[seq] = pid
+                if let opened {
+                    openedOn[seq] = opened
                     if openedOn.count > 64, let oldest = openedOn.keys.min() { openedOn[oldest] = nil }
                 }
             }

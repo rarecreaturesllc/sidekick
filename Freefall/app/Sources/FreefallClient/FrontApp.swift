@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import FreefallCore
 
 /// The app that receives keyboard input: the frontmost app's process.
 /// Keys and text from the planner are bound to the app that was in front
@@ -8,17 +9,24 @@ public struct FrontApp: Equatable, Sendable {
     public var pid: pid_t
     public var bundle: String?
     public var name: String?
+    /// The process instance, so a reused pid never matches.
+    public var process: ProcessIdentity?
 
-    public init(pid: pid_t, bundle: String?, name: String? = nil) {
+    public init(pid: pid_t, bundle: String?, name: String? = nil, process: ProcessIdentity? = nil) {
         self.pid = pid
         self.bundle = bundle
         self.name = name
+        self.process = process
     }
+
+    /// The same running process, not a new one given its pid.
+    func sameProcess(as other: FrontApp) -> Bool { pid == other.pid && process == other.process }
 
     /// The frontmost app now (nil when there is none).
     public static func current() -> FrontApp? {
         NSWorkspace.shared.frontmostApplication.map {
-            FrontApp(pid: $0.processIdentifier, bundle: $0.bundleIdentifier, name: $0.localizedName)
+            FrontApp(pid: $0.processIdentifier, bundle: $0.bundleIdentifier, name: $0.localizedName,
+                     process: ProcessIdentity.of($0.processIdentifier))
         }
     }
 
@@ -34,8 +42,12 @@ public struct FrontApp: Equatable, Sendable {
 
     /// The app's focused window, read from the app's own element with a
     /// per-element timeout: a check that it is still the focused window and
-    /// shows no sheet, or nil when the app has none or cannot say.
-    public static func focusedWindow(pid: pid_t) -> (() -> Bool)? {
+    /// shows no sheet (nil when the app cannot say), or nil when the app has
+    /// none or cannot say.
+    public static func focusedWindow(pid: pid_t) -> (() -> Bool?)? { focusedWindow(pid: pid, sheet: false) }
+
+    /// `sheet`: the window must show a sheet, then and at the check.
+    static func focusedWindow(pid: pid_t, sheet: Bool) -> (() -> Bool?)? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
         func focused() -> AXUIElement? {
@@ -48,37 +60,44 @@ public struct FrontApp: Equatable, Sendable {
         }
         // A sheet is a child of its window with the role AXSheet (there is no
         // "AXSheets" attribute); a dialog becomes the focused window itself.
-        func noSheet(_ window: AXUIElement) -> Bool {
+        func noSheet(_ window: AXUIElement) -> Bool? {
             var raw: AnyObject?
             let read = AXUIElementCopyAttributeValue(window, kAXChildrenAttribute as CFString, &raw)
-            let roles = (raw as? [AXUIElement])?.map { child -> String? in
-                var role: AnyObject?
-                AXUIElementSetMessagingTimeout(child, 0.1)
-                guard AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role) == .success else { return nil }
-                return role as? String
+            var roles: [String?]?
+            if let children = raw as? [AXUIElement] {
+                roles = []
+                for child in children {
+                    var role: AnyObject?
+                    AXUIElementSetMessagingTimeout(child, 0.1)
+                    let known = AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role) == .success
+                    roles?.append(known ? role as? String : nil)
+                    // One wait at most for an app that stopped answering.
+                    if !known { break }
+                }
             }
             return clearOfSheets(read, roles: roles)
         }
-        guard let window = focused(), noSheet(window) else { return nil }
+        guard let window = focused(), noSheet(window) == !sheet else { return nil }
         let held = WindowRef(window)
         return {
-            guard let now = focused() else { return false }
-            return CFEqual(now, held.window) && noSheet(now)
+            guard let now = focused() else { return nil }
+            return CFEqual(now, held.window) ? noSheet(now).map { $0 == !sheet } : false
         }
     }
 }
 
 extension FrontApp {
     /// A window's children read back (`read`, and each child's role, nil
-    /// when unreadable): true only when none is a sheet. A window that
-    /// cannot be read, or a child whose role cannot be, counts as covered.
-    static func clearOfSheets(_ read: AXError, roles: [String?]?) -> Bool {
+    /// when unreadable): true only when none is a sheet, nil for a window
+    /// that cannot be read, or a child whose role cannot be.
+    static func clearOfSheets(_ read: AXError, roles: [String?]?) -> Bool? {
         switch read {
         case .noValue: return true
         case .success:
-            guard let roles else { return false }
-            return roles.allSatisfy { $0 != nil && $0 != kAXSheetRole as String }
-        default: return false
+            guard let roles else { return nil }
+            if roles.contains(kAXSheetRole as String) { return false }
+            return roles.contains(nil) ? nil : true
+        default: return nil
         }
     }
 }
@@ -119,7 +138,7 @@ public struct KeyTarget {
               let shown = Shown.now(pid: pid, frame: frame) else { return nil }
         let held = WindowRef(element)
         return KeyTarget(window: frame, field: rect(element)) {
-            guard clear() else { return "window_changed" }
+            guard clear() == true else { return "window_changed" }
             guard let now = Shown.now(pid: pid, frame: frame), now.id == shown.id else { return "window_moved" }
             guard now.over.isSubset(of: shown.over) else { return "window_covered" }
             guard let element = focused(kAXFocusedUIElementAttribute), CFEqual(element, held.window) else { return "focus_moved" }

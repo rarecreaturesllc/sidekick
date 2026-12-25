@@ -51,7 +51,9 @@ import Testing
             #expect(s.acceptFrame(f, source: source))
             s.remember(f)
             s.readWindow(seq, front: s.frontApp())
+            s.readWindows(seq)
             s.windowReads.sync {}
+            s.listReads.sync {}
         }
 
         func deliver(_ id: String, _ line: String, frame: UInt32) {
@@ -87,7 +89,11 @@ import Testing
         // unless a test says otherwise.
         s.focusedPID = { [unowned s] in s.frontApp()?.pid }
         s.focusedWindow = { _ in { true } }
+        s.sheetWindow = { _ in nil }
         s.keyTarget = { _ in nil }
+        s.processOf = { _ in nil }
+        // One window across the display, never the real screen's.
+        s.executor.shownWindows = { Self.windows([Self.window(4242, 1)]) }
         return Fixture(s: s, source: source, sent: sent, poster: poster, done: done, capturer: capturer)
     }
 

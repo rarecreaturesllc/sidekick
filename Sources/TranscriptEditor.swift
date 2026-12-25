@@ -2,7 +2,7 @@ import SwiftUI
 
 // The recorder is a nonactivating panel. Only a click in the words should
 // move keyboard focus, and it should never activate Sidekick as the target app.
-@MainActor final class RecorderPanel: NSPanel {
+@MainActor final class RecorderPanel: ReportedPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
 

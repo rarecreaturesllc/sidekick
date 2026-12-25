@@ -148,6 +148,80 @@ public final class Executor {
         let pid: pid_t
         let number: Int
         let bounds: CGRect
+        /// The process instance, so a reused pid never matches.
+        var process: ProcessIdentity? = nil
+        /// The windows under it at the same point, down to the first normal
+        /// one: an overlay across the screen must not hide a change below it.
+        var behind: [DriveWindow] = []
+
+        /// The same window, wherever it is now.
+        func isSame(as other: DriveWindow) -> Bool {
+            pid == other.pid && number == other.number && process == other.process
+        }
+    }
+    /// The windows on screen at one moment, front to back.
+    struct WindowList {
+        /// `window` nil: a click there is not ours to make (one of our own
+        /// windows, or one with no owner).
+        var rows: [(window: DriveWindow?, bounds: CGRect, layer: Int)]
+        /// Where our own windows take clicks.
+        var ownTakingClicks: [CGRect] = []
+
+        /// The window a click at `p` lands on.
+        func at(_ p: CGPoint) -> DriveWindow? {
+            guard !ownTakingClicks.contains(where: { $0.contains(p) }) else { return nil }
+            var top: DriveWindow?
+            for row in rows where row.bounds.contains(p) {
+                if let window = row.window {
+                    if top == nil { top = window } else { top?.behind.append(window) }
+                } else if top == nil {
+                    return nil
+                }
+                if row.layer == 0 { break }
+            }
+            return top
+        }
+
+        /// The list without `held`, a window the pointer is dragging; nil once it is gone.
+        func without(_ held: DriveWindow) -> WindowList? {
+            var out = self
+            out.rows.removeAll { $0.window?.isSame(as: held) == true }
+            return out.rows.count < rows.count ? out : nil
+        }
+        /// The list without drag images, which never take the drop.
+        func withoutDragImages() -> WindowList {
+            var out = self
+            out.rows.removeAll { $0.layer == Int(CGWindowLevelForKey(.draggingWindow)) }
+            return out
+        }
+
+        static func now() -> WindowList? {
+            guard let info = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return nil }
+            let own = OwnWindows.snapshot()
+            return read(info, own: getpid(), ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks)
+        }
+
+        /// `info`: CGWindowListCopyWindowInfo rows. Invisible windows and our
+        /// own that ignore the mouse are left out.
+        static func read(_ info: [[String: Any]], own: pid_t, ownClickThrough: Set<Int>, ownTakingClicks: [CGRect],
+                         process: (pid_t) -> ProcessIdentity? = ProcessIdentity.of) -> WindowList {
+            var known: [pid_t: ProcessIdentity?] = [:]
+            var out = WindowList(rows: [], ownTakingClicks: ownTakingClicks)
+            for row in info {
+                if let a = row[kCGWindowAlpha as String] as? NSNumber, a.doubleValue <= 0 { continue }
+                guard let b = row[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+                let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+                let owner = row[kCGWindowOwnerPID as String] as? pid_t, id = row[kCGWindowNumber as String] as? Int
+                if owner == own, let id, ownClickThrough.contains(id) { continue }
+                var window: DriveWindow?
+                if let owner, let id, owner != own {
+                    if known[owner] == nil { known[owner] = .some(process(owner)) }
+                    window = DriveWindow(pid: owner, number: id, bounds: rect, process: known[owner] ?? nil)
+                }
+                out.rows.append((window, rect, row[kCGWindowLayer as String] as? Int ?? 0))
+            }
+            return out
+        }
     }
     struct DriveTarget {
         let point: CGPoint
@@ -165,25 +239,15 @@ public final class Executor {
         }
     }
 
-    var driveWindows: ([CGPoint]) -> [DriveWindow] = { points in
-        guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return [] }
-        let own = OwnWindows.snapshot()
-        let pid = ProcessInfo.processInfo.processIdentifier
-        return points.compactMap { p in
-            guard !own.takingClicks.contains(where: { $0.contains(p) }) else { return nil }
-            for row in rows {
-                if let a = row[kCGWindowAlpha as String] as? NSNumber, a.doubleValue <= 0 { continue }
-                guard let b = row[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
-                let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-                guard rect.contains(p) else { continue }
-                guard let owner = row[kCGWindowOwnerPID as String] as? pid_t,
-                      let id = row[kCGWindowNumber as String] as? Int else { return nil }
-                if owner == pid && own.clickThrough.contains(id) { continue }
-                guard owner != pid else { return nil }
-                return DriveWindow(pid: owner, number: id, bounds: rect)
-            }
-            return nil
-        }
+    /// The windows on screen now. Replaced in tests.
+    var shownWindows: () -> WindowList? = WindowList.now
+    lazy var driveWindows: ([CGPoint]) -> [DriveWindow] = { [unowned self] points in
+        self.windowsNow(points).compactMap { $0 }
+    }
+    /// The window at each point now; nil where one of our own takes the click.
+    func windowsNow(_ points: [CGPoint]) -> [DriveWindow?] {
+        guard let list = shownWindows() else { return points.map { _ in nil } }
+        return points.map(list.at)
     }
 
     /// Read-only preflight on the executor queue. Reuse the actual event

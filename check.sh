@@ -35,7 +35,7 @@ run_checks() {
         python -B -m unittest discover -s Freefall/tests
     # FreefallCore whole, and the client suites that use fakes instead of a window, a microphone or a permission.
     swift test --package-path Freefall/app --disable-automatic-resolution --filter '^FreefallCoreTests\.' \
-        --filter '/(ApplicationNames|BrainAnswer|BrainProcess|ChangedCells|Client|FlightDispatch|FrameGateCoverage|FrameGateDrift|Guide|InstantClient|KeyBinding|ObservationHistory|PointerApproach|ProtectedFrontHold|ReturnApproval|SampleStall|SecureFieldMask|YieldToUser)Tests\.swift'
+        --filter '/(ApplicationNames|BrainAnswer|BrainProcess|ChangedCells|Client|ExactWindow|FlightDispatch|FrameGateCoverage|FrameGateDrift|Guide|InstantClient|KeyBinding|ObservationHistory|PointerApproach|ProtectedFrontHold|ReturnApproval|SampleStall|SecureFieldMask|YieldToUser)Tests\.swift'
 }
 if [[ "${1:-}" == "--ci" ]]; then
     swift build --disable-automatic-resolution

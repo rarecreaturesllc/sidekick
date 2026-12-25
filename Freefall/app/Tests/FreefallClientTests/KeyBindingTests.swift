@@ -121,20 +121,23 @@ extension SampleStallTests {
 
     /// On some Macs Accessibility never names the app with focus: an open
     /// that worked is not reported as failed there. A named other app is.
-    @Test func anOpenCountsWhenAccessibilityNamesNoApp() {
-        let ex = Executor(mode: .drive, poster: RecordingPoster())
-        ex.focusSilence = 0.05
-        ex.resolveOpen = { _ in .app(path: "/Applications/Fixture.app") }
-        ex.performOpen = { _, _ in nil }
-        ex.runningPID = { _ in 200 }
-        ex.liveFrontPID = { nil }
-        ex.frontmostPID = { 200 }
-        #expect(ex.open("Fixture").ok)
-        ex.frontmostPID = { 100 }
-        #expect(ex.open("Fixture").error == "open_not_active")
-        ex.frontmostPID = { 200 }
-        ex.liveFrontPID = { 100 }
-        #expect(ex.open("Fixture").error == "open_not_active")
+    /// Off the main thread: its waits would hold up suites that time things there.
+    @Test func anOpenCountsWhenAccessibilityNamesNoApp() async {
+        await Task.detached {
+            let ex = Executor(mode: .drive, poster: RecordingPoster())
+            ex.focusSilence = 0.05
+            ex.resolveOpen = { _ in .app(path: "/Applications/Fixture.app") }
+            ex.performOpen = { _, _ in nil }
+            ex.runningPID = { _ in 200 }
+            ex.liveFrontPID = { nil }
+            ex.frontmostPID = { 200 }
+            #expect(ex.open("Fixture").ok)
+            ex.frontmostPID = { 100 }
+            #expect(ex.open("Fixture").error == "open_not_active")
+            ex.frontmostPID = { 200 }
+            ex.liveFrontPID = { 100 }
+            #expect(ex.open("Fixture").error == "open_not_active")
+        }.value
     }
 
     /// Plain keys and text follow an open to the app it brought forward;
@@ -421,9 +424,7 @@ extension SampleStallTests {
         f.deliver("c1", "press cmd+w", frame: 1)
         let c1 = await waitFor(f, "c1")
         #expect(c1?.error == "stale_target" && f.note("c1").hasPrefix("front_changed:window"), "\(f.note("c1"))")
-        // Plain keys do not depend on the window.
-        f.deliver("c2", "press a", frame: 1)
-        #expect(await waitFor(f, "c2")?.ok == true)
+        #expect(f.poster.log.isEmpty)
         let posted = f.poster.log.count
         still.value = true
         f.deliver("c3", "press cmd+w", frame: 1)
@@ -456,13 +457,13 @@ extension SampleStallTests {
 
     /// A sheet is a child with the role AXSheet; unreadable means covered.
     @Test func aWindowIsClearOnlyWhenNoChildIsASheet() {
-        #expect(FrontApp.clearOfSheets(.success, roles: ["AXButton", "AXToolbar", "AXGroup"]))
-        #expect(FrontApp.clearOfSheets(.success, roles: []))
-        #expect(FrontApp.clearOfSheets(.noValue, roles: nil))
-        #expect(!FrontApp.clearOfSheets(.success, roles: ["AXButton", "AXSheet"]))
-        #expect(!FrontApp.clearOfSheets(.success, roles: ["AXButton", nil]))
-        #expect(!FrontApp.clearOfSheets(.success, roles: nil))
-        #expect(!FrontApp.clearOfSheets(.cannotComplete, roles: nil))
-        #expect(!FrontApp.clearOfSheets(.apiDisabled, roles: nil))
+        #expect(FrontApp.clearOfSheets(.success, roles: ["AXButton", "AXToolbar", "AXGroup"]) == true)
+        #expect(FrontApp.clearOfSheets(.success, roles: []) == true)
+        #expect(FrontApp.clearOfSheets(.noValue, roles: nil) == true)
+        #expect(FrontApp.clearOfSheets(.success, roles: ["AXButton", nil, "AXSheet"]) == false)
+        #expect(FrontApp.clearOfSheets(.success, roles: ["AXButton", nil]) == nil)
+        #expect(FrontApp.clearOfSheets(.success, roles: nil) == nil)
+        #expect(FrontApp.clearOfSheets(.cannotComplete, roles: nil) == nil)
+        #expect(FrontApp.clearOfSheets(.apiDisabled, roles: nil) == nil)
     }
 }

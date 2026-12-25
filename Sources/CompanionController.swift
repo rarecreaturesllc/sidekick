@@ -1,8 +1,24 @@
+import FreefallClient
 import SwiftUI
 
 let diagnosticCategories = ["Wrong result", "Did nothing", "Too slow", "Other"]
 
-private final class CompanionPanel: NSPanel {
+/// A panel that tells Live while it lets clicks through, so a step under it
+/// is judged by the window that gets the click.
+class ReportedPanel: NSPanel {
+  override var ignoresMouseEvents: Bool { didSet { report(ignoresMouseEvents) } }
+  override func orderFrontRegardless() {
+    super.orderFrontRegardless()
+    report(ignoresMouseEvents)
+  }
+  override func close() {
+    report(false)  // the number may go to another window of ours
+    super.close()
+  }
+  private func report(_ through: Bool) { OwnWindows.set(windowNumber, ignoresMouseEvents: through) }
+}
+
+private final class CompanionPanel: ReportedPanel {
   init() {
     super.init(
       contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,

@@ -464,6 +464,8 @@ RECOVERY_HINTS = {
     "wrong_app": "that key closes, quits, deletes or submits, and the app the task names is not in front. Bring "
     'it forward with open "App name" (never a click), then press the key on the next turn, when you can see '
     "that app in front.",
+    "own_window": "one of Sidekick's own panels covers that point, and the screenshot does not show it. Reach the "
+    "same thing another way: the keyboard, or a point well away from there.",
 }
 # observed.detail codes a client refusal may carry (ExecResult.detail).
 CLIENT_DETAILS = {"front_changed"}
@@ -471,7 +473,7 @@ CLIENT_DETAILS = {"front_changed"}
 # (a drag, or text) when the screen changed, so it may have partly happened.
 PARTLY_POSTED = "partly_posted"
 # Refusals the planner can recover from in Drive too: the client posted nothing.
-DRIVE_RECOVERABLE = {"wrong_app"}
+DRIVE_RECOVERABLE = {"wrong_app", "own_window"}
 # Failures that only say a line missed its target or could not be confirmed.
 # What ran before may still have finished the task, so the screen is judged
 # (Brain._judge_unfinished). Every other code is a refusal and stands.

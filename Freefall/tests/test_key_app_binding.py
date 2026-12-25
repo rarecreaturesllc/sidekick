@@ -24,6 +24,9 @@ FIXTURE = Path(__file__).resolve().parents[1] / "protocol" / "destructive-keys.j
 
 
 class WrongAppTests(unittest.TestCase):
+    def test_a_point_under_our_own_panel_is_recoverable_in_drive(self):
+        self.assertIn("panels covers that point", recoverable("own_window", "drive"))
+
     def test_wrong_app_is_recoverable_in_drive_with_an_open_hint(self):
         hint = recoverable("wrong_app", "drive")
         self.assertIsNotNone(hint)

@@ -1,5 +1,6 @@
 import AVFoundation
 import Carbon.HIToolbox
+import FreefallClient
 import InputBridge
 import InputMethodKit
 import Speech
@@ -207,6 +208,7 @@ extension App {
     coordinator.live.showAction("Checking projects")
     testPanel.configure(edge: 56)
     precondition(testPanel.standaloneLive && testPanel.compactLive && testPanel.ignoresMouseEvents)
+    precondition(OwnWindows.snapshot().clickThrough.contains(testPanel.windowNumber))
     precondition(!coordinator.live.speak && !coordinator.live.listening && !voice.liveMode)
     coordinator.live.finishAction()
     precondition(!coordinator.live.actionHint.isEmpty)
@@ -215,6 +217,7 @@ extension App {
     coordinator.live.stop()
     testPanel.configure(edge: 56)
     precondition(coordinator.live.actionHint.isEmpty && !testPanel.standaloneLive && !testPanel.ignoresMouseEvents)
+    precondition(!OwnWindows.snapshot().clickThrough.contains(testPanel.windowNumber))
     print("Silent Live labels, private text filtering, click-through status and multi-display ping centers passed")
     print("Compact Live, expanded transcript, action labels and character scaling passed")
     let menu = coordinator.companion.characterMenu()
