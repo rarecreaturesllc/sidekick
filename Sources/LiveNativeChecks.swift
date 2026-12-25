@@ -298,6 +298,7 @@ extension LiveNative {
     }
     runSafariTabChecks()
     runControlChecks()
+    LiveProof.check()
     precondition(Set(LiveSettingsPane.allCases.map(settingsIdentifier)).count == LiveSettingsPane.allCases.count)
     let run = Run(allowed: { _ in false })
     do { try run.require(nil); preconditionFailure("Unauthorised system operation") } catch {}
@@ -349,6 +350,28 @@ extension LiveNative {
     precondition(!Strip.confirms(.closeTab, before: three, after: nil, hidden: true))
     precondition(Strip.confirms(.closeTab, before: three, after: Strip([1, 2], selected: 1)!, hidden: false))
     precondition(!Strip.confirms(.nextTab, before: two, after: nil, hidden: true))
+
+    // A reopened tab returns to its old place, so only a new selected tab counts.
+    precondition(three.confirms(.reopenTab, after: Strip([1, 9, 2, 3], selected: 9)!))
+    precondition(!three.confirms(.reopenTab, after: three) && !three.confirms(.reopenTab, after: Strip([1, 2, 3, 9], selected: 3)!))
+    precondition(Strip.confirms(.reopenTab, before: nil, after: Strip([1, 2], selected: 1)!, hidden: true))
+    precondition(!Strip.confirms(.reopenTab, before: three, after: nil, hidden: false))
+    let crowded = Strip([1, 2, 3], selected: 3, crowded: true)!
+    precondition(crowded.confirms(.reopenTab, after: Strip([7, 2, 3, 4], selected: 2, crowded: true)!))
+    precondition(!crowded.confirms(.reopenTab, after: Strip([7, 2, 3], selected: 2, crowded: true)!))
+
+    // A paste: the caret moved by as much as the text grew.
+    let caret = NSRange(location: 4, length: 0)
+    precondition(pasted(at: caret, size: 10, now: NSRange(location: 9, length: 0), count: 15))
+    for (now, count) in [(caret, 10), (NSRange(location: 9, length: 0), 10), (NSRange(location: 9, length: 0), nil),
+                         (NSRange(location: 4, length: 5), 15), (NSRange(location: 2, length: 0), 8)] as [(NSRange, Int?)] {
+      precondition(!pasted(at: caret, size: 10, now: now, count: count))
+    }
+
+    let folder = URL(fileURLWithPath: "/nowhere/projects/app")
+    precondition(wentUp(from: folder, to: URL(fileURLWithPath: "/nowhere/projects")))
+    for now in [folder, URL(fileURLWithPath: "/nowhere"), nil] { precondition(!wentUp(from: folder, to: now)) }
+    precondition(!wentUp(from: URL(fileURLWithPath: "/"), to: URL(fileURLWithPath: "/")))
 
     let display = CGRect(x: 0, y: 0, width: 1512, height: 982), beside = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
     func window(_ frame: CGRect, pid: pid_t = 7, layer: Int = 0, alpha: Double = 1) -> ScreenWindow {

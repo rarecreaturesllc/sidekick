@@ -290,12 +290,31 @@ extension LiveNative {
     }
   }
 
+  nonisolated static func wentUp(from before: URL, to now: URL?) -> Bool {
+    let old = before.resolvingSymlinksInPath().path
+    guard let now, old != "/" else { return false }
+    return now.resolvingSymlinksInPath().path == (old as NSString).deletingLastPathComponent
+  }
+
   func finder(_ op: LiveAction.Finder, _ run: Run) async throws {
     let target = try await front(run)
     guard target.id == Self.finderID, let focus = target.focus,
       try await Self.background({ !focus.isText }) else { throw Failure.denied("Focus a Finder window first") }
     switch op {
-    case .enclosingFolder: try await shortcut("up", .maskCommand, target, run, field: true)
+    case .enclosingFolder:
+      let before = try await Self.background { Self.folderOfWindow(target.window, selected: Self.selectedFile(target)) }
+      try await shortcut("up", .maskCommand, target, run, field: true)
+      guard let before else { return }
+      run.verified = try await Self.until(850) {
+        try run.require(target.app)
+        return try await Self.background {
+          guard let window = Target.focusedWindow(of: target.root),
+            Target.normal(window, pid: target.app.processIdentifier) else { return false }
+          let now = Target(app: target.app, id: target.id, root: target.root, window: window,
+                           focus: Target.child(target.root, kAXFocusedUIElementAttribute))
+          return Self.wentUp(from: before, to: Self.folderOfWindow(window, selected: Self.selectedFile(now)))
+        }
+      }
     case .newFolder:
       guard try await Self.background({
         Self.folderOfWindow(target.window, selected: Self.selectedFile(target)) != nil

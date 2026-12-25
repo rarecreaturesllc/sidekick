@@ -221,8 +221,9 @@ extension LiveNative {
     guard Self.browsers.contains(target.id) else { throw Failure.denied("Focus your browser first") }
     let before: LiveTabStrip<Tab>?
     var single = false
+    let opens = op == .newTab || op == .reopenTab
     switch op {
-    case .newTab, .closeTab, .nextTab, .previousTab:
+    case .newTab, .reopenTab, .closeTab, .nextTab, .previousTab:
       let prior = try await Self.background { Self.tabBar(target.window) }
       before = prior.strip
       // A missing bar is taken for a single tab only when a second read agrees.
@@ -273,7 +274,7 @@ extension LiveNative {
       }) else { throw Failure.uncertain("The browser field changed") }
       try run.require(target.app)
       run.verified = true
-    } else if (op == .newTab && single) || before.map({ op == .newTab || $0.tabs.count > 1 }) == true {
+    } else if (opens && single) || before.map({ opens || $0.tabs.count > 1 }) == true {
       // Safari's tab bar updates its accessibility tree after the close or
       // open animation: 350 ms missed a closed tab (0.2.38). Bounded, and it
       // returns as soon as the transition shows.
@@ -580,8 +581,8 @@ extension LiveNative {
       guard let range = Self.editorRange(field, copyOnly: op == .copy) else {
         throw Failure.denied("Focus a non-secure text editor")
       }
-      let navigating = op == .beginning || op == .end || op == .selectAll
-      return (range, navigating ? field.attr(kAXNumberOfCharactersAttribute) as? Int : nil)
+      let counted = [.beginning, .end, .selectAll, .paste].contains(op)
+      return (range, counted ? field.attr(kAXNumberOfCharactersAttribute) as? Int : nil)
     }
     switch op {
     case .copy, .cut:
@@ -629,6 +630,18 @@ extension LiveNative {
           return try target.ready(field: true)
         }
       }
+    } else if op == .paste, let size {
+      // Something as long as the caret moved went in at the caret. Never
+      // reads the clipboard or the text.
+      run.verified = try await Self.until(250) {
+        try run.require(target.app)
+        return try await Self.background {
+          guard let now = Self.editorRange(field, in: target.window),
+            Self.pasted(at: range, size: size, now: now, count: field.attr(kAXNumberOfCharactersAttribute) as? Int)
+          else { return false }
+          return try target.ready(field: true, sameDocument: false)
+        }
+      }
     } else if let prior, op != .paste {
       run.verified = try await Self.until(250) {
         try run.require(target.app)
@@ -641,6 +654,11 @@ extension LiveNative {
         }
       }
     }
+  }
+
+  nonisolated static func pasted(at before: NSRange, size: Int, now: NSRange, count: Int?) -> Bool {
+    guard before.length == 0, now.length == 0, let count else { return false }
+    return now.location > before.location && now.location - before.location == count - size
   }
 
   /// Match only the inserted span. Do not store the field value, replace an

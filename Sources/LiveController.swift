@@ -74,7 +74,7 @@ import SwiftUI
   }
 
   /// How a finished planner task is reported.
-  enum PlannerEnding { case done, needsInput, clickSent, stepsSent, repeated, unfinished }
+  enum PlannerEnding { case done, needsInput, clickSent, stepsSent, repeated, unfinished, contradicted }
 
   /// The planner reports "done" only after checking the settled screen, so a
   /// retried or repeated step on the way there is not a failure. Without that
@@ -86,6 +86,17 @@ import SwiftUI
     if looped { return .repeated }
     if failed || !sent { return .unfinished }
     return clickSent && !needsInput ? .clickSent : .stepsSent
+  }
+
+  /// What macOS says outranks the model. Its "no" is never a success. Its
+  /// "yes" (the whole request, not so before) settles steps that were sent.
+  nonisolated static func settled(_ ending: PlannerEnding, _ verdict: LiveProof.Verdict) -> PlannerEnding {
+    switch (verdict, ending) {
+    case (_, .needsInput): return ending
+    case (.contradicted, _): return .contradicted
+    case (.confirmed, .clickSent), (.confirmed, .stepsSent): return .done
+    default: return ending
+    }
   }
 
   @Published var status = "Ready"
@@ -465,6 +476,10 @@ import SwiftUI
 
   /// The last action failed / any action was posted, this turn.
   private(set) var actionFailed = false, actionSent = false
+  /// The app the planner's last posted action went to, to name what to check.
+  private var actedIn: String?
+  /// What macOS can say about the planner task under way.
+  private var proof: LiveProofRun?
 
   func discardQueue(_ reason: String) {
     for request in queue {
@@ -648,6 +663,9 @@ import SwiftUI
     if let note = result.diagnostic?.prefix(160), !note.isEmpty { detail += " · \(note)" }
     performance.frameCheck(error: result.error, diagnostic: result.diagnostic)
     if let client { performance.displayLead(client.displayLead) }
+    if result.ok, parsed?.isGuideSafe != true {
+      actedIn = mode == .drive ? NSWorkspace.shared.frontmostApplication?.localizedName : targetName.isEmpty ? nil : targetName
+    }
     let failureCode = String(result.error?.prefix { $0.isLowercase || $0 == "_" }.prefix(48) ?? "")
     if result.ok {
       failureStreak = nil
@@ -984,6 +1002,12 @@ import SwiftUI
     reason.stop()
     plannerIdle?.cancel()
     pending = value
+    actedIn = nil
+    // The state before the planner acts. Its model is given none of this.
+    let claims = controlEnabled && mode != .guide ? LiveProof.parse(value, drive: mode == .drive) : LiveProof()
+    let about = targetName.isEmpty ? requestFront.flatMap { NSRunningApplication(processIdentifier: $0) } ?? native.mostRecent
+      : LiveNative.runningApps(targetName).first
+    proof = claims.claims.isEmpty ? nil : LiveProofRun(claims, apps: native.apps, app: about)
     if let client, connected {
       let after = client.clock.now()
       // Reuse at most one normal capture interval, never across a gap.
@@ -1314,48 +1338,13 @@ import SwiftUI
       if let folder = self.audioFolder {
         try? FileManager.default.removeItem(at: folder.appending(path: "context.wav"))
       }
-      self.processing = false
-      self.working = false
-      self.evictPlannerWhenIdle()
-      self.answer = uncertain ? "" : Self.completionReply(answer: self.answer, note: task.notes?.last,
-        acted: !self.actionHint.isEmpty)
-      let failure = uncertain || task.click_sent == true || Self.endedWithoutVerification(self.answer) ||
-        Self.endedWithoutVerification(task.notes?.last ?? "")
-      let ending = Self.plannerEnding(confirmed: !failure, needsInput: task.needs_input == true,
-        clickSent: uncertain && task.state == "stopped" && task.startedByUser && task.click_sent == true,
-        sent: self.actionSent && self.controlEnabled, failed: self.actionFailed, looped: self.loopDetected)
-      switch ending {
-      case .clickSent, .stepsSent, .repeated, .unfinished:
-        if ending == .clickSent {
-          self.showAction("")
-        } else if !self.actionHint.isEmpty {
-          self.finishAction("Check the result")
-        }
-        switch ending {
-        case .clickSent: self.status = "Click sent. Check the result."
-        case .stepsSent: self.status = "Steps sent. Check the result."
-        case .repeated: self.status = "Repeated action. Please try again."
-        default: self.status = "Task unfinished. Check the result."
-        }
-        self.answer = self.status
-        self.discardQueue(self.status)
-        self.markFailedTurn()
-        self.finishTrace(ending == .clickSent ? "Click sent · unverified" :
-          ending == .stepsSent ? "Steps sent · unverified" : "Action failed", suspected: true)
-        self.onFinished?(false)
-      case .needsInput:
-        self.status = self.answer.isEmpty ? "Waiting for your reply" : self.answer
-        self.showAction("")
-        self.discardQueue("Waiting for your reply")
-        self.markFailedTurn()
-        self.finishTrace("Planner requested input")
-        self.onFinished?(false)
-      case .done:
-        self.status = self.answer.isEmpty ? (self.controlEnabled ? "Done" : "Simulation complete") : self.answer
-        self.finishAction()
-        self.finishTrace(self.controlEnabled ? "Planner reported done" : "Simulation complete")
-        self.onFinished?(true)
-        self.nextRequest()
+      guard let proof = self.proof else { self.finishPlanner(task, uncertain: uncertain, verdict: .unknown); return }
+      let turn = self.turnID
+      Task { [weak self] in
+        let verdict = await proof.verdict()
+        guard let self, self.generation == id, self.processing, !self.guardrail.interruptionPending,
+          self.turnID == turn, self.proof === proof else { return }
+        self.finishPlanner(task, uncertain: uncertain, verdict: verdict)
       }
     }
     session.events.axQuery = { [weak self] _, count, ms in
@@ -1375,7 +1364,9 @@ import SwiftUI
       if event.withdrawn == true { self.trace("Action withdrawn", "Planner did not send the action", suspected: true) }
     }
     session.events.commandStarting = { [weak self] command in
-      guard let self, self.generation == id, self.processing, self.controlEnabled,
+      guard let self, self.generation == id else { return }
+      self.proof?.acting()
+      guard self.processing, self.controlEnabled,
         let hint = Self.hint(command) else { return }
       self.showAction(hint)
     }
@@ -1457,6 +1448,59 @@ import SwiftUI
     // Freefall installs its own emergency tap synchronously before connecting.
     // Keep a single tap and return ownership when closing the client.
     if client === session, mode == .drive, !demo { guardrail.stop() }
+  }
+
+  /// The planner's own ending, corrected by what macOS says.
+  private func finishPlanner(_ task: TaskUpdated, uncertain: Bool, verdict: LiveProof.Verdict) {
+    self.proof = nil
+    self.processing = false
+    self.working = false
+    self.evictPlannerWhenIdle()
+    self.answer = uncertain ? "" : Self.completionReply(answer: self.answer, note: task.notes?.last,
+      acted: !self.actionHint.isEmpty)
+    let failure = uncertain || task.click_sent == true || Self.endedWithoutVerification(self.answer) ||
+      Self.endedWithoutVerification(task.notes?.last ?? "")
+    let ending = Self.settled(Self.plannerEnding(confirmed: !failure, needsInput: task.needs_input == true,
+      clickSent: uncertain && task.state == "stopped" && task.startedByUser && task.click_sent == true,
+      sent: self.actionSent && self.controlEnabled, failed: self.actionFailed, looped: self.loopDetected), verdict)
+    switch ending {
+    case .clickSent, .stepsSent, .repeated, .unfinished, .contradicted:
+      if ending == .clickSent {
+        self.showAction("")
+      } else if !self.actionHint.isEmpty {
+        self.finishAction("Check the result")
+      }
+      switch ending {
+      case .clickSent, .stepsSent: self.status = LiveProof.unsure(self.actedIn ?? "the app")
+      case .contradicted:
+        if case .contradicted(let why) = verdict { self.status = "Not finished. " + why }
+      case .repeated: self.status = "Repeated action. Please try again."
+      default: self.status = "Task unfinished. Check the result."
+      }
+      self.answer = self.status
+      self.discardQueue(self.status)
+      self.markFailedTurn()
+      self.finishTrace(ending == .clickSent ? "Click sent · unverified" :
+        ending == .stepsSent ? "Steps sent · unverified" :
+        ending == .contradicted ? "Contradicted by macOS" : "Action failed", suspected: true)
+      self.onFinished?(false)
+    case .needsInput:
+      self.status = self.answer.isEmpty ? "Waiting for your reply" : self.answer
+      self.showAction("")
+      self.discardQueue("Waiting for your reply")
+      self.markFailedTurn()
+      self.finishTrace("Planner requested input")
+      self.onFinished?(false)
+    case .done:
+      // It was so before the task: not something Sidekick did.
+      if verdict == .already { self.answer = "It was already that way." }
+      self.status = self.answer.isEmpty ? (self.controlEnabled ? "Done" : "Simulation complete") : self.answer
+      self.finishAction()
+      self.finishTrace(!self.controlEnabled ? "Simulation complete" : verdict == .confirmed ? "Planner done · confirmed by macOS" :
+        verdict == .already ? "Planner done · already so" : "Planner reported done")
+      self.onFinished?(true)
+      self.nextRequest()
+    }
   }
 
   private func submitFirstTurn() {
@@ -1866,6 +1910,7 @@ import SwiftUI
     if streamingAnswer { answer = ""; streamingAnswer = false }
     cancelExecution(message)
     closePlanner(rearm: !explicitStop)
+    proof = nil
     status = BrainLaunch.redact(message, secrets: [apiKey].filter { !$0.isEmpty })
     if turnID != nil {
       let reason: String
@@ -1943,6 +1988,40 @@ import SwiftUI
     }
   }
 
+  /// A finished task as the user sees it, and one real, read-only reading.
+  private func checkFacts() {
+    var results: [Bool] = []
+    let (finished, id, sent) = (onFinished, turnID, actionSent)
+    onFinished = { results.append($0) }
+    defer { onFinished = finished; turnID = id; actionSent = sent; answer = ""; status = "Ready" }
+    func finish(_ verdict: LiveProof.Verdict, uncertain: Bool = false) -> String {
+      turnID = diagnostics.begin("Live")
+      (answer, actionSent, actionFailed, loopDetected, actedIn) = ("Done", true, false, false, "Spotify")
+      finishPlanner(TaskUpdated(taskID: "t", state: "done", title: ""), uncertain: uncertain, verdict: verdict)
+      return status
+    }
+    precondition(finish(.contradicted("Notes isn’t open.")) == "Not finished. Notes isn’t open." && results == [false])
+    precondition(finish(.unknown) == "Done" && finish(.already) == "It was already that way." && results == [false, true, true])
+    precondition(finish(.unknown, uncertain: true) == "I’m not sure that worked. Check Spotify before trying again.")
+    precondition(results == [false, true, true, false])
+
+    var verdicts: [LiveProof.Verdict] = [], times: [Double] = []
+    let apps = native.apps
+    Task {
+      for open in [true, false] {  // Finder always runs
+        let run = LiveProofRun(LiveProof(claims: [.running("Finder", open)], whole: true), apps: apps, app: nil)
+        await run.started()
+        let start = LivePerformance.now()
+        verdicts.append(await run.verdict())
+        times.append(LivePerformance.ms(start))
+      }
+    }
+    let deadline = Date().addingTimeInterval(8)
+    while verdicts.count < 2 && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(verdicts == [.already, .contradicted(LiveProof.Claim.running("Finder", false).denial)], "\(verdicts)")
+    print("Planner facts checks passed · read \(times[0].rounded(.up)) ms, contradicted after \(times[1].rounded()) ms")
+  }
+
   /// Exercises the bundled planner and signed owner handshake without opening
   /// the microphone, capturing a screen, reading API keys or posting input.
   static func checkPlannerEnding() {
@@ -1957,6 +2036,13 @@ import SwiftUI
     precondition(ending(false) == .stepsSent && ending(false, click: true) == .clickSent)
     precondition(ending(false, failed: true) == .unfinished && ending(false, click: true, failed: true) == .unfinished)
     precondition(ending(false, sent: false) == .unfinished && ending(false, looped: true) == .repeated)
+    // A model that says done when macOS shows otherwise never reports success.
+    let all = [PlannerEnding.done, .clickSent, .stepsSent, .repeated, .unfinished]
+    precondition(all.allSatisfy { settled($0, .contradicted("Notes isn’t open.")) == .contradicted })
+    precondition(all.allSatisfy { settled($0, .unknown) == $0 && settled($0, .already) == $0 })
+    precondition(settled(.stepsSent, .confirmed) == .done && settled(.clickSent, .confirmed) == .done)
+    precondition(settled(.unfinished, .confirmed) == .unfinished && settled(.repeated, .confirmed) == .repeated)
+    precondition(settled(.needsInput, .contradicted("")) == .needsInput)
     precondition(plannerFailureMessage(plannerFailureOutcome("stopped")!, code: "stopped", message: "Task stopped: command failed or denied",
                                        streak: ("click", "ax_failed", 1))
       == "Stopped before finishing: “click” failed because it was refused (ax_failed). Please try again.")
@@ -2046,6 +2132,7 @@ import SwiftUI
     live.recordAction(WireCommand(cmdID: "f9", line: "click 21 30"), ExecOutcome(ok: true, via: "cgevent"))
     precondition(!live.actionFailed)
     checkPlannerEnding()
+    live.checkFacts()
     precondition(endsTurn(failures: 3, code: "ax_failed") && !endsTurn(failures: 2, code: "ax_failed"))
     precondition(!endsTurn(failures: 9, code: "stale_target"))
     precondition(repeatedFailureMessage(verb: "open", code: "stale_target")

@@ -1360,6 +1360,16 @@ extension LiveRouter {
     return lead
   }
 
+  /// The clauses of a request for the planner, or nil when it holds a
+  /// condition, a negation or quoted text: its effect is not plain then.
+  static func plainClauses(_ text: String) -> [String]? {
+    let raw = strippedPayload(text), key = normalized(raw)
+    guard raw.utf8.count <= 320, !raw.contains(where: \.isNewline), !containsQuote(raw), !raw.hasSuffix("?"),
+          !negation.matches(key), !condition.matches(key), !withdrawal.matches(key), !interrupted.matches(key)
+    else { return nil }
+    return compound.split(raw) { _, _ in true }
+  }
+
   static func spotifyURL(_ query: String) -> URL? {
     let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
     guard safeString(query, max: 200), query == query.trimmingCharacters(in: .whitespacesAndNewlines),

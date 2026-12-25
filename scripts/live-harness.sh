@@ -12,6 +12,11 @@ home="$root/home"
 fifo="$root/harness.fifo"
 log="$root/harness.log"
 id=com.rarecreaturesllc.inputmethod.sidekick.livetest
+requirement() { codesign -d -r- "$1" 2>/dev/null; }
+signer() {
+  sign=${SIDEKICK_HARNESS_SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $2; exit}')}
+  [[ -n "$sign" ]] || { echo "No Apple Development signing identity: an unsigned copy would lose its macOS permissions"; exit 1; }
+}
 case "${1:-}" in
 build)
   [[ -d .build/Sidekick.app ]] || { echo "Run ./build.sh first"; exit 1; }
@@ -28,10 +33,16 @@ build)
   for key in SUFeedURL SUPublicEDKey InputMethodConnectionName InputMethodServerControllerClass tsInputMethodCharacterRepertoireKey tsInputMethodIconFileKey ComponentInputModeDict TISInputSourceID TISIntendedLanguage; do
     plutil -remove "$key" "$plist" 2>/dev/null || true
   done
-  # A stable signing identity keeps macOS privacy grants across rebuilds.
-  sign=${SIDEKICK_HARNESS_SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $2; exit}')}
-  codesign --force --deep --sign "${sign:--}" --entitlements Sidekick.entitlements "$app.new"
+  signer
+  codesign --force --deep --sign "$sign" --entitlements Sidekick.entitlements "$app.new"
   codesign --verify --deep --strict "$app.new"
+  # macOS keeps the privacy grants only for a copy that meets the same requirement.
+  if [[ -d "$app" && "$(requirement "$app")" != "$(requirement "$app.new")" && "${SIDEKICK_HARNESS_NEW_GRANTS:-}" != 1 ]]; then
+    echo "Kept $app: the new copy is signed differently and would lose its macOS permissions."
+    echo "Set SIDEKICK_HARNESS_NEW_GRANTS=1 to replace it anyway."
+    rm -rf "$app.new"
+    exit 1
+  fi
   rm -rf "$app" && mv "$app.new" "$app"
   # Private home: read-only links to already-downloaded model weights only.
   mkdir -p "$home/Library/Application Support/Sidekick/Models" "$home/Library/Application Support/FluidAudio"
@@ -39,14 +50,14 @@ build)
     [[ -e "$HOME/Library/Application Support/$item" && ! -e "$home/Library/Application Support/$item" ]] &&
       ln -s "$HOME/Library/Application Support/$item" "$home/Library/Application Support/$item"
   done
-  echo "Built $app (signed: ${sign:--})"
+  echo "Built $app (signed: $sign)"
   ;;
 quick)
   # Swap in a fresh harness binary without rebuilding the bundle.
   swift build -c release --product Sidekick --scratch-path .build-harness -Xswiftc -DSIDEKICK_LIVE_HARNESS
   cp "$(swift build -c release --scratch-path .build-harness --show-bin-path)/Sidekick" "$app/Contents/MacOS/Sidekick"
-  sign=${SIDEKICK_HARNESS_SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $2; exit}')}
-  codesign --force --sign "${sign:--}" --entitlements Sidekick.entitlements "$app"
+  signer
+  codesign --force --sign "$sign" --entitlements Sidekick.entitlements "$app"
   ;;
 route)
   CFFIXED_USER_HOME="$home" "$app/Contents/MacOS/Sidekick" --live-harness --route

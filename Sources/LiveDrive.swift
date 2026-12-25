@@ -520,6 +520,7 @@ extension LiveController {
     }
     var priorApp: NSRunningApplication?
     var verified = true
+    var unproved: String?  // what to check for the first step without proof
     var sentNote: String?
     if !actions[0].needsForeground && actions.dropFirst().contains(where: \.needsForeground) {
       guard await prepareDesktop(transitionLimitMS: 100, id: id) else {
@@ -682,6 +683,7 @@ extension LiveController {
       }
       priorApp = NSWorkspace.shared.frontmostApplication
       if result.status == .dispatched { sentNote = action.sentReport(result.message) ?? sentNote }
+      if result.status == .dispatched, action.sentReport(result.message) == nil { unproved = unproved ?? action.toCheck }
       if index + 1 < actions.count, actions[index + 1].needsForeground,
          let expected = result.bundleID, expected != priorApp?.bundleIdentifier {
         completeTurn(id, outcome: "Target changed", message: "The active app changed. Check the destination.")
@@ -698,7 +700,7 @@ extension LiveController {
     let local = typedCheckID == id
     // A sent search or visit is not a failure: requests waiting behind it still run.
     let sent = verified ? sentNote : nil
-    let note = sent ?? (verified ? "Local action verified." : "Local result unverified. Check the app before trying again.")
+    let note = sent ?? (verified ? "Local action verified." : LiveProof.unsure(unproved ?? "the app"))
     completeTurn(id, outcome: verified && sent == nil ? "Native verified" : "Dispatched without proof",
                  message: local || !verified || sent != nil ? note : "", success: verified, suspected: false,
                  quiet: !local && verified && sent == nil)

@@ -23,6 +23,7 @@ struct LiveTabStrip<ID: Hashable & Sendable>: Sendable {
       let n = tabs.count
       switch op {
       case .newTab: return after.tabs.count == n + 1 && (to == from + 1 || to == n)
+      case .reopenTab: return after.tabs.count == n + 1  // it returns to its old place
       // The next tab can take over the closed one's element: `browser` reads this twice.
       case .closeTab: return after.tabs.count == n - 1
       case .nextTab: return n > 1 && after.tabs.count == n && to == (from + 1) % n
@@ -31,7 +32,7 @@ struct LiveTabStrip<ID: Hashable & Sendable>: Sendable {
       }
     }
     switch op {
-    case .newTab:
+    case .newTab, .reopenTab:
       return !tabs.contains(after.selected) && after.tabs.filter { $0 != after.selected } == tabs
     case .closeTab:
       return tabs.filter { $0 != selected } == after.tabs
@@ -49,6 +50,7 @@ struct LiveTabStrip<ID: Hashable & Sendable>: Sendable {
     guard hidden else { return false }
     switch op {
     case .newTab: return before == nil && after?.tabs.count == 2 && after?.selected == after?.tabs.last
+    case .reopenTab: return before == nil && after?.tabs.count == 2
     case .closeTab: return after == nil && before?.tabs.count == 2
     default: return false
     }
