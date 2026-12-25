@@ -62,6 +62,8 @@ cmp scripts/mlx-dictation.py "$app/Contents/Resources/mlx-dictation.py"
 cmp scripts/sidekick-mcp.py "$app/Contents/Resources/sidekick-mcp.py"
 swiftc -swift-version 5 -parse-as-library Sources/Live{Grammar,Route,NativeCatalog,Queue,Objective,MCP}.swift Tests/LiveMCPChecks.swift -o "$work/check-mcp"
 "$work/check-mcp" "$app/Contents/Resources"
+cmp scripts/model-sandbox.sb "$app/Contents/Resources/model-sandbox.sb"
+./scripts/test-model-sandbox.sh "$app/Contents/Resources/brain"
 cmp scripts/live-reason.py "$app/Contents/Resources/live-reason.py"
 HF_HUB_OFFLINE=1 "$app/Contents/Resources/brain/python/bin/python3" -IB scripts/test-mlx-dictation.py
 "$app/Contents/MacOS/Sidekick" --check-input

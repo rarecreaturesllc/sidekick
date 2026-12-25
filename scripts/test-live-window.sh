@@ -9,6 +9,7 @@ test -f "$model/config.json"
 runtime=${SIDEKICK_TEST_BRAIN:-"$PWD/.build/Sidekick.app/Contents/Resources/brain"}
 ln -s "$(cd "$runtime" && pwd)" "$work/brain"
 ln -s "$PWD/scripts/live-reason.py" "$work/live-reason.py"
+ln -s "$PWD/scripts/model-sandbox.sb" "$work/model-sandbox.sb"
 swift test --package-path Freefall/app --filter ObservationHistoryTests
 lib=$(swift build --package-path Freefall/app --show-bin-path)
 if [[ -f "$lib/libFreefallClient.a" ]]; then

@@ -195,6 +195,42 @@ import Synchronization
   }
 }
 
+/// The limits macOS enforces on a local model process: no network, no child
+/// processes, and none of the user's files (scripts/model-sandbox.sb).
+/// sandbox-exec replaces itself with the command, so its pid is the model's.
+enum ModelSandbox {
+  static let launcher = "/usr/bin/sandbox-exec"
+
+  /// The command that runs `executable` confined, or nil when the profile or
+  /// a needed path is missing. A caller must then start nothing.
+  static func command(resources: URL, model: URL, executable: String, arguments: [String],
+                      script: URL? = nil, server: Bool = false, data: URL? = nil, cache: URL? = nil,
+                      state: URL? = nil, config: URL? = nil,
+                      audio: URL? = nil) -> (executable: String, arguments: [String])? {
+    let profile = resources.appending(path: "model-sandbox.sb")
+    guard FileManager.default.isExecutableFile(atPath: launcher),
+      let profilePath = canonical(profile), let runtime = canonical(resources.appending(path: "brain")),
+      let modelPath = canonical(model) else { return nil }
+    var values = ["RUNTIME": runtime, "MODEL": modelPath, "SERVER": server ? "1" : "0"]
+    // An unused path gets a place that never exists.
+    for (name, url) in [("SCRIPT", script), ("DATA", data), ("CACHE", cache), ("STATE", state),
+                        ("CONFIG", config), ("AUDIO", audio)] {
+      guard let url else { values[name] = "/var/empty/sidekick-unused"; continue }
+      guard let path = canonical(url) else { return nil }
+      values[name] = path
+    }
+    let parameters = values.sorted { $0.key < $1.key }.flatMap { ["-D", "\($0.key)=\($0.value)"] }
+    return (launcher, ["-f", profilePath] + parameters + [executable] + arguments)
+  }
+
+  /// The path the kernel checks: links followed, /private kept.
+  private static func canonical(_ url: URL) -> String? {
+    guard let resolved = realpath(url.path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
+  }
+}
+
 /// Shared offline MLX transport. The caller owns startup, deadlines, cancellation
 /// and termination. This file also builds independently for the IPC fixtures.
 struct OfflineModelPipe: Sendable {
@@ -204,8 +240,12 @@ struct OfflineModelPipe: Sendable {
 
   init(script: String, directory: URL, failure: Error) throws {
     guard let resources = Bundle.main.resourceURL else { throw failure }
-    child.executableURL = resources.appending(path: "brain/python/bin/python3")
-    child.arguments = ["-IB", resources.appending(path: script).path, directory.path]
+    let program = resources.appending(path: script)
+    guard let command = ModelSandbox.command(resources: resources, model: directory,
+      executable: resources.appending(path: "brain/python/bin/python3").path,
+      arguments: ["-IB", program.path, directory.path], script: program) else { throw failure }
+    child.executableURL = URL(fileURLWithPath: command.executable)
+    child.arguments = command.arguments
     var env = ProcessInfo.processInfo.environment.filter {
       ["PATH", "HOME", "TMPDIR", "LANG", "USER", "LOGNAME"].contains($0.key)
     }

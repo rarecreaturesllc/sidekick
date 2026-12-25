@@ -1097,6 +1097,24 @@ import SwiftUI
       do { try Data().write(to: config, options: .withoutOverwriting) }
       catch { stopBrain(); if !quiet { end(error.localizedDescription) }; return nil }
       brainConfig = config
+      // The development runtime lives outside the app and is never shipped.
+      if builtIn, Bundle.main.bundleURL.pathExtension == "app", let resources = Bundle.main.resourceURL {
+        let model = models.directory
+        let data = URL(fileURLWithPath: process.baseEnvironment["FREEFALL_DATA_DIR"]!)
+        let cache = URL(fileURLWithPath: process.baseEnvironment["HF_HOME"]!)
+        let state = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".freefall")
+        let audio = audioFolder
+        process.confine = { command in
+          for folder in [data, cache, state] {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+          }
+          guard let limited = ModelSandbox.command(resources: resources, model: model, executable: command.executable,
+            arguments: command.arguments, server: true, data: data, cache: cache, state: state, config: config,
+            audio: audio) else { return nil }
+          return BrainLaunch.Command(executable: limited.executable, arguments: limited.arguments, bundled: command.bundled)
+        }
+      }
     }
     guard let url = brainURL, let config = brainConfig else { return nil }
     // The local decider abstains on step_done, so every Drive task would end "unverified".

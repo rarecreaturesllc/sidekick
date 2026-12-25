@@ -47,6 +47,9 @@ public final class BrainProcess {
     public var install: BrainLaunch.Install? = BrainProcess.readInstall()
     public var bundlePath = Bundle.main.bundlePath
     public var logURL = BrainProcess.defaultLogURL
+    /// Wraps the command that starts the brain, for example in a sandbox.
+    /// nil from it means the brain must not start.
+    public var confine: ((BrainLaunch.Command) -> BrainLaunch.Command?)?
     public var baseEnvironment = ProcessInfo.processInfo.environment
     let queue = DispatchQueue(label: "ai.freefall.brain")
 
@@ -235,7 +238,7 @@ public final class BrainProcess {
 
     func start(host: String, port: Int, requested: Int? = nil, providerSpec: String, arguments: [String] = [],
                keys: [String: String]) -> Outcome {
-        let cmd: BrainLaunch.Command
+        var cmd: BrainLaunch.Command
         do {
             cmd = try BrainLaunch.command(
                 install: install ?? Self.readInstall(), bundlePath: bundlePath, uvCandidates: Self.uvCandidates,
@@ -243,6 +246,12 @@ public final class BrainProcess {
                 exists: { FileManager.default.fileExists(atPath: $0) })
         } catch {
             return .failed(BrainLaunch.notInstalledMessage)
+        }
+        if let confine {
+            guard let confined = confine(cmd) else {
+                return .failed("Could not limit what the local model can access, so it was not started.")
+            }
+            cmd = confined
         }
         lastCommand = cmd
         let p = Process()

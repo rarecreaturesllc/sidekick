@@ -1,0 +1,55 @@
+(version 1)
+; What a local model process may do. Used for the planner, the question worker
+; and the speech worker (ModelSandbox in Sources/LiveReason.swift). The app keeps
+; every macOS permission and carries out checked steps. The model only computes.
+; Paths are canonical (/private/var, not /var). Tests: scripts/test-model-sandbox.sh
+(allow default)
+
+; Network: none. The planner alone (SERVER=1) accepts connections from this Mac.
+(deny network*)
+(if (equal? (param "SERVER") "1")
+    (begin
+        (allow network-bind network-inbound (local ip "localhost:*"))
+        (allow network-bind network-inbound (local unix-socket (subpath (param "STATE"))))))
+
+; Programs: only the bundled Python, never a child process.
+(deny process-fork)
+(deny process-exec*)
+(allow process-exec* (subpath (param "RUNTIME")))
+(deny signal (target others))
+(deny job-creation)
+
+; Reading: nothing of the user's except what the model needs.
+(deny file-read-data file-read-xattr
+    (subpath "/Users") (subpath "/Volumes") (subpath "/Network")
+    (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/Library/Keychains"))
+(allow file-read-data file-read-xattr
+    (subpath (param "RUNTIME")) (literal (param "SCRIPT")) (subpath (param "MODEL"))
+    (subpath (param "DATA")) (subpath (param "CACHE")) (subpath (param "STATE"))
+    (literal (param "CONFIG")) (subpath (param "AUDIO")))
+
+; Writing: the planner's own folders.
+(deny file-write*)
+(allow file-write*
+    (subpath (param "DATA")) (subpath (param "CACHE")) (subpath (param "STATE"))
+    (literal "/dev/null") (literal "/dev/dtracehelper"))
+
+; Metal keeps compiled shaders in a per-process cache folder.
+(allow file-read* file-write*
+    (regex #"^/private/var/folders/[^/]+/[^/]+/C/[^/]+/com\.apple\.metal(fe)?(/|$)"))
+(allow file-write-create (regex #"^/private/var/folders/[^/]+/[^/]+/C/[^/]+$"))
+
+; Input, screen, clipboard, other apps, keychain and downloads made elsewhere.
+(deny hid-control)
+(deny appleevent-send)
+(deny lsopen)
+(deny mach-lookup
+    (global-name "com.apple.pasteboard.1")
+    (global-name "com.apple.coreservices.appleevents")
+    (global-name "com.apple.coreservices.launchservicesd")
+    (global-name "com.apple.windowserver.active")
+    (global-name "com.apple.replayd")
+    (global-name "com.apple.securityd.xpc")
+    (global-name "com.apple.SecurityServer")
+    (global-name "com.apple.nsurlsessiond")
+    (global-name "com.apple.dnssd.service"))

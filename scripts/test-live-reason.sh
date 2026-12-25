@@ -10,6 +10,8 @@ case "$mode" in
   --fixture|--idle)
     mkdir -p "$work/brain/python/bin"
     ln -s /usr/bin/python3 "$work/brain/python/bin/python3"
+    # The scripted worker starts a helper to test cleanup, which the real profile forbids.
+    echo '(version 1)(allow default)' > "$work/model-sandbox.sb"
     cat > "$work/live-reason.py" <<'PY'
 import json, os, subprocess, sys, time
 from pathlib import Path
@@ -61,6 +63,7 @@ PY
     runtime=${SIDEKICK_TEST_BRAIN:-"$PWD/.build/Sidekick.app/Contents/Resources/brain"}
     ln -s "$(cd "$runtime" && pwd)" "$work/brain"
     ln -s "$PWD/scripts/live-reason.py" "$work/live-reason.py"
+    ln -s "$PWD/scripts/model-sandbox.sb" "$work/model-sandbox.sb"
     "$work/brain/python/bin/python3" -IB - "$work" <<'PY'
 import sys
 from pathlib import Path

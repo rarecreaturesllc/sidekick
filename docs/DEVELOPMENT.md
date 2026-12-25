@@ -27,6 +27,10 @@ SIDEKICK_WINDOW_FIXTURE=1 swift test --package-path Freefall/app --filter Observ
 
 In Live diagnostics, compare frame age, screen wait, first visible response and total latency separately. The first visible timing starts at request submission and ends when the answer is published to the UI.
 
+### What the model processes may access
+
+The local planner, question worker and speech worker start through `scripts/model-sandbox.sb`. macOS blocks their network access, child processes and access to your files. The planner can accept connections from this Mac. Sidekick does not start a local model if the limits cannot be applied. Cloud providers need the network and run without them. `./scripts/test-model-sandbox.sh PATH/TO/Resources/brain` checks each limit against the bundled runtime.
+
 ## Distribution build
 
 Run `./scripts/release.sh` on a Mac with an authorized Developer ID Application identity and Apple notarization credentials. This explicitly submits the signed app archive, installer archive and disk image to Apple. It does not publish the release. With multiple identities, set `SIDEKICK_SIGN_ID` to the certificate fingerprint. Set `SIDEKICK_NOTARY_PROFILE` to a notarytool Keychain profile or supply `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` through your environment. Keep keys outside the repository.

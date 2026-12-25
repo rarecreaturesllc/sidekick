@@ -22,7 +22,7 @@ done
 iconutil -c icns "$icons" -o "$resources/Sidekick.icns"
 sips -s format tiff -z 32 32 "$work/template.png" --out "$resources/Orb.tiff" >/dev/null
 cp "$bin" "$app/Contents/MacOS/Sidekick"
-cp scripts/mlx-dictation.py scripts/live-reason.py scripts/sidekick-mcp.py "$resources/"
+cp scripts/mlx-dictation.py scripts/live-reason.py scripts/sidekick-mcp.py scripts/model-sandbox.sb "$resources/"
 cp Info.plist "$app/Contents/"
 cp .build/checkouts/FluidAudio/LICENSE "$resources/FluidAudio-LICENSE.txt"
 cp ThirdParty/Handy-LICENSE.txt "$resources/"
