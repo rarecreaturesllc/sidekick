@@ -473,7 +473,7 @@ CLIENT_DETAILS = {"front_changed"}
 # (a drag, or text) when the screen changed, so it may have partly happened.
 PARTLY_POSTED = "partly_posted"
 # Refusals the planner can recover from in Drive too: the client posted nothing.
-DRIVE_RECOVERABLE = {"wrong_app", "own_window"}
+DRIVE_RECOVERABLE = {"wrong_app", "own_window", "element_disabled", "off_target_element"}
 # Failures that only say a line missed its target or could not be confirmed.
 # What ran before may still have finished the task, so the screen is judged
 # (Brain._judge_unfinished). Every other code is a refusal and stands.
@@ -699,7 +699,7 @@ class SessionBrain(Brain):
         self.interrupt("single click acknowledged")
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
-        if cmd.verb == "point" or self.refuses(cmd):
+        if cmd.verb in ("point", "wait_text") or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
             # one comes back through this method (cmd id, gate, client ack).
             # Guide mode refuses acting lines before they get a command id.
@@ -711,9 +711,12 @@ class SessionBrain(Brain):
                 assessment.cancel()
             return
         bounded = (self._single_click and cmd.verb in MUTATING) or (
-            self._direct_choice and cmd.verb in ("click", "double")
+            self._direct_choice and cmd.verb in ("click", "double", "el_press")
         )
-        single = cmd.verb == "click" and cmd.args.get("button") == "left" and cmd.args.get("count") == 1
+        # `press #N` is one press of one element: the same single click, without the guess.
+        single = cmd.verb == "el_press" or (
+            cmd.verb == "click" and cmd.args.get("button") == "left" and cmd.args.get("count") == 1
+        )
         retry = None
         if self._navigation_receipt and cmd.verb in ("click", "double"):
             prior, x, y = self._navigation_receipt
@@ -930,6 +933,8 @@ class SessionBrain(Brain):
             and s.platform == "macos" and not s.target_app and s.current in s.user_tasks
             and self.provider.name.startswith("mlx:")
         )
+        # Words added before the run began make it more than one click or choice.
+        routed = routed and not self._additions
         self._single_click = routed and single_click_request(task)
         self._direct_choice = routed and direct_choice_request(task)
         self._named_navigation = routed and named_navigation(task)
@@ -937,6 +942,12 @@ class SessionBrain(Brain):
         result = await super().run(task)
         await self.report_updates()
         return result
+
+    def steer(self, text):
+        taken = super().steer(text)
+        if taken:
+            self._single_click = self._direct_choice = self._named_navigation = False
+        return taken
 
     async def raw(self, lines):
         frame = self.ring.newest()

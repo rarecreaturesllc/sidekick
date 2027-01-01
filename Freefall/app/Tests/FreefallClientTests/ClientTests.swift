@@ -69,6 +69,17 @@ import Testing
         #expect(!out.ok && out.error?.hasPrefix("bad_command") == true)
     }
 
+    @Test func frontElementsAreActedOnOnlyWhileTheirAppIsInFront() {
+        let node = AXNode.application(pid: 1)
+        let snap = ElementSnapshot(role: "AXButton", name: "Send", frame: [0, 0, 10, 10], enabled: true, pid: 1)
+        let poster = RecordingPoster()
+        let e = Executor(mode: .drive, poster: poster)
+        e.frontElements = true
+        e.frontmostPID = { 999 }
+        let out = e.executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
+        #expect(!out.ok && out.error?.hasPrefix("stale_target") == true && e.postedCount == 0)
+    }
+
     @Test func driveTypeIntoElementNeverSendsKeysToAnotherApp() {
         // A field that takes AX focus but rejects AX text (web views, Electron),
         // while another app (pid 999) stays frontmost: no key event may be posted.

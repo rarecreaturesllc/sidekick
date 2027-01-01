@@ -6,6 +6,8 @@ public enum EventType {
     public static let sessionCreate = "session.create"
     public static let inputTextAppend = "input.text.append"
     public static let inputAudioEnd = "input.audio.end"
+    /// Words the user adds to the task that is running ("make it red").
+    public static let inputTextSteer = "input.text.steer"
     public static let commandResults = "computer.command.results"
     public static let inputNack = "computer.input.nack"
     public static let taskActivate = "task.activate"
@@ -39,6 +41,8 @@ public enum EventType {
     public static let inkDraw = "ink.draw"
     public static let say = "say"
     public static let taskUpdated = "task.updated"
+    /// The answer to `input.text.steer`: taken, or the task had already ended.
+    public static let inputTextSteered = "input.text.steered"
     public static let clockReport = "clock.report"
     public static let error = "error"
 }
@@ -320,13 +324,28 @@ public struct AXElements: Codable, Equatable, Sendable {
     public var elements: [AXElementInfo]?
     public var truncated: Bool?
     public var unchanged: Bool?
-    public init(table: String, frameSeq: UInt32, frame: [Int], elements: [AXElementInfo]?, truncated: Bool? = nil, unchanged: Bool? = nil) {
+    /// The app the elements belong to, from a client that lists the app in front.
+    public var app: String?
+    public init(table: String, frameSeq: UInt32, frame: [Int], elements: [AXElementInfo]?, truncated: Bool? = nil, unchanged: Bool? = nil,
+                app: String? = nil) {
         self.table = table
         frame_seq = frameSeq
         self.frame = frame
         self.elements = elements
         self.truncated = truncated
         self.unchanged = unchanged
+        self.app = app
+    }
+}
+
+/// `input.text.steered`: `ok` false means the task ended first and `text` is
+/// a request of its own now.
+public struct TextSteered: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var text: String
+    public init(ok: Bool, text: String) {
+        self.ok = ok
+        self.text = text
     }
 }
 
@@ -749,6 +768,8 @@ public enum Freefall {
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
     public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
+    /// Sent as well by a client that lists the app in front of a shared display.
+    public static let frontElements = "ax.elements.front"
     /// Instant commands that need no model or key (src/freefall/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

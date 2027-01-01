@@ -85,3 +85,15 @@ confirmation and client acknowledgment. An unresolved step passes the
 original request and progress to the configured planner. A denial, a stop
 or an uncertain acknowledgment ends the run. Guide never acts. Clients
 without this capability keep the ordinary task flow.
+
+## Front app elements and steering
+
+A client with the `ax.elements.front` capability sends `ax.elements` for the
+app in front of a shared display, without being bound to a target app. Each
+table names its `app`; the brain drops one that names another app than the
+frame does, and the client refuses an element line once that app is no longer
+in front.
+
+`input.text.steer` adds words to the task that is running. They join its
+request, and the brain answers `input.text.steered` with `ok` false when no
+task could take them.

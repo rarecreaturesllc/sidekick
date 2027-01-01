@@ -42,6 +42,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..elements import LOCAL_ELEMENTS, MAX_ELEMENTS
 from ..open_links import SCHEME
 from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
 from ..redact import error_text
@@ -181,7 +182,7 @@ def keeps_app(
         return False
     if v in ("move", "scroll"):
         return "x" not in a or isinstance(hit, dict)
-    if v in ("wait", "say", "note", "point", "inspect", "type"):
+    if v in ("wait", "wait_text", "say", "note", "point", "inspect", "type"):
         return True
     if v in ("click", "double", "el_focus", "el_type", "el_press"):
         el = a.get("element") if v.startswith("el_") else hit
@@ -359,6 +360,18 @@ def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
         return False
     keys = chord_keys(cmd.args["keys"])
     return keys in GLOBAL_COMBOS[resolve_platform(platform)]
+
+
+# Words the user adds to a running task (Brain.steer): each gives it a few more
+# turns and a little more time.
+MAX_ADDITIONS = 8
+STEER_TURNS = 3
+STEER_SECONDS = 30.0
+MAX_TEXT_WAITS_S = 180.0  # all `wait for "text"` lines of one task together
+
+
+def steered(task: str, additions: list[str]) -> str:
+    return task + "".join(f"\nThe user then said: {a}" for a in additions)
 
 
 def frame_front_app(frame: Frame) -> str | None:
@@ -570,6 +583,16 @@ class Brain:
         self.takeovers = 0
         self.task_from_partial = False
         self._done_summary: str | None = None
+        # What the user added while the task ran (steer), oldest first. The
+        # task text is the request plus these, so the planner, the safety gate
+        # and the completion check all read them as the user's own words.
+        self._base_task = ""
+        self._additions: list[str] = []
+        self._steer_pending = False  # an addition the planner has not read yet
+        self._ended = False  # the run has its result: nothing can be added
+        self._waited_s = 0.0  # waiting for the user or for text, not the task's own time
+        self._text_waits_s = 0.0
+        self._interrupt_note: str | None = None
         self._last_dispatch_t: float | None = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
@@ -693,6 +716,85 @@ class Brain:
             if text.strip() != self.task.strip():
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
+
+    def steer(self, text: str) -> bool:
+        """The user changed or added to the running task ("make it red", "no,
+        the second one"). The line being sent finishes, the rest of this turn
+        is dropped and the next one plans on the new words. False when the run
+        has already ended, or after MAX_ADDITIONS: the text is then a request
+        of its own."""
+        text = " ".join(text.split())
+        if not text or self._ended or self.killswitch.stopped or len(self._additions) >= MAX_ADDITIONS:
+            return False
+        self._additions.append(text)
+        self.cfg = replace(self.cfg, max_turns=self.cfg.max_turns + STEER_TURNS)
+        self._extend(STEER_SECONDS)
+        if self._base_task:  # running: before that, _run reads the additions itself
+            self.task = steered(self._base_task, self._additions)
+            self._steer_pending = True
+            self._done_summary = None
+            self._interrupt_note = (
+                f"The user just said: {text!r}. It adds to or corrects the task and wins where they differ. Keep "
+                "what is already done unless it says otherwise."
+            )
+            self.interrupt("steered")
+        return True
+
+    def _extend(self, seconds: float) -> None:
+        """Time that is not the task's own: it does not count toward its limit."""
+        self._waited_s += seconds
+        if self.on_user_wait is not None:
+            self.on_user_wait(seconds)
+
+    async def _wait_text(self, cmd: Command, timing: ActionTiming) -> None:
+        """`wait for "text"` / `wait gone "text"`: hold the turn's remaining
+        lines until the newest element list shows (or no longer shows) it.
+        Nothing goes to the gate or the client. Past the time, or without a
+        list to read, the remaining lines do not run: they were planned for a
+        screen that never came."""
+        text, gone = cmd.args["text"], cmd.args["gone"]
+        timing.extra["verdict"] = "allow"
+        began = self.clock.now()
+        # A wait planned with an action often starts before the app reacts:
+        # "gone" needs the text missing for a moment, not just at once.
+        hold_s, since, met = (0.6 if gone else 0.0), None, False
+        limit = max(0.0, min(cmd.args["s"], MAX_TEXT_WAITS_S - self._text_waits_s))
+        readable = self.elements is not None and self.elements.latest is not None
+        while readable and not self._stopping():
+            table = self.elements.latest
+            now = self.clock.now()
+            if table is not None and len(table) and table.shows(text) != gone:
+                since = now if since is None else since
+                if now - since >= hold_s:
+                    met = True
+                    break
+            else:
+                since = None
+            if now - began >= limit:
+                break
+            await asyncio.sleep(0.1)
+        waited = self.clock.now() - began
+        self._text_waits_s += waited
+        self._extend(waited)
+        timing.dispatched_t = self.clock.now()
+        self._log("wait_text", met=met, gone=gone, waited_s=round(waited, 2))
+        if self._stopping():
+            timing.extra["skipped"] = "interrupted"
+            self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
+        elif met:
+            self.confirmed.append(f"{cmd.as_written} (ok after {waited:.1f} s)")
+        else:
+            timing.extra["error"] = "wait_expired"
+            self.confirmed.append(f"{cmd.as_written} (not met)")
+            self._interrupt_note = (
+                f"{cmd.as_written}: after {waited:.0f} s the text was still {'there' if gone else 'not there'}. The "
+                "lines after it did not run. Look at the screen and decide."
+                if readable
+                else f"{cmd.as_written} did not run: this app gives no element list to read. Use wait MS, then look."
+            )
+            self._done_summary = None
+            self.interrupt("wait expired")
+        self._finish_timing(timing)
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
@@ -1446,6 +1548,11 @@ class Brain:
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
             return
+        if cmd.verb == "wait_text":
+            if assessment is not None:
+                assessment.cancel()
+            await self._wait_text(cmd, timing)
+            return
         if "draw_checked" not in timing.extra and self.refuses_draw(cmd, timing, assessment):
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
@@ -1874,7 +1981,11 @@ class Brain:
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
-        self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
+        self.table = (
+            await self.elements.wait_for(frame.seq, frame.width, frame.height, app=frame_front_app(frame))
+            if self.elements
+            else None
+        )
         # A new turn: lines that move focus have run, and client_focus() reads
         # their time against the client's reports instead.
         self._client_stale = False
@@ -1902,6 +2013,7 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        limit = LOCAL_ELEMENTS if getattr(self.provider, "serial", False) else MAX_ELEMENTS
         parts = dict(
             task=self.task,
             frame=frame,
@@ -1917,8 +2029,8 @@ class Brain:
             hints=self.hints,
             dry_run=self.cfg.dry_run,
             space=self.space,
-            elements=table.lines(self.space) if table else None,
-            elements_truncated=bool(table and table.truncated),
+            elements=table.lines(self.space, limit, self.task) if table else None,
+            elements_truncated=bool(table and (table.truncated or len(table) > limit)),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
             front_app=frame_front_app(frame),
@@ -2685,7 +2797,8 @@ class Brain:
     async def _run(self, task: str) -> RunResult:
         self._unverified_exit: str | None = None
         self._yielded_turns = 0
-        self.task = task
+        self._base_task = task
+        self.task = steered(task, self._additions)
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:
@@ -2701,8 +2814,43 @@ class Brain:
             )
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
-        result = RunResult("max_turns")
-        turn = 0
+        result, turn = RunResult("max_turns"), 0
+        while True:
+            turn = await self._turns(result, turn, start)
+            # Words that arrived while the last turn or its verdict was being
+            # finished: the run is not over, whatever it said about the task
+            # as it was before them.
+            if not self._steer_pending or self.killswitch.stopped or result.status in ("stopped", "error", "timeout"):
+                break
+            self._unverified_exit, self._judge_exit, self._repeat_streak = None, True, 0
+            result = RunResult("max_turns", commands=result.commands)
+        self._ended = True
+        await self._judge_unfinished(result, start + self._waited_s)
+        result.turns = turn
+        # Clocks still waiting for a screen change are not worth waiting for.
+        for w in self._watchers:
+            w.cancel()
+        await asyncio.gather(*self._watchers, return_exceptions=True)
+        self._watchers = []
+        await self._let_go_before_exit(f"run ended: {result.status}")
+        released = self.executor.release_all()
+        if released:
+            self.print(f"released held input: {' '.join(e.describe() for e in released)}")
+        result.timings = self.timings
+        for t in self.timings:
+            self._log("timing", **t.to_dict())
+        self._log(
+            "run_done",
+            status=result.status,
+            summary=result.summary,
+            turns=turn,
+            commands=result.commands,
+            error=result.error,
+        )
+        return result
+
+    async def _turns(self, result: RunResult, turn: int, start: float) -> int:
+        """Planner turns until the run has an answer in `result`. Returns the turns used."""
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
         blip_retried = False  # this turn was already planned again after a model blip
         while turn < self.cfg.max_turns:
@@ -2711,7 +2859,7 @@ class Brain:
                 result.summary = self.killswitch.reason or "stopped"
                 break
             turn_began = self.clock.now()
-            if turn_began - start > self.cfg.max_seconds:
+            if turn_began - start - self._waited_s > self.cfg.max_seconds:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
@@ -2719,11 +2867,14 @@ class Brain:
                 released = self.executor.release_all()
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")
-                self.print("interrupted: waiting for the user to be idle for 1.5 s")
-                while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
-                    await asyncio.sleep(0.1)
+                note, self._interrupt_note = self._interrupt_note, None
+                if note is None:
+                    self.print("interrupted: waiting for the user to be idle for 1.5 s")
+                    while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
+                        await asyncio.sleep(0.1)
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+                self.feedback.append(note or "The user interrupted; re-check the screen before acting.")
+            self._steer_pending = False
             if (why := await self._wait_frames()) is not None:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"
                 self.print(f"stopped: {result.error}")
@@ -2878,9 +3029,7 @@ class Brain:
                 turn -= 1
                 # Waiting for the user is not the task's own time.
                 waited = self.clock.now() - turn_began
-                start += waited
-                if self.on_user_wait is not None:
-                    self.on_user_wait(waited)
+                self._extend(waited)
                 continue
             self._yielded_turns = 0  # something ran, so the user is not in the way
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
@@ -2962,29 +3111,7 @@ class Brain:
                 break
             if self._after_repeat(changes0, result):
                 break
-        await self._judge_unfinished(result, start)
-        result.turns = turn
-        # Clocks still waiting for a screen change are not worth waiting for.
-        for w in self._watchers:
-            w.cancel()
-        await asyncio.gather(*self._watchers, return_exceptions=True)
-        self._watchers = []
-        await self._let_go_before_exit(f"run ended: {result.status}")
-        released = self.executor.release_all()
-        if released:
-            self.print(f"released held input: {' '.join(e.describe() for e in released)}")
-        result.timings = self.timings
-        for t in self.timings:
-            self._log("timing", **t.to_dict())
-        self._log(
-            "run_done",
-            status=result.status,
-            summary=result.summary,
-            turns=turn,
-            commands=result.commands,
-            error=result.error,
-        )
-        return result
+        return turn
 
 
 def timing_table(timings: list[ActionTiming]) -> str:

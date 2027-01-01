@@ -5,6 +5,9 @@ One command per line; a line is executed as soon as its newline arrives.
     move X Y            click X Y [left|right|middle] [xN]     double X Y
     drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
     press KEY[+KEY]     hold KEY | release KEY                  wait MS
+    wait for "text" [S] wait gone "text" [S]   (until the app's element list
+                         shows, or stops showing, that text; the brain waits,
+                         nothing is sent)
     hold mouse [left|right|middle] | release mouse
     inspect X Y W H     say "short spoken reply"                done "summary"
     task add "..." | task activate ID | task done ID | note "..."
@@ -109,6 +112,10 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
 STRING_VERBS = {"type", "say", "done", "note", "point", "open"}
 MAX_WAIT_MS = 10_000
+# wait for "text" / wait gone "text": seconds, the default and the most.
+WAIT_TEXT_S = 15
+MAX_WAIT_TEXT_S = 60
+MAX_WAIT_TEXT_CHARS = 120
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
@@ -116,6 +123,16 @@ MAX_OPEN_CHARS = 200
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
+# What small models write for `press #7`: the placeholder of the command list
+# copied with the id in brackets (`press KEY[7]`), or the id in brackets or
+# after a role word. Read only while the turn has an element list, and never a
+# bare number (`press 7` is the key 7).
+_LOOSE_ELEMENT = re.compile(
+    r"(?:(?:the\s+)?(?:key|element|button|field|link|item|checkbox|tab|id)\s*[\[(<]?\s*#?|[\[(<]\s*#?)\s*"
+    r"(\d{1,6})\s*[\])>]?(?=$|[\s:])(.*)$",
+    re.I | re.S,
+)
+_WAIT_TEXT = re.compile(r"(for|until|gone)\b\s*:?\s*([\"'].*[\"'])\s*(?:,?\s*(\d{1,4})\s*(ms|s|sec|secs|seconds)?)?$", re.I | re.S)
 
 
 def quote(text: str) -> str:
@@ -309,6 +326,11 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
             return None  # prose, e.g. "Focus on the left pane"
         return bad(f"{verb} needs #N (an element id from the table)")
     n, tail = int(m.group(1)), m.group(2).strip()
+    if verb in {"press", "click", "focus"} and tail and elements is not None and verb_raw not in {"rightclick", "right_click"}:
+        # `press #7 "Save"`: the name repeated after the id is no option.
+        named = elements.get(n)
+        if isinstance(named, dict) and _unquote(tail.lstrip(":").strip()).casefold() == element_name(named).casefold():
+            tail = ""
     if not 1 <= n <= MAX_ELEMENT_ID:
         return bad(f"no element #{n} in the table")
     text = None
@@ -396,6 +418,11 @@ def parse_line(
         if sub_verb not in INK_VERBS:
             return None if verb_word[0].isupper() else bad("ink needs a shape: box, circle, arrow, line, pen, clear...")
         verb, rest = sub_verb, sub.group(2).strip()
+
+    if elements is not None and verb in {"press", "click", "type", "focus"}:
+        loose = _LOOSE_ELEMENT.match(rest)
+        if loose and isinstance(elements.get(int(loose.group(1))), dict):
+            rest = f"#{loose.group(1)}{loose.group(2)}"
 
     if verb == "focus" or (verb in {"press", "click", "type", "point"} and rest.startswith("#")):
         return _element_line(verb, verb_raw, m.group(1), rest, raw, index, elements)
@@ -526,6 +553,18 @@ def parse_line(
                 return Command("release", {"key": "all"}, raw, index)
             return bad(f"unknown key {tokens[0]!r}")
         return Command(verb, {"key": key, "modifier": key in MODIFIERS}, raw, index)
+
+    if verb == "wait" and (wm := _WAIT_TEXT.match(rest)):
+        text = " ".join(_unquote(wm.group(2)).split())
+        if not text or len(text) > MAX_WAIT_TEXT_CHARS:
+            return bad(f"wait for needs 1-{MAX_WAIT_TEXT_CHARS} characters of text")
+        seconds = int(wm.group(3)) if wm.group(3) else WAIT_TEXT_S
+        if (wm.group(4) or "").lower() == "ms" or seconds > 999:
+            seconds = round(seconds / 1000)
+        gone = wm.group(1).lower() == "gone"
+        return Command(
+            "wait_text", {"text": text, "gone": gone, "s": max(1, min(MAX_WAIT_TEXT_S, seconds))}, raw, index
+        )
 
     if verb == "wait":
         v = _nums(tokens, 1)

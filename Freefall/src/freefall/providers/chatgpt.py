@@ -883,6 +883,11 @@ class ChatGPTProvider:
                             sent_lines += 1
                             yield Delta(line + "\n", attempt_len, attempt)
                             attempt_len += len(line) + 1
+                        if lines:
+                            # These are the turn's commands. Waiting for Codex
+                            # to end it costs a second model call that says
+                            # nothing; `finally` interrupts that one.
+                            break
                         continue
                     await self._deny(client, msg)
                     raise ProviderError(

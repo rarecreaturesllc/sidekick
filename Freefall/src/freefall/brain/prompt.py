@@ -55,7 +55,7 @@ double X Y
 drag X1 Y1 X2 Y2
 scroll X Y DX DY          (DY > 0 scrolls down by about DY pixels)
 type "text"               (types into the focused field; \\n for newline)
-press KEY[+KEY]           (e.g. press {modifier}+l, press return, press {modifier}+shift+t)
+press {modifier}+l               (any key or shortcut: press return, press {modifier}+shift+t)
 hold KEY | release KEY    (modifiers only, release what you hold)
 hold mouse [left|right|middle] | release mouse   (press or release a button at the pointer; move while held drags)
 wait MS                   (max 10000)
@@ -159,11 +159,13 @@ point "Click the \\"Apply\\" button"   (one short mouse step: click, double clic
 
 ELEMENT_PROMPT = """
 Element commands (this turn lists the app's accessibility elements as #N):
-press #N                  (press a button, link, checkbox, tab or menu item; on a text field it focuses it)
-type #N "text"            (focus field #N and type into it)
-focus #N                  (focus element #N)
+press #12                 (press element 12: a button, link, checkbox, tab or menu item; on a text field it focuses it)
+type #7 "text"            (focus field 7 and type into it)
+focus #7                  (focus element 7)
+wait for "text" | wait gone "text"
 - Prefer these over coordinates whenever the element you need is in the list: they are faster and do not miss.
 - Elements marked (in open menu), (in open popover), (in open sheet) or (in open dialog) are on top and listed first. When one matches, use it: a control with the same name behind it may be covered.
+- wait for "text" holds the rest of your lines until that text is in the list, wait gone "text" until it is not (up to 15 s; add a number for more seconds, at most 60). Use them for pages and results that take time, instead of wait MS.
 - Use coordinates only for things the list does not have. If an element command fails with stale_target, the app changed: use the next turn's list.
 """
 

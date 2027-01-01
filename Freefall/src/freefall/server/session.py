@@ -54,6 +54,7 @@ WARM_VENDORS = {"chatgpt", "codex", "mlx"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
+MAX_STEER_CHARS = 2000
 
 
 class LiveStartError(ValueError):
@@ -379,6 +380,8 @@ class Session:
         # the app with memory.set. Held in this session only, never written
         # here; it reaches only the planner prompt.
         self.memory = ""
+        self.own_history = True  # memory.set may say the app keeps the list of earlier requests
+        self.steerable = None  # the Brain of the user's own running task (input.text.steer)
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
@@ -875,8 +878,19 @@ class Session:
                 if not isinstance(text, str) or len(text) > MAX_MEMORY_CHARS:
                     raise ValueError("invalid memory")
                 self.memory = text.strip()
-                if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
+                # The app's text already lists the earlier requests and how
+                # they ended: this session then keeps no list of its own.
+                self.own_history = d.get("history") is not False
+                if not self.memory or not self.own_history:
                     self._history.clear()
+            case "input.text.steer":
+                text = d.get("text")
+                if not isinstance(text, str) or not text.strip() or len(text) > MAX_STEER_CHARS:
+                    raise ValueError("invalid addition")
+                ok = self.steerable is not None and not self.stopping and self.steerable.steer(text)
+                # Refused: the task ended first. The app sends the text again
+                # as a request of its own.
+                await self.emit("input.text.steered", ok=ok, text=text)
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
             case "draw.event":
@@ -891,9 +905,10 @@ class Session:
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
-                # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
+                # From a client bound to one target app, whose tables hold that
+                # app's elements and nothing else, or from one that shares the
+                # display and lists the app in front of it (PROTOCOL.md).
+                if not self.reads_elements:
                     raise ValueError("element tables need a client with a target app")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
@@ -1029,7 +1044,7 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if self.reads_elements else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1095,12 +1110,18 @@ class Session:
 
     def remember(self, t, outcome):
         """Keep a finished acting task for follow-ups, only while Memory is on."""
-        if not self.memory:
+        if not self.memory or not self.own_history:
             self._history.clear()
             return
         _ = self.history  # expire first
         self._history.append((self.clock.now(), self.mode, t.title[:300], outcome[:400], t.id in self.user_tasks))
         del self._history[:-TASK_HISTORY]
+
+    @property
+    def reads_elements(self):
+        """Element tables are used from a client that shares one target app,
+        or that says its tables hold the app in front of the shared display."""
+        return not self.local and bool(self.target_app or "ax.elements.front" in self.capabilities)
 
     def turn_busy(self):
         """True while a planner task or a Live `act` owns the single turn."""
@@ -1169,6 +1190,8 @@ class Session:
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
+        # Only the user's own planned task takes what they add to it.
+        self.steerable = b if user and routine is None and not b.cfg.guide else None
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
 
@@ -1274,7 +1297,7 @@ class Session:
                             b.private_hints.append(hint)
                             result = await b.run(routine.request)
                 finally:
-                    self.planning = None
+                    self.planning = self.steerable = None
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)
                 self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))
@@ -1330,6 +1353,7 @@ class Session:
             await self.emit("error", code=acting_code(exc), message=str(exc))
         except Exception as exc:
             await self.task_crashed(t, exc)
+        self.steerable = None
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks(t.id, candidate, click_sent=click_sent)

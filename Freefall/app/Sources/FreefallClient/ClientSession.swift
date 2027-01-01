@@ -14,6 +14,10 @@ public struct SessionConfig {
     /// the brain's own settings decide and this client can only be stricter.
     public var ownerToken: String?
     public var targetApp: String?
+    /// Without a target app: list the controls of the app in front of the
+    /// shared display, so the planner can press them by number. Sidekick's own
+    /// windows and `capture.excludedBundles` are never listed.
+    public var frontElements = false
     /// `screen` (default): stream the whole display. `app`: Private mode.
     public var captureMode: CaptureMode = .defaultMode
     /// Ask before sending, deleting, paying or entering credentials. Off: ask
@@ -107,6 +111,8 @@ public struct SessionEvents {
     public var disconnected: (String) -> Void = { _ in }
     public var label: (LabelUpdated) -> Void = { _ in }
     public var task: (TaskUpdated) -> Void = { _ in }
+    /// What `steer` sent, and whether the running task took it.
+    public var steered: (String, Bool) -> Void = { _, _ in }
     public var clock: (ClockReport) -> Void = { _ in }
     public var say: (String) -> Void = { _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
@@ -473,6 +479,8 @@ public final class ClientSession {
         self.overlay = overlay
         executor = Executor(mode: config.mode, targetApp: config.targetApp, poster: poster, clock: clock)
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
+        executor.frontElements = config.frontElements
+        simulation.frontElements = config.frontElements
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
@@ -522,6 +530,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if config.frontElements { c.append(Freefall.frontElements) }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -847,6 +856,13 @@ public final class ClientSession {
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
 
+    /// Add `text` to the task that is running. `events.steered` says whether
+    /// it was taken or the task had ended.
+    public func steer(_ text: String) {
+        guard pendingInput?.decision != .killAll else { return }
+        send(EventType.inputTextSteer, ["text": text.prefixScalars(WireLimits.memoryChars)])
+    }
+
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         guard mayTalk else { return }
         talk.keep(chunk)
@@ -929,8 +945,11 @@ public final class ClientSession {
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
     /// Planner context from the local memory ("" clears it on the brain).
-    public func setMemory(_ text: String) {
-        send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
+    /// `history` false: `text` already lists the earlier requests, so the
+    /// brain keeps no list of its own.
+    public func setMemory(_ text: String, history: Bool = true) {
+        let text = JSONValue.string(text.prefixScalars(WireLimits.memoryChars))  // the brain refuses longer
+        send(EventType.memorySet, JSONValue.object(history ? ["text": text] : ["text": text, "history": .bool(false)]))
     }
 
     /// Ask the brain to type `text` into the focused field. It runs as a
@@ -1181,9 +1200,13 @@ public final class ClientSession {
     // MARK: element tables (ax.elements)
 
     var tables = ElementTableStore<AXNode>()
-    var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
+    var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int], app: String?)?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping)?
+    /// How long one read of the front app's controls may take, and the rest
+    /// after a slow one: a big page must not keep its app busy answering.
+    static let frontReadBudget: TimeInterval = 0.6
+    static func elementRest(afterMS ms: Double) -> TimeInterval { ms < 150 ? 0 : min(1, ms / 1000 * 1.5) }
     public private(set) var elementReads: [Double] = []  // ms per table read, for logs and benches
 
     /// After each frame, read the target app's element table for it and send
@@ -1193,7 +1216,11 @@ public final class ClientSession {
     /// of the process instance the capture is bound to). One read at a time;
     /// the newest frame waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
-        guard config.targetApp != nil, !stopped else { return }
+        guard !stopped else { return }
+        guard config.targetApp != nil else {
+            if config.frontElements { refreshFrontElements(seq: seq, mapping: mapping) }
+            return
+        }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
         if readingElements {
@@ -1221,17 +1248,66 @@ public final class ClientSession {
         }
     }
 
-    func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<AXNode>], truncated: Bool) {
+    /// The app whose controls may be listed for a shared display: the one in
+    /// front, never this app and never an excluded one.
+    static func listsElements(of front: FrontApp?, excluded: Set<String>, own: pid_t = getpid()) -> Bool {
+        guard let front, front.pid != own else { return false }
+        return front.bundle.map { !excluded.contains($0) } ?? true
+    }
+
+    /// `refreshElements` for a shared display: the controls of the app that
+    /// was in front when the frame went out. An app that may not be listed
+    /// gets an empty table, so the brain never keeps the one before it.
+    private func refreshFrontElements(seq: UInt32, mapping: Mapping) {
+        if readingElements {
+            pendingElements = (seq, mapping)
+            return
+        }
+        let front = dispatchLock.withLock { frontAt[seq] }
+        guard Self.listsElements(of: front, excluded: config.capture.excludedBundles), let front else {
+            publishTable(seq: seq, mapping: mapping, entries: [], truncated: false, app: front?.name)
+            return
+        }
+        readingElements = true
+        let windows = executor.shownWindows
+        axWork.async { [weak self] in
+            let t0 = ProcessInfo.processInfo.systemUptime
+            var entries: [ElementEntry<AXNode>] = [], truncated = false
+            if let app = NSRunningApplication(processIdentifier: front.pid), !app.isTerminated,
+               front.process == nil || ProcessIdentity.of(front.pid) == front.process {
+                (entries, truncated) = ElementReader.table(of: app, mapping: mapping, budget: Self.frontReadBudget)
+                entries = ElementReader.visible(entries, pid: front.pid, in: windows())
+            }
+            let ms = (ProcessInfo.processInfo.systemUptime - t0) * 1000
+            DispatchQueue.main.async {
+                guard let self, !self.stopped else { return }
+                self.elementReads.append(ms)
+                if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
+                self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated, app: front.name)
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.elementRest(afterMS: ms)) { [weak self] in
+                    guard let self else { return }
+                    self.readingElements = false
+                    if let next = self.pendingElements {
+                        self.pendingElements = nil
+                        self.refreshElements(seq: next.seq, mapping: next.mapping)
+                    }
+                }
+            }
+        }
+    }
+
+    func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<AXNode>], truncated: Bool, app: String? = nil) {
         guard connection.isOpen else { return }
+        let app = app.map { String($0.prefix(200)) }
         let size = [mapping.shotW, mapping.shotH]
-        if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries) {
+        if let last = lastTable, last.size == size, last.app == app, ElementOrdering.sameTable(last.entries, entries) {
             send(EventType.axElements, AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true))
             return
         }
         let id = tables.add(entries)
-        lastTable = (id, entries, size)
+        lastTable = (id, entries, size, app)
         send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
-                                              truncated: truncated ? true : nil))
+                                              truncated: truncated ? true : nil, app: app))
     }
 
     /// The label the overlay shows for the brain's `label`. "Listening" is
@@ -1499,6 +1575,8 @@ public final class ClientSession {
                 if t.state == "done" || t.state == "stopped", hold == nil { endHold() }
                 events.task(t)
             }
+        case EventType.inputTextSteered:
+            if let s = try? env.payload(TextSteered.self) { events.steered(s.text, s.ok) }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
         case EventType.liveState:

@@ -8,7 +8,9 @@ pixels. The client re-reads the element before acting and refuses with
 `stale_target` when its role, name or frame changed since the table.
 
 Privacy: tables are accepted only from a client that limits capture and input
-to one target app; the client reads only that app's process. Elements whose
+to one target app, or that says it reads the app in front of the display it
+shares (capability `ax.elements.front`): then a table names its app, and one
+for another app than the frame shows in front is not used. Elements whose
 centre is outside the frame are dropped here as well, so nothing the
 screenshot does not show reaches a model through the table.
 """
@@ -16,6 +18,7 @@ screenshot does not show reaches a model through the table.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import unicodedata
 from collections.abc import Iterator
@@ -26,6 +29,9 @@ from .commands import element_name, element_role, quote
 
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
+# What the prompt carries for a model on this Mac, which reads every line of
+# it again each turn: the elements most likely to matter (ElementTable.pick).
+LOCAL_ELEMENTS = 40
 MAX_TEXT = 200
 PROMPT_VALUE_CHARS = 60
 # help: the AX help text (tooltip); ancestor: the nearest named ancestor of an
@@ -93,6 +99,7 @@ class ElementTable:
     elements: dict[int, dict]
     truncated: bool = False
     t: float = field(default_factory=time.monotonic)
+    app: str | None = None  # the app the elements belong to, when the client names it
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -103,14 +110,37 @@ class ElementTable:
     def fits(self, width: int, height: int) -> bool:
         return (self.width, self.height) == (width, height)
 
-    def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS) -> list[str]:
+    def pick(self, limit: int, task: str = "") -> list[int]:
+        """At most `limit` ids for the prompt, in the client's order: what is
+        in an open menu or dialog, then what shares a word with the task, then
+        controls that can be used, then the rest."""
+        if len(self.elements) <= limit:
+            return list(self.elements)
+        words = {w for w in re.findall(r"\w+", task.casefold()) if len(w) > 2}
+
+        def rank(item: tuple[int, tuple[int, dict]]) -> tuple:
+            order, (_, el) = item
+            said = f"{element_name(el)} {el.get('value') or ''}".casefold()
+            shared = len(words.intersection(re.findall(r"\w+", said))) if words else 0
+            return (not el.get("layer"), -shared, el["role"] not in ACTIONABLE, el.get("enabled") is False, order)
+
+        best = sorted(enumerate(self.elements.items()), key=rank)[:limit]
+        return [n for _, (n, _) in sorted(best, key=lambda item: item[0])]
+
+    def shows(self, text: str) -> bool:
+        """Is `text` part of any element's name, value or dialog text?"""
+        want = " ".join(text.split()).casefold()
+        return any(want in str(el.get(k) or "").casefold() for el in self.elements.values() for k in TEXT_KEYS)
+
+    def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS, task: str = "") -> list[str]:
         """Compact prompt lines: `#2 button "Search" @734,144`.
 
         The point is the element's centre in the coordinate space the model
         writes (pixels or the 0-1000 grid), so it can match ids to the image.
         """
         out = []
-        for n, el in list(self.elements.items())[:limit]:
+        for n in self.pick(limit, task):
+            el = self.elements[n]
             cx, cy = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
             if space == "norm1000":
                 cx, cy = round(cx * 1000 / max(1, self.width)), round(cy * 1000 / max(1, self.height))
@@ -184,7 +214,9 @@ def parse_table(data: dict) -> ElementTable:
         if len(out) >= MAX_ELEMENTS:
             break
     capped = len(out) >= MAX_ELEMENTS and len(els) > len(out)
-    return ElementTable(table, seq, w, h, out, truncated=data.get("truncated") is True or capped)
+    return ElementTable(
+        table, seq, w, h, out, truncated=data.get("truncated") is True or capped, app=_clean_text(data.get("app"))
+    )
 
 
 class ElementStore:
@@ -223,9 +255,13 @@ class ElementStore:
     def clear(self) -> None:
         self.latest = None
 
-    def for_frame(self, width: int, height: int) -> ElementTable | None:
+    def for_frame(self, width: int, height: int, app: str | None = None) -> ElementTable | None:
+        """`app`: the app in front of the frame. A table that names another
+        one belongs to what was in front before or since."""
         t = self.latest
-        return t if t is not None and t.fits(width, height) else None
+        if t is None or not t.fits(width, height):
+            return None
+        return None if app and t.app and _clean_text(app) != t.app else t
 
     async def next_table(self, previous: ElementTable | None) -> ElementTable:
         """Wait for new contents. An `unchanged` update only advances frame_seq."""
@@ -234,7 +270,9 @@ class ElementStore:
             await self._replaced.wait()
         return self.latest
 
-    async def wait_for(self, seq: int, width: int, height: int, timeout: float = 0.3) -> ElementTable | None:
+    async def wait_for(
+        self, seq: int, width: int, height: int, timeout: float = 0.3, app: str | None = None
+    ) -> ElementTable | None:
         """The newest table for this frame size, waiting (bounded) for one
         read at or after frame `seq` when the newest is older."""
         loop = asyncio.get_running_loop()
@@ -252,4 +290,4 @@ class ElementStore:
                     await self._changed.wait()
             except TimeoutError:
                 break
-        return self.for_frame(width, height)
+        return self.for_frame(width, height, app)

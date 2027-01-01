@@ -20,15 +20,30 @@ public enum ElementReader {
     }
 
     /// The numbered table for one frame: actionable and enabled first, at most `limit`.
-    public static func table(of app: NSRunningApplication?, mapping: Mapping?, limit: Int = ElementOrdering.defaultLimit)
-        -> (entries: [ElementEntry<AXNode>], truncated: Bool)
+    /// `budget`: seconds the walk may take; what it did not reach is cut.
+    public static func table(of app: NSRunningApplication?, mapping: Mapping?, limit: Int = ElementOrdering.defaultLimit,
+                             budget: TimeInterval? = nil) -> (entries: [ElementEntry<AXNode>], truncated: Bool)
     {
-        let (_, found) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000)
+        let deadline = budget.map { ProcessInfo.processInfo.systemUptime + $0 }
+        let (_, found) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000, deadline: deadline)
         let entries: [ElementEntry<AXNode>] = found.compactMap { node, info in
             guard let snap = snapshot(node) else { return nil }
             return ElementEntry(info: info, actionable: actionable.contains(info.role), snapshot: snap, ref: node)
         }
         let (numbered, cut) = ElementOrdering.numbered(entries, limit: limit)
-        return (numbered, cut || found.count >= limit * 3)
+        let ranOut = deadline.map { ProcessInfo.processInfo.systemUptime >= $0 } ?? false
+        return (numbered, cut || ranOut || found.count >= limit * 3)
+    }
+
+    /// The entries a click at their centre would reach: the topmost window
+    /// there belongs to `pid`. What sits in an open menu or popover hangs off
+    /// the app's own window list and stays.
+    static func visible(_ entries: [ElementEntry<AXNode>], pid: pid_t, in windows: Executor.WindowList?) -> [ElementEntry<AXNode>] {
+        guard let windows else { return entries }
+        return entries.filter { entry in
+            if entry.info.layer == "menu" || entry.info.layer == "popover" { return true }
+            guard let c = entry.snapshot.center else { return false }
+            return windows.at(CGPoint(x: c.x, y: c.y))?.pid == pid
+        }
     }
 }

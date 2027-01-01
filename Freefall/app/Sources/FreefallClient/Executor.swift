@@ -65,6 +65,15 @@ public final class Executor {
     public var mode: InputMode
     /// App name or bundle id to aim background input at; nil = the app under the point.
     public var targetApp: String?
+    /// Without a target app, element lines may act on the app in front (the
+    /// one their table was read from). Off: they need a target app.
+    public var frontElements = false
+    /// The process an element line may act on: the target app, or the app the
+    /// element belongs to while that app is in front.
+    func elementPID(_ expected: ElementSnapshot) -> pid_t? {
+        if let name = targetApp { return Apps.find(name)?.processIdentifier }
+        return frontElements && frontmostPID() == expected.pid ? expected.pid : nil
+    }
     public let poster: EventPoster
     public let clock: SessionClock
     public private(set) var held = HeldState()
@@ -260,7 +269,7 @@ public final class Executor {
         }
         let points: [CGPoint]
         if let entry {
-            guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier,
+            guard let pid = elementPID(entry.snapshot),
                   pid == entry.ref.pid, pid == entry.snapshot.pid,
                   let now = ElementReader.snapshot(entry.ref), now.enabled,
                   ElementCheck.changed(entry.snapshot, now) == nil, let c = now.center,
@@ -1171,7 +1180,10 @@ public final class Executor {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
-        guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+        guard targetApp != nil || frontElements else { return fail("no_target_app") }
+        guard let pid = elementPID(expected) else {
+            return targetApp != nil ? fail("no_target_app") : fail("stale_target", "front_changed")
+        }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
