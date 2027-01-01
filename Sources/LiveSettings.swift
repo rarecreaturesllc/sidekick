@@ -218,6 +218,18 @@ struct LiveSettings: View {
       }
     } else if controller.builtIn {
       LocalModelView(manager: controller.models)
+    } else if controller.usesPlan {
+      Panel {
+        VStack(alignment: .leading, spacing: 10) {
+          Text("Plans with your own ChatGPT plan through the Codex app you signed in with. No API key. Sidekick runs Codex and never reads its sign-in.")
+            .font(.system(size: 13)).foregroundStyle(scheme.detail)
+          HStack(spacing: 10) {
+            Text(controller.planSignIn.summary).font(.system(size: 13, weight: .medium))
+            Spacer(minLength: 0)
+            Button("Check again") { controller.checkPlan() }.buttonStyle(QuietButton())
+          }
+        }.fixedSize(horizontal: false, vertical: true)
+      }
     } else if controller.requiresKey {
       Panel {
         VStack(alignment: .leading, spacing: 10) {
@@ -242,7 +254,7 @@ struct LiveSettings: View {
           Picker("Provider", selection: $controller.provider) {
             Text("On this Mac").tag("On this Mac")
             ForEach(BrainLaunch.providers.filter {
-              $0.scripted || (controller.cloudEnabled && $0.keyAccount != nil)
+              $0.scripted || (controller.cloudEnabled && ($0.keyAccount != nil || $0.name == ChatGPTPlan.providerName))
             }, id: \.name) { service in
               Text(service.name).tag(service.name)
             }

@@ -13,6 +13,9 @@ run_checks() {
     xcrun swiftc -parse-as-library -swift-version 5 -enable-bare-slash-regex -j 2 \
         Sources/Live{Grammar,Route,NativeCatalog}.swift Tests/LiveGrammarChecks.swift -o "$work/check-grammar"
     "$work/check-grammar"
+    swiftc -parse-as-library -swift-version 5 \
+        Sources/Live{Grammar,Route,NativeCatalog,FollowUp}.swift Tests/LiveFollowUpChecks.swift -o "$work/check-followup"
+    "$work/check-followup"
     ./scripts/check-webkit.sh
     ./scripts/check-model-download.sh
     swiftc -parse-as-library -swift-version 5 -warnings-as-errors \

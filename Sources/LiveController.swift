@@ -169,7 +169,7 @@ import SwiftUI
   @Published var includeAudio = false { didSet { consent = false } }
   @Published var cloudEnabled = false {
     didSet {
-      if !cloudEnabled && requiresKey {
+      if !cloudEnabled && (requiresKey || usesPlan) {
         if active { stop() }
         provider = "On this Mac"
       }
@@ -192,7 +192,38 @@ import SwiftUI
       apiKey = ""
       model = ""
       consent = false
+      if usesPlan { checkPlan() }
     }
+  }
+  /// What `codex login status` says, for the ChatGPT plan.
+  @Published private(set) var planSignIn = ChatGPTPlan.SignIn.unchecked
+  /// Ask the Codex CLI whether it is signed in. Runs only its status command;
+  /// Sidekick never opens Codex's own files.
+  func checkPlan() {
+    Task { [weak self] in
+      let found = await Task.detached(priority: .userInitiated) { () -> ChatGPTPlan.SignIn in
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let nvm = (try? FileManager.default.contentsOfDirectory(atPath: home + "/.nvm/versions/node"))?
+          .map { "\(home)/.nvm/versions/node/\($0)/bin" } ?? []
+        switch AgentAccounts.check(.codex, env: env, home: home, nvmBins: nvm) {
+        case .signedIn: return .chatgpt
+        case .missing: return .missing
+        case .apiKeyOnly: return .apiKey
+        case .signedOut: return .signedOut
+        default: return .unknown
+        }
+      }.value
+      guard let self, self.usesPlan else { return }
+      self.planSignIn = found
+      if !self.working, self.consent { self.status = self.listeningIssue ?? "Ready" }
+    }
+  }
+  /// Why the ChatGPT plan cannot plan yet. An answer Codex did not give in
+  /// time is left for the planner to report.
+  var planIssue: String? {
+    guard usesPlan else { return nil }
+    return [.missing, .signedOut, .apiKey].contains(planSignIn) ? planSignIn.summary : nil
   }
   @Published var apiKey = ""
   @Published var model = "" { didSet { consent = false } }
@@ -221,6 +252,7 @@ import SwiftUI
     if !allowsProvider { return "Choose a provider in Live settings." }
     if builtIn && !models.isReady { return Self.downloadNotice }
     if requiresKey && apiKey.isEmpty { return "Enter your provider key in Live settings." }
+    if let planIssue { return planIssue }
     if !CGPreflightScreenCaptureAccess() { return "Allow Screen Recording in Live settings." }
     if !AXIsProcessTrusted() { return "Allow \(ControlPermission.name()) in Live settings." }
     if mode == .drive && !CGPreflightListenEventAccess() {
@@ -244,7 +276,7 @@ import SwiftUI
   // Only a deliberate entry into Live can bring up this disclosure.
   func requestConsent() {
     guard !demo, !consent, !active, allowsProvider, (!builtIn || models.isReady),
-      !requiresKey || !apiKey.isEmpty, CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(),
+      !requiresKey || !apiKey.isEmpty, planIssue == nil, CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(),
       mode != .drive || CGPreflightListenEventAccess(), NSApp.modalWindow == nil else { return }
     let alert = NSAlert()
     alert.messageText = mode == .drive ? "Allow Live to control your Mac?" : "Start Live?"
@@ -342,6 +374,13 @@ import SwiftUI
   /// The owner's own words for the request the planner works on: a line
   /// with an effect he must ask for runs only if they name it (LiveIntent).
   private var ownerWords = ""
+  /// What this session's earlier requests were and how they ended, for the
+  /// planner. In memory only, until Live stops.
+  private var sessionMemory = LiveMemory()
+  /// The request under way, until its end is in `sessionMemory`.
+  private var remembering: String?
+  /// Words sent to the running planner task, until it says it took them.
+  private var steering: [(text: String, id: UUID, spoken: Bool, front: pid_t?)] = []
   /// A cmd+q already approved for this request: one quit per request.
   private var quitApproved = false
   /// The sends already approved for this request: one per message he asks for.
@@ -488,6 +527,48 @@ import SwiftUI
       diagnostics.finish(request.id, "Cancelled")
     }
     queue.removeAll()
+    for request in steering {
+      if request.spoken { onFailedTurn?(request.id) }
+      diagnostics.finish(request.id, "Cancelled")
+    }
+    steering.removeAll()
+  }
+
+  /// Words for the task the planner is on. Before it has the request they
+  /// become part of it; after that the planner takes them, or says that the
+  /// task is over (`steered`). False when no planner task is under way.
+  private func steer(_ value: String, id: UUID, spoken: Bool, front: pid_t?) -> Bool {
+    guard working, objective == nil, !demo, execution == nil, ownerWords.utf8.count + value.utf8.count < 8_000 else { return false }
+    if let pending {
+      self.pending = pending + "\n" + value
+      tookWords(value, id: id)
+      return true
+    }
+    guard processing, connected, let client, steering.count < 4 else { return false }
+    steering.append((value, id, spoken, front))
+    trace("Added to the running task", "Sent to planner")
+    client.steer(value)
+    status = "Changing the task"
+    return true
+  }
+
+  /// The words count as part of his request from here on, and the facts read
+  /// for the request as it was no longer decide how it ended.
+  private func tookWords(_ value: String, id: UUID) {
+    ownerWords += "\n" + value
+    remembering = ownerWords
+    proof = nil
+    diagnostics.finish(id, "Added to the running task")
+  }
+
+  /// The planner's answer to the oldest `steer`. Too late for the task: the
+  /// words are the next request.
+  private func steered(taken: Bool) {
+    guard !steering.isEmpty else { return }
+    let request = steering.removeFirst()
+    if taken { tookWords(request.text, id: request.id); return }
+    queue.insert((request.text, request.id, request.spoken, request.front), at: 0)
+    if !working { nextRequest() }
   }
 
   func nextRequest() {
@@ -503,8 +584,11 @@ import SwiftUI
   var builtIn: Bool { provider == "On this Mac" }
   var service: BrainLaunch.Provider { BrainLaunch.provider(named: builtIn ? "Local" : provider) }
   var allowsProvider: Bool {
-    builtIn || demo || (cloudEnabled && requiresKey && service.name == provider)
+    builtIn || demo || (cloudEnabled && (requiresKey || usesPlan) && service.name == provider)
   }
+  /// Plans through the user's own Codex CLI and ChatGPT plan: no key, but the
+  /// screen leaves this Mac like with any cloud provider.
+  var usesPlan: Bool { service.name == ChatGPTPlan.providerName }
   var usesAudio: Bool { builtIn && models.selection.files.hasAudio && includeAudio }
   var providerSpec: String {
     builtIn ? "mlx:" + models.directory.path : BrainLaunch.spec(provider: provider, model: demo ? "" : model)
@@ -516,11 +600,12 @@ import SwiftUI
   var controlEnabled: Bool { !demo && mode != .dryRun }
   var disclosure: String {
     let area = targetName.isEmpty ? "my whole display" : "only \(targetName)"
-    let host = builtIn ? "Gemma on this Mac" : provider
+    let host = builtIn ? "Gemma on this Mac" : usesPlan ? "OpenAI through your ChatGPT plan" : provider
     let control = mode == .drive ? "move my pointer and type" : "act in apps"
     return "Share \(area), accessibility context and requests with \(host) until stopped."
       + (builtIn ? " While listening, Live keeps two masked frames for up to five seconds and the last question and answer for up to one minute in memory." : "")
       + (usesAudio ? (targetName.isEmpty ? " Include audio from all other apps." : " Include this app’s audio.") : "")
+      + (demo ? "" : " Your last requests and how they ended stay in memory for up to 30 minutes, or until you stop, so you can refer to them.")
       + (controlEnabled ? " Allow Sidekick to \(control)." : " Simulate actions only.")
   }
 
@@ -547,6 +632,13 @@ import SwiftUI
     trace("Live ended", "\(outcome) · \(ms) ms", suspected: suspected)
     diagnostics.finish(turnID, outcome)
     self.turnID = nil
+    if let remembering {
+      // What was said about it, except an answer about the screen: that one
+      // stays in the short question memory (LiveExchange).
+      let said = outcome.hasPrefix("Planner") ? status : outcome
+      sessionMemory.add(remembering, outcome: said, now: ProcessInfo.processInfo.systemUptime)
+      self.remembering = nil
+    }
   }
 
   /// The planner ended the task itself for a known reason: say which,
@@ -828,6 +920,20 @@ import SwiftUI
       return
     }
     if fromSpeech && !queued { interruptAnswer(for: value, accepted: true) }
+    // Words about the task under way change it; "after that, ..." waits for
+    // its end. Neither starts over, and neither is an unclear fragment.
+    var value = value
+    if working, !queued, !safetyControl, objective == nil {
+      switch LiveFollowUp.read(value) {
+      case .add where !(fromSpeech && mixedReply(value, route: route, replies: capturedReplies ?? [])):
+        if steer(value, id: requestID, spoken: fromSpeech, front: arrival) { consumeDraft(); return }
+      case .then(let next):
+        value = next
+        route = demo ? .planner : LiveRouter.route(next, finalSpeech: fromSpeech && capturedReplies?.isEmpty == true)
+        if case .control = route { value = text.trimmingCharacters(in: .whitespacesAndNewlines); route = .planner }
+      default: break
+      }
+    }
     if fromSpeech && mode == .drive && !demo && !safetyControl {
       let overlap = !queued && mixedReply(value, route: route, replies: capturedReplies ?? [])
       // Only an explicit listening control after a known reply can win
@@ -962,6 +1068,7 @@ import SwiftUI
       guard onRequestLive?() == true else { blocked("Could not switch to Live"); return }
     }
     guard !requiresKey || !apiKey.isEmpty else { blocked("Enter a \(provider) key in Live settings"); return }
+    if let planIssue { blocked(planIssue); return }
     guard demo || CGPreflightScreenCaptureAccess() else { blocked("Allow Screen Recording in Live settings"); return }
     guard demo || AXIsProcessTrusted() else { blocked("Allow \(ControlPermission.name()) in Live settings"); return }
     guard demo || mode != .drive || CGPreflightListenEventAccess() else {
@@ -991,6 +1098,7 @@ import SwiftUI
     }
     requestFront = arrival
     ownerWords = value
+    remembering = demo ? nil : value
     quitApproved = false
     sendApproved = LiveSends()
     if !demo && routeLive(value, route: route, request: request, routeMS: routeMS, heardIn: arrival,
@@ -1149,8 +1257,8 @@ import SwiftUI
     }
     guard let url = brainURL, let config = brainConfig else { return nil }
     // The local decider abstains on step_done, so every Drive task would end "unverified".
-    // Judge completion with the same in-process vision model (weights are shared by path).
-    let decider = builtIn && !demo ? "local+verify:\(spec)" : "local"
+    // Judge completion with the same vision model (on this Mac its weights are shared by path).
+    let decider = demo ? "local" : "local+verify:\(spec)"
     let args = ["--config", config.path, "--provider", spec, "--decider", decider, "--stt", "off",
                 "--only-named-hosted", "--warm"]
     return (process, url, args)
@@ -1164,7 +1272,7 @@ import SwiftUI
   /// listening, so the first task does not wait for it. Failures are left
   /// for that task to report.
   func prewarmBrain() {
-    guard !demo, !working, client == nil, !requiresKey || !apiKey.isEmpty, !builtIn || localModelReady,
+    guard !demo, !working, client == nil, !requiresKey || !apiKey.isEmpty, planIssue == nil, !builtIn || localModelReady,
       let (process, url, args) = prepareBrain(quiet: true) else { return }
     if builtIn { reason.stop() }  // one copy of the local model at a time
     ensureBrain(process, url, args) { [weak self] outcome in
@@ -1266,6 +1374,10 @@ import SwiftUI
     if !demo && !targetName.isEmpty {
       config.targetApp = targetName
       config.captureMode = .app
+    } else {
+      // The real controls of the app in front, so the planner presses them
+      // by number instead of guessing where they are on the picture.
+      config.frontElements = !demo
     }
     let session = ClientSession(config: config)
     client = session
@@ -1426,6 +1538,12 @@ import SwiftUI
       if waiting { self.status = LiveGuard.waitingForPause }
       else if self.status == LiveGuard.waitingForPause { self.status = "Working" }
     }
+    session.events.steered = { [weak self] _, taken in
+      guard let self, self.generation == id else { return }
+      self.trace("Added words", taken ? "Taken by the running task" : "The task had ended · next request")
+      self.steered(taken: taken)
+      if taken, let named = Self.namedApp(in: self.ownerWords, running: Self.regularApps()) { session.requestApp = named }
+    }
     session.events.error = { [weak self] error in
       guard let self, self.generation == id else { return }
       if error.code == "unverified", self.processing, plannerTask != nil {
@@ -1518,10 +1636,7 @@ import SwiftUI
     self.pending = nil
     // Destructive keys from the planner post only while an app this request
     // names is in front; when it names none, the app it was said in.
-    client.requestApp = Self.namedApp(in: pending, running: NSWorkspace.shared.runningApplications.compactMap {
-      guard $0.activationPolicy == .regular, let id = $0.bundleIdentifier else { return nil }
-      return ($0.localizedName ?? "", id)
-    }) ?? requestFront.flatMap(Self.requestApp(pid:))
+    client.requestApp = Self.namedApp(in: pending, running: Self.regularApps()) ?? requestFront.flatMap(Self.requestApp(pid:))
     if let named = client.requestApp { trace("Request names", named.description) }
     processing = true
     status = "Thinking"
@@ -1567,6 +1682,13 @@ import SwiftUI
     return RequestApp(name: shown.sorted().joined(separator: ", "), bundles: bundles, names: names)
   }
 
+  static func regularApps() -> [(name: String, bundle: String)] {
+    NSWorkspace.shared.runningApplications.compactMap {
+      guard $0.activationPolicy == .regular, let id = $0.bundleIdentifier else { return nil }
+      return ($0.localizedName ?? "", id)
+    }
+  }
+
   /// The frontmost app's pid, unless it is Sidekick.
   static func frontOtherThanSidekick() -> pid_t? {
     let front = NSWorkspace.shared.frontmostApplication
@@ -1598,6 +1720,7 @@ import SwiftUI
       }
     }
     trace("Sent to planner")
+    client.setMemory(sessionMemory.context(now: ProcessInfo.processInfo.systemUptime), history: false)
     slowTurn = Task { [weak self, requestID = turnID] in
       try? await Task.sleep(for: .seconds(90))
       guard !Task.isCancelled, let self, self.turnID == requestID, self.approval == nil else { return }
@@ -1907,6 +2030,7 @@ import SwiftUI
     let unfinished = working
     discardQueue(explicitStop ? message : "Previous action interrupted")
     if explicitStop || !listening { spokenReplies.removeAll() }
+    defer { if message == "Stopped" { remembering = nil; sessionMemory.clear() } }
     let wasConnected = connected
     if explicitStop || !listening { stopObservation() }
     answerSpeech.stop()
@@ -2423,6 +2547,12 @@ import SwiftUI
     precondition(live.allowsProvider)
     live.cloudEnabled = false
     precondition(live.builtIn && live.apiKey.isEmpty && !live.consent)
+    live.provider = ChatGPTPlan.providerName
+    precondition(!live.allowsProvider && live.usesPlan && !live.requiresKey)
+    live.cloudEnabled = true
+    precondition(live.allowsProvider && live.providerSpec == "chatgpt:default" && live.disclosure.contains("OpenAI"), live.providerSpec)
+    live.cloudEnabled = false
+    precondition(live.builtIn && !live.consent)
     var clicks = 0
     var results: [Bool] = []
     live.onRequestLive = { true }
