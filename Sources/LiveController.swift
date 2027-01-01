@@ -192,6 +192,7 @@ import SwiftUI
       apiKey = ""
       model = ""
       consent = false
+      sessionMemory.clear()  // never what was asked under another provider
       if usesPlan { checkPlan() }
     }
   }
@@ -605,7 +606,7 @@ import SwiftUI
     return "Share \(area), accessibility context and requests with \(host) until stopped."
       + (builtIn ? " While listening, Live keeps two masked frames for up to five seconds and the last question and answer for up to one minute in memory." : "")
       + (usesAudio ? (targetName.isEmpty ? " Include audio from all other apps." : " Include this app’s audio.") : "")
-      + (demo ? "" : " Your last requests and how they ended stay in memory for up to 30 minutes, or until you stop, so you can refer to them.")
+      + (demo ? "" : " Your last requests and how they ended stay in memory for up to 30 minutes, or until you stop, so you can refer to them." + (builtIn ? "" : " They are sent along with your next request."))
       + (controlEnabled ? " Allow Sidekick to \(control)." : " Simulate actions only.")
   }
 
@@ -1620,6 +1621,10 @@ import SwiftUI
       self.finishTrace(!self.controlEnabled ? "Simulation complete" : verdict == .confirmed ? "Planner done · confirmed by macOS" :
         verdict == .already ? "Planner done · already so" : "Planner reported done")
       self.onFinished?(true)
+      // The brain answers words added in time before it says done, so what
+      // is still unanswered came too late: it is the next request.
+      self.queue.insert(contentsOf: self.steering, at: 0)
+      self.steering.removeAll()
       self.nextRequest()
     }
   }
