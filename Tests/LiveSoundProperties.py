@@ -58,8 +58,11 @@ final class ClientSession {
   var say: ((String) -> Void)?, bound: ProcessIdentity?, sent = [String]()
   func boundTarget() -> ProcessIdentity? { bound }
   func sendText(_ text: String) { sent.append(text) }
+  func setMemory(_ text: String, history: Bool) {}
 }
+struct Memory { func context(now: TimeInterval) -> String { "" } }
 @main @MainActor final class Probe {
+  let sessionMemory = Memory()
   let sound = Sound(), turnID = UUID()
   var targetName = "Voice", draft = "", answer = "", status = "", remembered = ""
   var audioFolder = URL(string: "fixture:/session"), slowTurn: Task<Void, Never>?, approval: Bool?

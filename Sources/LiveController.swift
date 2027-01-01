@@ -927,7 +927,8 @@ import SwiftUI
       switch LiveFollowUp.read(value) {
       case .add where !(fromSpeech && mixedReply(value, route: route, replies: capturedReplies ?? [])):
         if steer(value, id: requestID, spoken: fromSpeech, front: arrival) { consumeDraft(); return }
-      case .then(let next):
+      // Words that would read as a broken-off fragment alone keep their "then".
+      case .then(let next) where !LiveRouter.spokenFragment(next):
         value = next
         route = demo ? .planner : LiveRouter.route(next, finalSpeech: fromSpeech && capturedReplies?.isEmpty == true)
         if case .control = route { value = text.trimmingCharacters(in: .whitespacesAndNewlines); route = .planner }
@@ -2566,12 +2567,13 @@ import SwiftUI
     precondition(live.pending == "Draw a circle\nmake it red" && live.ownerWords == live.pending && live.queue.isEmpty)
     live.pending = nil
     live.send("After that, draw a square", diagnosticID: log.begin("Live"))
-    precondition(live.queue.map(\.text) == ["draw a square"] && live.working)
+    live.send("then play some jazz", diagnosticID: log.begin("Live"))
+    precondition(live.queue.map(\.text) == ["After that, draw a square", "play some jazz"] && live.working)
     live.steering = [("make it blue", log.begin("Live"), true, nil), ("also add a line", log.begin("Live"), true, nil)]
     live.steered(taken: true)
-    precondition(live.ownerWords.hasSuffix("\nmake it blue") && live.queue.count == 1)
+    precondition(live.ownerWords.hasSuffix("\nmake it blue") && live.queue.count == 2)
     live.steered(taken: false)
-    precondition(live.queue.map(\.text) == ["also add a line", "draw a square"] && live.steering.isEmpty)
+    precondition(live.queue.map(\.text).first == "also add a line" && live.queue.count == 3 && live.steering.isEmpty)
     precondition(!live.ownerWords.contains("line"))
     live.stop()
     precondition(live.queue.isEmpty && live.sessionMemory.context(now: ProcessInfo.processInfo.systemUptime).isEmpty)
