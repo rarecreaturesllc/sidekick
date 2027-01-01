@@ -2557,6 +2557,27 @@ import SwiftUI
     precondition(live.allowsProvider && live.providerSpec == "chatgpt:default" && live.disclosure.contains("OpenAI"), live.providerSpec)
     live.cloudEnabled = false
     precondition(live.builtIn && !live.consent)
+    // Words about a task that has not reached the planner become part of it,
+    // later words wait, and an unanswered addition is never lost.
+    live.working = true
+    live.pending = "Draw a circle"
+    live.ownerWords = "Draw a circle"
+    live.send("make it red", diagnosticID: log.begin("Live"))
+    precondition(live.pending == "Draw a circle\nmake it red" && live.ownerWords == live.pending && live.queue.isEmpty)
+    live.pending = nil
+    live.send("After that, draw a square", diagnosticID: log.begin("Live"))
+    precondition(live.queue.map(\.text) == ["draw a square"] && live.working)
+    live.steering = [("make it blue", log.begin("Live"), true, nil), ("also add a line", log.begin("Live"), true, nil)]
+    live.steered(taken: true)
+    precondition(live.ownerWords.hasSuffix("\nmake it blue") && live.queue.count == 1)
+    live.steered(taken: false)
+    precondition(live.queue.map(\.text) == ["also add a line", "draw a square"] && live.steering.isEmpty)
+    precondition(!live.ownerWords.contains("line"))
+    live.stop()
+    precondition(live.queue.isEmpty && live.sessionMemory.context(now: ProcessInfo.processInfo.systemUptime).isEmpty)
+    live.ownerWords = ""
+    live.draft = ""
+    print("Additions to a running task checked")
     var clicks = 0
     var results: [Bool] = []
     live.onRequestLive = { true }

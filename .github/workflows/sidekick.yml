@@ -20,3 +20,12 @@ jobs:
         run: command -v uv || brew install uv
       - name: Build Sidekick and run the tests that need no desktop
         run: ./check.sh --ci
+  live:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Live controller self-checks
+        run: |
+          swift build --disable-automatic-resolution
+          "$(swift build --show-bin-path)/Sidekick" --test-live
