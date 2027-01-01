@@ -883,7 +883,7 @@ import SwiftUI
     // What "this tab" meant: the app in front when the request arrived.
     let arrival = queued ? heardIn : Self.frontOtherThanSidekick()
     let fromSpeech = spoken ?? (diagnosticID != nil)
-    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !value.isEmpty else { return }
     let log = diagnostics
     let requestID = diagnosticID ?? log.begin("Live")
@@ -923,7 +923,6 @@ import SwiftUI
     if fromSpeech && !queued { interruptAnswer(for: value, accepted: true) }
     // Words about the task under way change it; "after that, ..." waits for
     // its end. Neither starts over, and neither is an unclear fragment.
-    var value = value
     if working, !queued, !safetyControl, objective == nil {
       switch LiveFollowUp.read(value) {
       case .add where !(fromSpeech && mixedReply(value, route: route, replies: capturedReplies ?? [])):
