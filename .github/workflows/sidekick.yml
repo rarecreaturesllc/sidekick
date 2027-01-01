@@ -27,5 +27,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Live controller self-checks
         run: |
+          command -v uv || brew install uv
+          uv venv --python 3.13 Freefall/.venv
+          uv pip install --python Freefall/.venv/bin/python -e Freefall
           swift build --disable-automatic-resolution
           "$(swift build --show-bin-path)/Sidekick" --test-live
